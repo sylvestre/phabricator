@@ -160,7 +160,7 @@ pub(crate) async fn render<S: WebState>(
     let mut markup = crate::remarkup::render_phui(state, &viewer.user.viewer(), &texts).await?;
     let notifications = shown
         .iter()
-        .map(|(story, unread)| notification_panel::notification(story, *unread))
+        .map(|(story, unread)| notification_panel::notification(state.config(), story, *unread))
         .collect::<Result<Vec<_>, _>>()?;
     let handles = notification_panel::load_handles(state, viewer, &notifications).await?;
     let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
@@ -287,7 +287,7 @@ pub(crate) async fn panel_results<S: WebState>(
     let mut markup = crate::remarkup::render_phui(state, &viewer.user.viewer(), &texts).await?;
     let notifications = shown
         .iter()
-        .map(|(story, unread)| notification_panel::notification(story, *unread))
+        .map(|(story, unread)| notification_panel::notification(state.config(), story, *unread))
         .collect::<Result<Vec<_>, _>>()?;
     let handles = notification_panel::load_handles(state, viewer, &notifications).await?;
     let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;

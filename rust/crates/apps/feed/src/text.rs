@@ -45,9 +45,18 @@ pub trait TitleNames: Send + Sync {
 const UNSUPPORTED: StoryError = StoryError::Unsupported("feed titles Rust can't render as text");
 
 /// `getTitleForFeed()` of the story's primary transaction, `None` where
-/// PHP's is `null`.
-fn story_title(story: &VisibleStory) -> Result<Option<Title>, StoryError> {
+/// PHP's is `null`; project icons are named by `projects.icons`.
+fn story_title(
+    config: &phab_core::Config,
+    story: &VisibleStory,
+) -> Result<Option<Title>, StoryError> {
     let primary = story.primary_transaction().ok_or(UNSUPPORTED)?;
+    if story.object.phid_type() == phab_core::PhidType::PROJECT {
+        return title::project_feed_title_with_icons(primary, |key| {
+            phab_app_project::web::icon_label(config, key)
+        })
+        .map_err(|_| UNSUPPORTED);
+    }
     title::object_feed_title(&story.object, primary).map_err(|_| UNSUPPORTED)
 }
 
@@ -138,7 +147,7 @@ pub async fn story_texts(
     let mut titles = Vec::with_capacity(stories.visible.len());
     let mut phids = Vec::new();
     for story in &stories.visible {
-        let title = story_title(story)?;
+        let title = story_title(config, story)?;
         if let Some(title) = &title {
             // `getRequiredHandlePHIDs()`, with the users and projects of
             // policies.

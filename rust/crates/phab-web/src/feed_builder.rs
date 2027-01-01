@@ -66,7 +66,7 @@ use crate::viewer::WebUser;
 /// reviewers' lists (a `PHUIHandleListView`, which `pht()` renders as it
 /// formats the title, after the links before it) render after the author
 /// and the revision too, in argument order.
-const REVISION_TITLES: [&str; 24] = [
+const REVISION_TITLES: [&str; 26] = [
     "differential:update",
     "differential.revision.summary",
     "differential.revision.testplan",
@@ -91,6 +91,8 @@ const REVISION_TITLES: [&str; 24] = [
     "core:edge",
     "core:view-policy",
     "core:edit-policy",
+    "differential.revision.author",
+    "differential.revision.repository",
 ];
 
 /// `PhabricatorRepositoryIdentityPHIDType`.
@@ -355,11 +357,21 @@ impl TitlePlan {
     /// How PHP renders the title of a story about `object` whose primary
     /// transaction is `primary`, or `None` when Rust can't render it like
     /// PHP.
-    pub(crate) fn new(object: &Phid, primary: &Transaction) -> Option<Self> {
+    pub(crate) fn new(
+        config: &phab_core::Config,
+        object: &Phid,
+        primary: &Transaction,
+    ) -> Option<Self> {
         use phab_app_differential::title;
         let both = || vec![primary.author_phid.clone(), primary.object_phid.clone()];
         let (discarded, title, order) = match object.phid_type() {
-            PhidType::PROJECT => (Vec::new(), title::project_feed_title(primary), Vec::new()),
+            PhidType::PROJECT => (
+                Vec::new(),
+                title::project_feed_title_with_icons(primary, |key| {
+                    phab_app_project::web::icon_label(config, key)
+                }),
+                Vec::new(),
+            ),
             PhidType::REVISION => {
                 let discarded = match primary.transaction_type.as_str() {
                     // Returned from `DifferentialTransaction`'s own switch.
@@ -393,16 +405,38 @@ impl TitlePlan {
                     {
                         both()
                     }
+                    // Mozilla's AI change: `idx()` of the request's map.
+                    "mozilla.ai-change.request" if primary.new_value.is_object() => both(),
+                    "mozilla.ai-change.approve" => both(),
                     kind if REVISION_TITLES.contains(&kind) => both(),
                     _ => return None,
                 };
                 (discarded, title::feed_title(primary), Vec::new())
             }
-            PhidType::COMMIT if primary.transaction_type == "audit:commit" => (
-                vec![primary.author_phid.clone()],
-                title::audit_feed_title(primary),
-                commit_order(&primary.new_value),
-            ),
+            // `PhabricatorAuditTransaction::getTitleForFeed()` renders the
+            // author's and the commit's links first: its own titles use
+            // them (the commit's alone for `audit:commit`, whose author is
+            // the commit's); the modular and core types' titles, which its
+            // parent renders, throw them away.
+            PhidType::COMMIT => {
+                let (discarded, order) = match primary.transaction_type.as_str() {
+                    "audit:commit" => (
+                        vec![primary.author_phid.clone()],
+                        commit_order(&primary.new_value),
+                    ),
+                    "audit:inline" => (Vec::new(), Vec::new()),
+                    "audit:action"
+                        if matches!(
+                            primary.new_value.as_str(),
+                            Some("accept" | "concern" | "resign" | "close")
+                        ) =>
+                    {
+                        (Vec::new(), Vec::new())
+                    }
+                    _ => (both(), Vec::new()),
+                };
+                (discarded, title::audit_feed_title(primary), order)
+            }
             PhidType::APPLICATION => (
                 Vec::new(),
                 title::application_feed_title(primary),
@@ -429,16 +463,25 @@ impl TitlePlan {
             }
         });
         // `DifferentialRevisionBuildableTransaction` renders the buildable
-        // with `renderHandle()`.
-        let plain = if primary.transaction_type == "harbormaster:buildable" {
-            primary
+        // with `renderHandle()`, and so do the author and repository types
+        // their old and new values.
+        let plain = match primary.transaction_type.as_str() {
+            "harbormaster:buildable" => primary
                 .metadata_value("harbormaster:buildablePHID")
                 .and_then(Value::as_str)
-                .map(|phid| vec![Phid::new(phid)])?
-        } else {
-            Vec::new()
+                .map(|phid| vec![Phid::new(phid)])?,
+            "differential.revision.author" if object.phid_type() == PhidType::REVISION => {
+                revision_value_handles(primary, "PHID-USER-")?
+            }
+            "differential.revision.repository" if object.phid_type() == PhidType::REVISION => {
+                revision_value_handles(primary, "PHID-REPO-")?
+            }
+            _ => Vec::new(),
         };
-        let list_views = primary.transaction_type == "differential.revision.reviewers";
+        let list_views = matches!(
+            primary.transaction_type.as_str(),
+            "differential.revision.reviewers" | "diffusion.commit.auditors"
+        );
         let title_plan = Self {
             discarded,
             title,
@@ -487,6 +530,31 @@ impl TitlePlan {
         }
         (phids, users)
     }
+}
+
+/// The old and new values of a revision's author or repository change,
+/// which its title renders with `renderHandle()` (a plain link): PHIDs of
+/// `prefix` or nothing (a repository only), which differ; `None` for the
+/// values PHP would render otherwise. The transaction's author is never
+/// one of them (a commandeer shows the old author, a foist the new one,
+/// and the author's own link keeps its hovercard).
+fn revision_value_handles(primary: &Transaction, prefix: &str) -> Option<Vec<Phid>> {
+    let value = |value: &Value| match value {
+        Value::String(phid) if phid.starts_with(prefix) => Some(Some(Phid::new(phid.as_str()))),
+        Value::Null if prefix == "PHID-REPO-" => Some(None),
+        _ => None,
+    };
+    let old = value(&primary.old_value)?;
+    let new = value(&primary.new_value)?;
+    if old == new {
+        return None;
+    }
+    Some(
+        old.into_iter()
+            .chain(new)
+            .filter(|phid| *phid != primary.author_phid)
+            .collect(),
+    )
 }
 
 /// The order `PhabricatorAuditTransaction` renders the links of a commit's
@@ -608,7 +676,8 @@ pub(crate) async fn load<S: WebState>(
             return Err(unsupported());
         }
         let primary = story.primary_transaction().ok_or_else(unsupported)?;
-        let plan = TitlePlan::new(&story.object, primary).ok_or_else(unsupported)?;
+        let plan = TitlePlan::new(state.config(), &story.object, primary)
+            .ok_or_else(unsupported)?;
         let first = first_comment
             .get(&story.row.chronological_key)
             .copied()
@@ -971,6 +1040,30 @@ impl StoryHandles {
             let scope = crate::harbormaster::Scope::new(state, viewer);
             let loaded = crate::harbormaster::load_handles(state, &scope, &buildables).await?;
             for phid in buildables {
+                let handle = loaded.get(&phid).ok_or_else(missing)?;
+                let uri = handle.uri.clone().ok_or_else(missing)?;
+                handles.insert(
+                    phid.clone(),
+                    Handle {
+                        phid,
+                        name: handle.full_name.clone(),
+                        uri,
+                        closed: handle.closed,
+                        is_user: false,
+                        availability: crate::hovercard::Availability::Full,
+                    },
+                );
+            }
+        }
+
+        // `PhabricatorRepositoryRepositoryPHIDType`: "<monogram> <name>"
+        // (`getLinkName()`, the full name), struck when the repository
+        // isn't active; hidden repositories go to PHP.
+        let repositories = of_type(PhidType::REPOSITORY);
+        if !repositories.is_empty() {
+            let scope = crate::harbormaster::Scope::new(state, viewer);
+            let loaded = crate::harbormaster::load_handles(state, &scope, &repositories).await?;
+            for phid in repositories {
                 let handle = loaded.get(&phid).ok_or_else(missing)?;
                 let uri = handle.uri.clone().ok_or_else(missing)?;
                 handles.insert(
@@ -1422,7 +1515,7 @@ mod tests {
             new,
             Value::Null,
         );
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
         assert_eq!(plan.discarded, vec![primary.author_phid.clone()]);
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-alice00000000001", "alice", "/p/alice/", true),
@@ -1447,7 +1540,7 @@ mod tests {
             serde_json::json!("failed"),
             serde_json::json!({"harbormaster:buildablePHID": "PHID-HMBB-one000000000001"}),
         );
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
             handle("PHID-DREV-one000000000001", "D1: One", "/D1", false),
@@ -1472,7 +1565,7 @@ mod tests {
             serde_json::json!({"capability.name": "differential.default.view"}),
         );
         primary.old_value = serde_json::json!("admin");
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
         assert_eq!(plan.discarded, Vec::<Phid>::new());
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
@@ -1495,7 +1588,7 @@ mod tests {
         );
         // Other transactions of applications aren't ported.
         primary.transaction_type = "core:edit-policy".to_owned();
-        assert_eq!(TitlePlan::new(&primary.object_phid, &primary), None);
+        assert_eq!(TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary), None);
     }
 
     #[test]
@@ -1512,7 +1605,7 @@ mod tests {
             serde_json::json!({}),
         );
         primary.old_value = serde_json::json!("Old <b>");
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
         let mut resources = Resources::new(0);
         let html = handles.render_title(&mut resources, &plan).unwrap();
         assert_eq!(metas(&html), vec![2, 3], "{html}");
@@ -1531,7 +1624,7 @@ mod tests {
             serde_json::json!({"edge:type": 41, "core.groupID": "x"}),
         );
         primary.old_value = serde_json::json!([]);
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
         let mut resources = Resources::new(0);
         let html = handles.render_title(&mut resources, &plan).unwrap();
         assert_eq!(metas(&html), vec![2, 3, 4], "{html}");
@@ -1541,6 +1634,6 @@ mod tests {
         );
         // PHP reads the edge type from the first metadata value.
         primary.metadata = serde_json::json!({"core.groupID": "x", "edge:type": 41});
-        assert_eq!(TitlePlan::new(&primary.object_phid, &primary), None);
+        assert_eq!(TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary), None);
     }
 }

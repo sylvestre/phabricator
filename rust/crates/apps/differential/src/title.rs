@@ -433,6 +433,7 @@ pub fn audit_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsu
         "diffusion.commit.concern" => simple("%s raised a concern with %s."),
         "diffusion.commit.resign" => simple("%s resigned from %s."),
         "diffusion.commit.verify" => simple("%s requested verification of %s."),
+        "diffusion.commit.auditors" => auditors_title(transaction).map(Some),
         "diffusion.commit.state" => {
             let format = match new.as_str() {
                 Some("none") => "%s no longer requires audit.",
@@ -456,6 +457,62 @@ pub fn audit_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsu
             "feed title of this commit transaction type is not ported",
         )),
     }
+}
+
+/// `DiffusionCommitAuditorsTransaction::getTitleForFeed()`: the auditors
+/// removed and added (`array_diff_key()` of the status maps, in their
+/// order). Its formats aren't in `PhabricatorUSEnglishTranslation`, so
+/// `pht()` writes them as they are, counts included. Values which aren't
+/// maps (PHP's `TypeError`) and edits without a change are PHP's.
+fn auditors_title(transaction: &Transaction) -> Result<Title, Unsupported> {
+    let map_keys = |value: &Value| match value {
+        Value::Object(entries) => Ok(entries.keys().cloned().collect::<Vec<_>>()),
+        Value::Array(items) if items.is_empty() => Ok(Vec::new()),
+        _ => Err(Unsupported("auditor values are not maps")),
+    };
+    let old = map_keys(&transaction.old_value)?;
+    let new = map_keys(&transaction.new_value)?;
+    let only_in = |these: &[String], those: &[String]| -> Vec<Phid> {
+        these
+            .iter()
+            .filter(|phid| !those.contains(phid))
+            .map(Phid::new)
+            .collect()
+    };
+    let removed = only_in(&old, &new);
+    let added = only_in(&new, &old);
+    let (author, object) = (
+        handle(&transaction.author_phid),
+        handle(&transaction.object_phid),
+    );
+    Ok(match (removed.is_empty(), added.is_empty()) {
+        (false, false) => pht(
+            "%s edited %s auditor(s) for %s, removed %s: %s; added %s: %s.",
+            &[
+                author,
+                Argument::Count(removed.len() + added.len()),
+                object,
+                Argument::Count(removed.len()),
+                handle_list(removed),
+                Argument::Count(added.len()),
+                handle_list(added),
+            ],
+        ),
+        (_, false) => pht(
+            "%s added %s auditor(s) for %s: %s.",
+            &[author, Argument::Count(added.len()), object, handle_list(added)],
+        ),
+        (false, true) => pht(
+            "%s removed %s auditor(s) for %s: %s.",
+            &[
+                author,
+                Argument::Count(removed.len()),
+                object,
+                handle_list(removed),
+            ],
+        ),
+        (true, true) => return Err(Unsupported("an auditor edit without a change")),
+    })
 }
 
 /// `getTitleForFeed()` of a `PhabricatorApplicationApplicationTransaction`:
@@ -559,6 +616,22 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
                 },
             ))
         }
+        // `PhabricatorProjectColorTransaction`: `getShadeName()` of a
+        // string; anything else is PHP's.
+        "project:color" => {
+            let shade = transaction
+                .new_value
+                .as_str()
+                .ok_or(Unsupported("a project color which isn't a string"))?;
+            Ok(Some(pht(
+                "%s set the color for %s to %s.",
+                &[
+                    author,
+                    object,
+                    Argument::Part(Part::Value(shade_name(shade).to_owned())),
+                ],
+            )))
+        }
         "core:create" | "core:view-policy" | "core:edit-policy" | "core:join-policy"
         | "core:subscribers" | "core:edge" | "core:mfa" => core_title(transaction),
         // The description field's `getApplicationTransactionTitleForFeed()`
@@ -579,6 +652,50 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
             "feed title of this project transaction type is not ported",
         )),
     }
+}
+
+/// `PHUITagView::getShadeName()`: the shade's name, or the key itself.
+pub fn shade_name(shade: &str) -> &str {
+    match shade {
+        "red" => "Red",
+        "orange" => "Orange",
+        "yellow" => "Yellow",
+        "blue" => "Blue",
+        "indigo" => "Indigo",
+        "violet" => "Violet",
+        "green" => "Green",
+        "grey" => "Grey",
+        "pink" => "Pink",
+        "checkered" => "Checkered",
+        "disabled" => "Disabled",
+        other => other,
+    }
+}
+
+/// [`project_feed_title()`], with the title of icons
+/// (`PhabricatorProjectIconTransaction::getTitleForFeed()`): "%s set the
+/// icon for %s to %s.", `label` giving `getIconLabel()` of the new value,
+/// which reads `projects.icons` (the caller's configuration). A value which
+/// isn't a string is PHP's.
+pub fn project_feed_title_with_icons(
+    transaction: &Transaction,
+    label: impl FnOnce(&str) -> String,
+) -> Result<Option<Title>, Unsupported> {
+    if transaction.transaction_type != "project:icon" {
+        return project_feed_title(transaction);
+    }
+    let key = transaction
+        .new_value
+        .as_str()
+        .ok_or(Unsupported("a project icon which isn't a string"))?;
+    Ok(Some(pht(
+        "%s set the icon for %s to %s.",
+        &[
+            handle(&transaction.author_phid),
+            handle(&transaction.object_phid),
+            Argument::Part(Part::Value(label(key))),
+        ],
+    )))
 }
 
 /// `$value == 0` in PHP 8, for the values a project's status takes.

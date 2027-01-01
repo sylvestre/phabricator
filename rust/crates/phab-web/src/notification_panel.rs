@@ -219,13 +219,14 @@ pub(crate) struct Notification<'a> {
 
 /// A story whose title the panel renders like PHP
 /// ([`TitlePlan::new()`]).
-pub(crate) fn notification(
-    story: &VisibleStory,
+pub(crate) fn notification<'a>(
+    config: &phab_core::Config,
+    story: &'a VisibleStory,
     unread: bool,
-) -> Result<Notification<'_>, PageError> {
+) -> Result<Notification<'a>, PageError> {
     let unsupported = || PageError::Fallback("notification titles Rust doesn't render");
     let transaction = story.primary_transaction().ok_or_else(unsupported)?;
-    let title = TitlePlan::new(&story.object, transaction).ok_or_else(unsupported)?;
+    let title = TitlePlan::new(config, &story.object, transaction).ok_or_else(unsupported)?;
     Ok(Notification {
         story,
         title,
@@ -736,7 +737,7 @@ pub(crate) async fn panel<S: WebState>(
     let mut markup = crate::remarkup::render_phui(state, &viewer.user.viewer(), &texts).await?;
     let notifications = shown
         .iter()
-        .map(|(story, unread)| notification(story, *unread))
+        .map(|(story, unread)| notification(state.config(), story, *unread))
         .collect::<Result<Vec<_>, _>>()?;
     let handles = load_handles(state, &viewer, &notifications).await?;
     let shared = Context {
@@ -1122,7 +1123,9 @@ mod tests {
             };
             let known = previous_known;
             previous_known = false;
-            let Some(plan) = TitlePlan::new(&transaction.object_phid, &transaction) else {
+            let Some(plan) =
+                TitlePlan::new(&phab_core::Config::default(), &transaction.object_phid, &transaction)
+            else {
                 continue;
             };
             if transaction.author_phid.as_str() == "PHID-USER-hidden" {
