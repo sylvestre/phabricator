@@ -10616,3 +10616,14 @@ tables.
   (`project_hierarchies_render_in_the_phabricator_style`,
   `project_hierarchies_title_milestones_and_list_five_projects`, and the updated creation and
   advanced search tests), the `project_picture` unit test; each fails without its change.
+- **Checks** (release build of the branch; fresh fab72 private, fab73 public, in the tag run's
+  seed order): page-compare alice 863/0/7 on the first run (D9115's four, and `/D9158` and two
+  `/typeahead/help/` pages whose PHP markup cache PHP fills on its first visit: all three same
+  with the base and the branch binary once visited, and on a rerun 859/7/4, the seven PHP's being
+  the feed pages `seed-projects-tail-6.py`'s stories reach, hence its place after these lists),
+  admin 930/4/4, common 65/14/0, realdata 518/31/4 (after `seed-herald-tail.py`),
+  realdata-anonymous 783/12/8 first, 786/12/5 on a rerun (the same first-visit pages),
+  `projects-tail-6` 82/9/0 (alice, admin), `projects-tail-6-anonymous` 40/0/0; every other
+  DIFFERENT is D9115's. nginx routing 579 ok, 0 other; `test_page_compare.py` OK; workspace tests
+  with MySQL 2401 passed, 0 failed (210 binaries); `cargo +nightly fmt --check` and clippy
+  `--workspace --all-targets -D warnings` clean.
