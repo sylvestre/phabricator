@@ -10415,3 +10415,45 @@ Branch `wip/people-tail-6`, from `fabrique-20261231.2` (dce416143b). rust/FALLBA
   `parity/web-writes/people-tail-6-alice.json` (17) and `people-tail-6.json` (6), page-compare's
   `people-tail-6` and `people-tail-6-anonymous` (20 pages); tests in `apps/people/tests/search.rs`,
   `styles.rs`, `settings.rs`, `anonymous.rs`; no seed script; nginx routes `/people/invite/send/`.
+
+## 2027-01-01 (Diffusion, seventh pass: commits Git no longer has, sync logs, creation and form pages)
+
+Branch `wip/diffusion-tail-7`, from `rust-port` 2a0176ba45 (`fabrique-20261231.3`);
+rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 7").
+
+- **Ported** (Phabricator style, Git only): the commit page of imported commits Git doesn't have
+  (`loadCommitState()`'s three queries fail as PHP swallows them, then `diffusion.existsquery` is
+  false: the warning, no branches or tags, "Empty Commit" / "Commit No Longer Exists" instead of the
+  paths), of unpublished commits without hold reasons ("Unpublished Commit" panel and tag) and of
+  commits without an author date; `?before=` through a commit Diffusion hasn't imported (PHP's
+  `Error` page, for visitors too); the sync logs when the install has no sync event (`synclog/`,
+  `query/all/`, `query/advanced/`, `query/edit/`); repository creation for administrators (the
+  chooser on `/diffusion/edit/` and `form/default/`, the Git form with `?vcs=git`); the repository
+  picture form; the Policies and Symbols pages of Git repositories (`GET`); the identity form's
+  `form/default/`.
+- **Census** (fresh copies of `cebu-20261216.sql`, release builds): `--diffusion --file-ajax` users
+  405 → 368 of 2,645, visitors 16 → 0 of 1,296.
+- **Left to PHP**: Mercurial (by rule: 251 of the 368, including `?vcs=hg` and R1's form pages); R3's
+  working copy outside the repositories' directory (97); commit edits of R1's hg commits (10); R1's
+  manage pages (`hg`, 4); the symbol search (PHP's external sources read PHP's own function and
+  class tables; 2); the sync log's export (not routed, 2); `lastmodifiedquery` with `paths: {}`
+  (malformed, 2). Also: commits with hints or hold reasons, sync logs with events, configured
+  creation forms, Spaces, repositories with a picture, symbol sources, every post of these forms.
+- **Shared code** (minimal): `phui/layout.rs` gains `info_view_icon_html_title()` (a `PHUIInfoView`
+  whose title is HTML Rust built; `info_view_icon_view()` still escapes, through a common private
+  function); `project_picture.rs` makes `FORMATS`, `Choice` and `buttons` `pub(crate)`;
+  `phab-db/src/schema.rs` adds `repository_syncevent`'s contract (`id`); `apps/diffusion/src/git.rs`
+  names its "a Git command which fails" reason `COMMAND_FAILS`.
+- New: page-compare's `diffusion-tail-7` (22 pages) and `diffusion-tail-7-anonymous` (8); tests in
+  `styles.rs` (`diffusion_tail_7_pages_render_in_the_phabricator_style`,
+  `commits_without_changes_render` in the commit page test, `?before=` through an unimported
+  commit); no seed script, no web-writes corpus (the only write is the empty saved query of
+  `query/advanced/`, as PHP), no new nginx route.
+- **Checks** (release build of 6ea9284622; later commits are docs only): workspace tests
+  with MySQL 2389 passed, 0 failed (210 binaries); `cargo +nightly fmt --check` and clippy
+  `--workspace --all-targets -D warnings` clean; nginx routing 577 ok, 0 other; `test_page_compare.py`
+  OK (34 tests). Page-compare on fresh fab69 (private) and fab65 (public): alice 866 / 0 / 4, admin
+  930 / 4 / 4, common 65 / 14 / 0, diffusion-tail-7 22 / 0 / 0 (alice and admin), after
+  `seed-herald-tail.py` realdata 518 / 31 / 4; public copy (session `none`): anonymous 61 / 0 / 0,
+  realdata-anonymous 786 / 12 / 5, diffusion-tail-7-anonymous 8 / 0 / 0; every DIFFERENT is
+  D9115's.
