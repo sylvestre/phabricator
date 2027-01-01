@@ -696,33 +696,29 @@ async fn render<S: WebState>(
         let mut controls = controls;
         if let (Some((label, name, phid, previous)), Some(handles)) = (&parent_field, &handles)
         {
-            // `milestone.previous` follows `milestone`.
+            // `milestone.previous` follows `milestone`, its handle drawn
+            // after the parent's.
+            let list = handles
+                .list(resources, std::slice::from_ref(phid), false)
+                .unwrap_or_default();
+            let mut fields = vec![Control::LabeledHandles {
+                label: (*label).to_owned(),
+                name: (*name).to_owned(),
+                values: vec![phid.as_str().to_owned()],
+                list,
+            }];
             if let Some(previous) = previous {
                 let list = handles
                     .list(resources, std::slice::from_ref(previous), false)
                     .unwrap_or_default();
-                controls.insert(
-                    0,
-                    Control::LabeledHandles {
-                        label: "Previous Milestone".to_owned(),
-                        name: "milestone.previous".to_owned(),
-                        values: vec![previous.as_str().to_owned()],
-                        list,
-                    },
-                );
-            }
-            let list = handles
-                .list(resources, std::slice::from_ref(phid), false)
-                .unwrap_or_default();
-            controls.insert(
-                0,
-                Control::LabeledHandles {
-                    label: (*label).to_owned(),
-                    name: (*name).to_owned(),
-                    values: vec![phid.as_str().to_owned()],
+                fields.push(Control::LabeledHandles {
+                    label: "Previous Milestone".to_owned(),
+                    name: "milestone.previous".to_owned(),
+                    values: vec![previous.as_str().to_owned()],
                     list,
-                },
-            );
+                });
+            }
+            controls.splice(0..0, fields);
         }
         crate::phui::form::form_view_with(
             resources,

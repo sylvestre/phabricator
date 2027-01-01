@@ -19813,6 +19813,9 @@ async fn project_creation_forms_leave_the_rest_to_php() {
         &[
             r#"<input type="hidden" name="milestone.previous[]" value="PHID-PROJ-sprint1" />"#,
             "Previous Milestone",
+            // The parent's handle is drawn first.
+            r#"data-meta="0_6">Alpha &lt;i&gt;</a>"#,
+            r#"data-meta="0_7">Alpha &lt;i&gt; (Sprint 1)</a>"#,
         ],
     )
     .await;
