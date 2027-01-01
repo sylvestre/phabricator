@@ -848,6 +848,54 @@ What stays PHP's, and why:
 - Files visible only through their attachments and thumbnails (PHP's file query loads the objects and originals; no such story on the install), renames with a non-string value, test notifications (`notify`, sent from `/people/manage/` by administrators), phantom notifications (PHP deletes them when it reads).
 - `FeedPublisherHTTPWorker`: queued only with `feed.http-hooks`, which Mozilla's install leaves empty; not ported. This fork has no notification aggregation worker (Aphlict was removed).
 
+## Feed and notifications 4 (`wip/feed-tail-4`)
+
+From `fabrique-20270101.1` (865f4efd7a). Census on fresh copies of `cebu-20261216.sql`, release builds (the tag's, then the branch's, on the same copies): `fallback-sweep.py --feed --unread 15` as alice, admin, emilio and valentin on a private copy, `--feed` as `anonymous` and `nobody` on a copy made public by `seed-public-install.sh`. The sweep now also asks the advanced searches of `/feed/` and `/notification/`, `/feed/transactions/`, `?viewerProjects=self`, `?unread=1`, `/notification/panel/` as a page, the email settings panels, a user's and a project's stories together, visitors' Conduit calls, and checks nginx's routes (what nginx sends to PHP is counted as "(nginx sends it to PHP)").
+
+The dump's feed holds few kinds of stories; everyday actions made through PHP write more, which sent every feed (`/`, `/feed/`, story pages, profiles, project feeds, `feed.query`'s text) and the notifications to PHP for everyone: a comment, an acceptance, a concern or an auditor on a commit, a project's icon, color or watcher, a revision's author, repository, AI change, uplift request or auditors field. `seed-feed-tail-4.py` makes one of each through PHP's Conduit methods and the project watch form; the "seeded" census runs after it.
+
+| Census (requests left to PHP) | before (tag) | after (branch) |
+|---|---|---|
+| `--feed`, users, fresh copy | 84 of 3,796 (22 of 949 URLs) | 76 of 3,796 (19 URLs) |
+| `--feed`, users, after `seed-feed-tail-4.py` | 186 of 3,852 (55 of 963 URLs) | 76 of 3,852 (19 URLs) |
+| `--feed`, visitors | 10 of 1,898 (5 of 949 URLs) | 4 of 1,898 (2 URLs) |
+
+| Reason (`--feed`) | before users / seeded / visitors | after users / seeded / visitors |
+|---|---|---|
+| feed stories Rust can't render (commit comments, acceptances, concerns and auditors; project icons, colors and watchers; revision authors, repositories, AI changes, the uplift request and auditors fields) | 0 / 90 / 0 | 0 / 0 / 0 |
+| feed titles Rust can't render as text (`feed.query` `text`, project icons) | 0 / 12 / 0 | 0 / 0 / 0 |
+| notification titles Rust doesn't render (`/notification/` and its queries) | 0 / 3 / 0 | 0 / 0 / 0 |
+| unread notifications about objects other than revisions, users and files (the menu) | 0 / 1 / 0 | 0 / 0 / 0 |
+| the notification panel as a page (`GET /notification/panel/`) | 4 / 4 / 0 | 0 / 0 / 0 |
+| a cursor the viewer can't load (`?after=` a story about a revision they can't see) | 4 / 0 / 4 | 0 / 0 / 0 |
+| a page without its Phabricator style (visitors' `?viewerProjects=self`: an error page) | 0 / 0 / 2 | 0 / 0 / 0 |
+| no `lando.url` (`feed.for_email`, the user's open decision) | 48 / 48 / 0 | 48 / 48 / 0 |
+| feed stories rendered as HTML (`feed.query`'s `html` and `html-summary` views) | 16 / 16 / 0 | 16 / 16 / 0 |
+| (nginx sends it to PHP) `/feed/transactions/` and its `all` query | 8 / 8 / 4 | 8 / 8 / 4 |
+| a search query (`/notification/?unread=1`) | 4 / 4 / 0 | 4 / 4 / 0 |
+
+(The seeded census of the tag has no cursor line: with the seed's stories first in the feed, the pages of the cursor fell back for their stories before their cursor.)
+
+Ported:
+
+1. **Commit stories beyond `audit:commit`** (`feed_builder::TitlePlan`, `title::audit_feed_title`): `PhabricatorAuditTransaction::getTitleForFeed()` renders the author's and the commit's links first; its own titles (inline comments, the `audit:action` accept, concern, resign and close) reuse them, the others (comments, `diffusion.commit.*` actions, subscribers, projects, edges) go to the modular or core title, which renders them again: both discarded, as in PHP. The auditors' untranslated `pht()` formats ("%s added %s auditor(s) for %s: %s.", removed, edited) with an inline handle list; maps that aren't maps and unchanged lists stay PHP's.
+2. **Project icons and colors** (`title::project_feed_title_with_icons`, `shade_name`): the icon's label from `projects.icons` (the configuration's names), the color by `getShadeName()`; `project_manage.rs` now uses the shared `shade_name`. **Watchers** (`PhabricatorObjectHasWatcherEdgeType`, edge 47): "added a watcher for", "added watchers for", removed, and the untranslated edit format with its counts.
+3. **Revision author and repository changes**: "changed the author of %s from %s to %s." and the repository titles, whose handles PHP renders without hovercards (`renderHandle()`); the author's values must be user PHIDs, the repository's repository PHIDs or null (a diff PHID stays PHP's). Repository handles (`R<id> <name>`, closed state) load with the Harbormaster handles. **AI changes** (`mozilla.ai-change.request` with an object value, `approve`) and the **uplift request** and **auditors** custom fields (which can't be disabled: "updated the uplift request field for", "updated").
+4. **In every reader**: `/`, `/home/`, `/feed/` and its queries, story pages, profiles' and projects' feeds, the menu, `/notification/` and its queries, `feed.query`'s `text` view (project icons by label there too).
+5. **The notification menu opened as a page** (`GET /notification/panel/` without `__ajax__`): PHP answers the same JSON, numbered from the first metadata block; errors before rendering (the application, policies) stay PHP's (they take the page's forms there), Quicksand too.
+6. **Unread notifications about commits and projects** in the menu: `prunePhantomNotifications()` marks read the ones whose handles aren't complete; Rust checks the commits and projects the viewer loads (`story::visible_commits`, `visible_projects`) and leaves phantoms to PHP (it writes).
+7. **A cursor whose story the viewer can't load** (`?after=`, `?before=` on `/feed/` and its queries): PHP's cursor query runs as the viewer and raises the invalid cursor error, as for a cursor naming no story (`feed_builder::cursor_is_visible`).
+8. **Visitors' `?viewerProjects=self`**: `withMemberPHIDs(array(null))` matches no project (Rust failed on the empty PHID), so every story shows, as "Advanced Search"; visitors' feed queries no longer draw "Save Query" (`$user->isLoggedIn()`), which numbered one metadata ID too many on their `?userPHIDs=`, `?projectPHIDs=` pages too.
+
+What stays PHP's, and why:
+
+- `feed.for_email` (the user's open decision), the `html` views (`feed.query` renders PHP's `PHUIFeedStoryView` in Conduit's context; used by no known client).
+- `/feed/transactions/` (not routed: the titles of every application's transactions, `getTitle()`, not the feed's).
+- `/notification/?unread=1` (PHP saves a query from the request, then shows it: notifications have no saved query page in Rust).
+- Phantom notifications (PHP marks them read), commit stories of other actions PHP doesn't know, auditors' values which aren't maps, revision authors which aren't users, repositories which aren't repositories, AI change requests without an object, other custom fields.
+
+Evidence: `parity/web-writes/feed-tail-4-alice.json` (46 scenarios built from the rows PHP wrote for the seed: `/feed/` and the story page after each of 18 stories, then `/`, `/feed/`, `all`, `?projectPHIDs=`, a profile, a project, `/notification/`, `unread`, the menu as a page and as an Ajax request after all of them, with alice's unread notifications and her cached count: 46 same); `parity/writes/feed-tail-4-text-alice.json` (37 `feed.query` calls, `text` and `data`: 37 same); page-compare `feed-tail-4` (14 pages after `seed-feed-tail-4.py`, as alice and admin) and `feed-tail-4-anonymous` (7 pages, public copy).
+
 ## Projects' tail: what users do on projects (`wip/projects-tail`)
 
 From `rust-port` 5c8997635b. The 125 project sites are guards; what decides is what the real projects make users reach. The dump holds 38 projects (Mozilla's review groups, `secure-revision` and four BMO security groups): no subproject, milestone, space, subtype, custom field, workboard or project picture, icons `project` and `group`, colors `blue` and `red`, three projects visible only to `secure-revision`'s members, timelines with their creation, policies, icons, colors, members and descriptions only. So the "subprojects and milestones", "subtypes", "spaces" and "custom fields" guards are never reached by real data, and Mozilla's install doesn't use workboards (the fork removed them).
