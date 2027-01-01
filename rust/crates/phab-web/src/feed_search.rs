@@ -214,19 +214,30 @@ async fn render_feed<S: WebState>(
                     _ => {}
                 }
             }
-            if let Some(last) = controls.last_mut() {
+            // `$user->isLoggedIn()`: visitors get no "Save Query".
+            if let Some(last) = controls.last_mut().filter(|_| !viewer.is_anonymous()) {
                 *last = crate::search_form::save_query_button(&saved_key);
             }
         }
         controls
     };
-    let errors = search_page::invalid_cursor_by(
+    let mut errors = search_page::invalid_cursor_by(
         state,
         cursor,
         (("feed", "feed_storydata"), "chronologicalKey"),
         "PhabricatorFeedQuery",
     )
     .await?;
+    // A story the viewer can't load is no valid cursor either: PHP's
+    // cursor query runs as the viewer.
+    if let Some(cursor) = cursor.filter(|_| errors.is_empty())
+        && !crate::feed_builder::cursor_is_visible(state, viewer, cursor.id()).await?
+    {
+        errors.push(search_page::invalid_cursor_message(
+            cursor,
+            "PhabricatorFeedQuery",
+        ));
+    }
     if !errors.is_empty() {
         let frame = search_page::Frame::load(state, viewer, headers).await?;
         let query = search_page::Query {

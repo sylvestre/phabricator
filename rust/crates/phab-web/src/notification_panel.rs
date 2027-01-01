@@ -127,7 +127,8 @@ pub(crate) async fn unread_count(database: &Database, user: &Phid) -> Result<i64
 
 /// `prunePhantomNotifications()` writes when an unread notification is
 /// about an object the viewer can't see: that is left to PHP. Objects
-/// other than revisions, users and files aren't checked here.
+/// other than revisions, users, files, commits and projects (since
+/// `wip/feed-tail-4`) aren't checked here.
 async fn check_phantoms<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), PageError> {
     let database = state.database();
     let sql = format!(
@@ -145,13 +146,63 @@ async fn check_phantoms<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), 
     if objects.iter().any(|phid| {
         !matches!(
             phid.phid_type(),
-            PhidType::REVISION | PhidType::USER | PhidType::FILE
+            PhidType::REVISION
+                | PhidType::USER
+                | PhidType::FILE
+                | PhidType::COMMIT
+                | PhidType::PROJECT
         )
     }) {
         return Err(PageError::Fallback(
-            "unread notifications about objects other than revisions, users and files",
+            "unread notifications about objects other than revisions, users, files, commits \
+             and projects",
         ));
     }
+    // Commits and projects: their handles are complete when their queries
+    // load them for the viewer.
+    let of = |kind: PhidType| -> Vec<Phid> {
+        objects
+            .iter()
+            .filter(|phid| phid.phid_type() == kind)
+            .cloned()
+            .collect()
+    };
+    let (commits, projects) = (of(PhidType::COMMIT), of(PhidType::PROJECT));
+    // PHP purges notifications about objects of an application the viewer
+    // can't see; Rust doesn't evaluate application policies here.
+    for (list, kind) in [(&commits, PhidType::COMMIT), (&projects, PhidType::PROJECT)] {
+        if !list.is_empty() && !story::application_view_is_default(state.config(), kind) {
+            return Err(PageError::Fallback(
+                "notifications about objects of an application with a configured view policy",
+            ));
+        }
+    }
+    let viewer_policy = viewer.user.viewer();
+    let visible_commits = story::visible_commits(
+        database,
+        state.config(),
+        &viewer_policy,
+        &commits,
+        state.now(),
+    )
+    .await
+    .map_err(story_error)?;
+    let visible_projects = story::visible_projects(
+        database,
+        state.config(),
+        &viewer_policy,
+        &projects,
+        state.now(),
+    )
+    .await
+    .map_err(story_error)?;
+    if visible_commits.len() != commits.len() || visible_projects.len() != projects.len() {
+        return Err(PageError::Fallback("phantom notifications PHP discards"));
+    }
+    let objects: Vec<Phid> = objects
+        .into_iter()
+        .filter(|phid| !matches!(phid.phid_type(), PhidType::COMMIT | PhidType::PROJECT))
+        .collect();
     let (files, objects): (Vec<Phid>, Vec<Phid>) = objects
         .into_iter()
         .partition(|phid| phid.phid_type() == PhidType::FILE);
@@ -219,13 +270,14 @@ pub(crate) struct Notification<'a> {
 
 /// A story whose title the panel renders like PHP
 /// ([`TitlePlan::new()`]).
-pub(crate) fn notification(
-    story: &VisibleStory,
+pub(crate) fn notification<'a>(
+    config: &phab_core::Config,
+    story: &'a VisibleStory,
     unread: bool,
-) -> Result<Notification<'_>, PageError> {
+) -> Result<Notification<'a>, PageError> {
     let unsupported = || PageError::Fallback("notification titles Rust doesn't render");
     let transaction = story.primary_transaction().ok_or_else(unsupported)?;
-    let title = TitlePlan::new(&story.object, transaction).ok_or_else(unsupported)?;
+    let title = TitlePlan::new(config, &story.object, transaction).ok_or_else(unsupported)?;
     Ok(Notification {
         story,
         title,
@@ -705,10 +757,20 @@ pub(crate) async fn panel<S: WebState>(
     let state = state.as_ref();
     let parameters = datasource::parameters(query.as_deref(), &body);
     let present = |name: &str| parameters.contains_key(name);
-    if !present("__ajax__") || present("__quicksand__") {
+    if present("__quicksand__") {
         return Err(PageError::Fallback("the notification panel as a page"));
     }
-    viewer.require_application(state, APPLICATION).await?;
+    // Opened as a page (a link followed, its URI typed), the controller
+    // answers the same JSON; PHP's errors then take the page's forms.
+    let page = !present("__ajax__");
+    viewer
+        .require_application(state, APPLICATION)
+        .await
+        .map_err(|error| match error {
+            PageError::Internal(error) => PageError::Internal(error),
+            _ if page => PageError::Fallback("the notification panel as a page"),
+            error => error,
+        })?;
     let block = hovercard::metadata_block(parameters.get("__metablock__"))?;
     let zone = hovercard::viewer_time_zone(state, &viewer).await?;
     let time = time_format(state, &viewer).await?;
@@ -736,7 +798,7 @@ pub(crate) async fn panel<S: WebState>(
     let mut markup = crate::remarkup::render_phui(state, &viewer.user.viewer(), &texts).await?;
     let notifications = shown
         .iter()
-        .map(|(story, unread)| notification(story, *unread))
+        .map(|(story, unread)| notification(state.config(), story, *unread))
         .collect::<Result<Vec<_>, _>>()?;
     let handles = load_handles(state, &viewer, &notifications).await?;
     let shared = Context {
@@ -1122,7 +1184,11 @@ mod tests {
             };
             let known = previous_known;
             previous_known = false;
-            let Some(plan) = TitlePlan::new(&transaction.object_phid, &transaction) else {
+            let Some(plan) = TitlePlan::new(
+                &phab_core::Config::default(),
+                &transaction.object_phid,
+                &transaction,
+            ) else {
                 continue;
             };
             if transaction.author_phid.as_str() == "PHID-USER-hidden" {

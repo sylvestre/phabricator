@@ -433,6 +433,7 @@ pub fn audit_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsu
         "diffusion.commit.concern" => simple("%s raised a concern with %s."),
         "diffusion.commit.resign" => simple("%s resigned from %s."),
         "diffusion.commit.verify" => simple("%s requested verification of %s."),
+        "diffusion.commit.auditors" => auditors_title(transaction).map(Some),
         "diffusion.commit.state" => {
             let format = match new.as_str() {
                 Some("none") => "%s no longer requires audit.",
@@ -456,6 +457,67 @@ pub fn audit_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsu
             "feed title of this commit transaction type is not ported",
         )),
     }
+}
+
+/// `DiffusionCommitAuditorsTransaction::getTitleForFeed()`: the auditors
+/// removed and added (`array_diff_key()` of the status maps, in their
+/// order). Its formats aren't in `PhabricatorUSEnglishTranslation`, so
+/// `pht()` writes them as they are, counts included. Values which aren't
+/// maps (PHP's `TypeError`) and edits without a change are PHP's.
+fn auditors_title(transaction: &Transaction) -> Result<Title, Unsupported> {
+    let map_keys = |value: &Value| match value {
+        Value::Object(entries) => Ok(entries.keys().cloned().collect::<Vec<_>>()),
+        Value::Array(items) if items.is_empty() => Ok(Vec::new()),
+        _ => Err(Unsupported("auditor values are not maps")),
+    };
+    let old = map_keys(&transaction.old_value)?;
+    let new = map_keys(&transaction.new_value)?;
+    let only_in = |these: &[String], those: &[String]| -> Vec<Phid> {
+        these
+            .iter()
+            .filter(|phid| !those.contains(phid))
+            .map(Phid::new)
+            .collect()
+    };
+    let removed = only_in(&old, &new);
+    let added = only_in(&new, &old);
+    let (author, object) = (
+        handle(&transaction.author_phid),
+        handle(&transaction.object_phid),
+    );
+    Ok(match (removed.is_empty(), added.is_empty()) {
+        (false, false) => pht(
+            "%s edited %s auditor(s) for %s, removed %s: %s; added %s: %s.",
+            &[
+                author,
+                Argument::Count(removed.len() + added.len()),
+                object,
+                Argument::Count(removed.len()),
+                handle_list(removed),
+                Argument::Count(added.len()),
+                handle_list(added),
+            ],
+        ),
+        (_, false) => pht(
+            "%s added %s auditor(s) for %s: %s.",
+            &[
+                author,
+                Argument::Count(added.len()),
+                object,
+                handle_list(added),
+            ],
+        ),
+        (false, true) => pht(
+            "%s removed %s auditor(s) for %s: %s.",
+            &[
+                author,
+                Argument::Count(removed.len()),
+                object,
+                handle_list(removed),
+            ],
+        ),
+        (true, true) => return Err(Unsupported("an auditor edit without a change")),
+    })
 }
 
 /// `getTitleForFeed()` of a `PhabricatorApplicationApplicationTransaction`:
@@ -559,6 +621,22 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
                 },
             ))
         }
+        // `PhabricatorProjectColorTransaction`: `getShadeName()` of a
+        // string; anything else is PHP's.
+        "project:color" => {
+            let shade = transaction
+                .new_value
+                .as_str()
+                .ok_or(Unsupported("a project color which isn't a string"))?;
+            Ok(Some(pht(
+                "%s set the color for %s to %s.",
+                &[
+                    author,
+                    object,
+                    Argument::Part(Part::Value(shade_name(shade).to_owned())),
+                ],
+            )))
+        }
         "core:create" | "core:view-policy" | "core:edit-policy" | "core:join-policy"
         | "core:subscribers" | "core:edge" | "core:mfa" => core_title(transaction),
         // The description field's `getApplicationTransactionTitleForFeed()`
@@ -579,6 +657,50 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
             "feed title of this project transaction type is not ported",
         )),
     }
+}
+
+/// `PHUITagView::getShadeName()`: the shade's name, or the key itself.
+pub fn shade_name(shade: &str) -> &str {
+    match shade {
+        "red" => "Red",
+        "orange" => "Orange",
+        "yellow" => "Yellow",
+        "blue" => "Blue",
+        "indigo" => "Indigo",
+        "violet" => "Violet",
+        "green" => "Green",
+        "grey" => "Grey",
+        "pink" => "Pink",
+        "checkered" => "Checkered",
+        "disabled" => "Disabled",
+        other => other,
+    }
+}
+
+/// [`project_feed_title()`], with the title of icons
+/// (`PhabricatorProjectIconTransaction::getTitleForFeed()`): "%s set the
+/// icon for %s to %s.", `label` giving `getIconLabel()` of the new value,
+/// which reads `projects.icons` (the caller's configuration). A value which
+/// isn't a string is PHP's.
+pub fn project_feed_title_with_icons(
+    transaction: &Transaction,
+    label: impl FnOnce(&str) -> String,
+) -> Result<Option<Title>, Unsupported> {
+    if transaction.transaction_type != "project:icon" {
+        return project_feed_title(transaction);
+    }
+    let key = transaction
+        .new_value
+        .as_str()
+        .ok_or(Unsupported("a project icon which isn't a string"))?;
+    Ok(Some(pht(
+        "%s set the icon for %s to %s.",
+        &[
+            handle(&transaction.author_phid),
+            handle(&transaction.object_phid),
+            Argument::Part(Part::Value(label(key))),
+        ],
+    )))
 }
 
 /// `$value == 0` in PHP 8, for the values a project's status takes.
@@ -1062,6 +1184,24 @@ const PROJECT_STRINGS: ChangeStrings = ChangeStrings {
     ),
 };
 
+/// `PhabricatorObjectHasWatcherEdgeType`: a project's watchers.
+const OBJECT_HAS_WATCHER: i64 = 47;
+
+/// [`OBJECT_HAS_WATCHER`]'s feed strings. The edit string isn't in the
+/// English translation and takes no total: `pht()` writes it as it is, with
+/// the counts (positions of [`change_title()`]'s arguments).
+const WATCHER_STRINGS: ChangeStrings = ChangeStrings {
+    edit: "%s edited watcher(s) for %3$s, added %4$s: %5$s; removed %6$s: %7$s.",
+    add: (
+        "%s added a watcher for %3$s: %4$s.",
+        "%s added watchers for %3$s: %4$s.",
+    ),
+    remove: (
+        "%s removed a watcher for %3$s: %4$s.",
+        "%s removed watchers for %3$s: %4$s.",
+    ),
+};
+
 /// `PhabricatorProjectProjectHasMemberEdgeType`.
 const MEMBER_STRINGS: ChangeStrings = ChangeStrings {
     edit: "%s edited members for %3$s, added: %5$s; removed %7$s.",
@@ -1135,6 +1275,7 @@ fn edge_title(transaction: &Transaction) -> Result<Title, Unsupported> {
     let strings = match edge_type(transaction) {
         Some(edges::OBJECT_HAS_PROJECT) => &PROJECT_STRINGS,
         Some(edges::PROJECT_HAS_MEMBER) => &MEMBER_STRINGS,
+        Some(OBJECT_HAS_WATCHER) => &WATCHER_STRINGS,
         Some(REVISION_HAS_REVIEWER) => &REVIEWER_STRINGS,
         _ => return Err(Unsupported("feed title of this edge type is not ported")),
     };
@@ -1164,8 +1305,11 @@ fn custom_field_title(transaction: &Transaction) -> Result<Title, Unsupported> {
         .metadata_value("customfield:key")
         .and_then(Value::as_str)
     {
-        // DifferentialBugzillaBugIDField keeps the default feed title.
-        Some("differential:bugzilla-bug-id") => Ok(pht("%s updated %s.", &[author, object])),
+        // DifferentialBugzillaBugIDField and DifferentialAuditorsField
+        // keep the default feed title.
+        Some("differential:bugzilla-bug-id" | "phabricator:auditors") => {
+            Ok(pht("%s updated %s.", &[author, object]))
+        }
         Some("differential:uplift-request") => Ok(pht(
             "%s updated the uplift request field for %s.",
             &[author, object],
@@ -1198,6 +1342,7 @@ pub fn is_known_custom_field(key: Option<&str>) -> bool {
         key,
         None | Some(
             "differential:bugzilla-bug-id"
+                | "phabricator:auditors"
                 | "differential:uplift-request"
                 | "differential:merge-conflict-status"
         )
@@ -1362,6 +1507,75 @@ mod tests {
             .unwrap()
             .unwrap()
             .to_text(|phid| format!("[{}]", phid.as_str()))
+    }
+
+    /// `wip/feed-tail-4`: `DiffusionCommitAuditorsTransaction`'s formats,
+    /// which the English translation doesn't list.
+    #[test]
+    fn commit_auditors_keep_their_untranslated_formats() {
+        let auditors = |old: Value, new: Value| {
+            audit_feed_title(&of(
+                "PHID-CMIT-1",
+                "diffusion.commit.auditors",
+                old,
+                new,
+                json!({}),
+            ))
+        };
+        assert_eq!(
+            text_of(auditors(
+                json!([]),
+                json!({"PHID-USER-bob": "audit-required"})
+            )),
+            "[PHID-USER-alice] added 1 auditor(s) for [PHID-CMIT-1]: [PHID-USER-bob]."
+        );
+        assert_eq!(
+            text_of(auditors(
+                json!({"PHID-USER-bob": "audit-required", "PHID-USER-carol": "accepted"}),
+                json!({})
+            )),
+            "[PHID-USER-alice] removed 2 auditor(s) for [PHID-CMIT-1]: [PHID-USER-bob], \
+             [PHID-USER-carol]."
+        );
+        assert_eq!(
+            text_of(auditors(
+                json!({"PHID-USER-bob": "audit-required"}),
+                json!({"PHID-USER-dan": "audit-required"})
+            )),
+            "[PHID-USER-alice] edited 2 auditor(s) for [PHID-CMIT-1], removed 1: \
+             [PHID-USER-bob]; added 1: [PHID-USER-dan]."
+        );
+        assert!(auditors(Value::Null, json!({"PHID-USER-bob": "x"})).is_err());
+        assert!(auditors(json!({}), json!({})).is_err());
+    }
+
+    #[test]
+    fn project_colors_and_icons_name_their_values() {
+        let color = of(
+            "PHID-PROJ-1",
+            "project:color",
+            json!("blue"),
+            json!("checkered"),
+            json!({}),
+        );
+        assert_eq!(
+            text_of(project_feed_title(&color)),
+            "[PHID-USER-alice] set the color for [PHID-PROJ-1] to \"Checkered\"."
+        );
+        let icon = of(
+            "PHID-PROJ-1",
+            "project:icon",
+            json!("project"),
+            json!("x"),
+            json!({}),
+        );
+        assert!(project_feed_title(&icon).is_err());
+        assert_eq!(
+            text_of(project_feed_title_with_icons(&icon, |key| format!(
+                "<{key}>"
+            ))),
+            "[PHID-USER-alice] set the icon for [PHID-PROJ-1] to \"<x>\"."
+        );
     }
 
     #[test]
@@ -1592,6 +1806,49 @@ mod tests {
             .is_err()
         );
         assert!(project("project:icon", json!("a"), json!("b"), json!({})).is_err());
+        // `wip/feed-tail-4`: watchers, whose edit string isn't translated.
+        assert_eq!(
+            text_of(project(
+                "core:edge",
+                json!([]),
+                json!(["PHID-USER-bob"]),
+                json!({"edge:type": 47})
+            )),
+            "[PHID-USER-alice] added a watcher for [PHID-PROJ-1]: [PHID-USER-bob]."
+        );
+        assert_eq!(
+            text_of(project(
+                "core:edge",
+                json!(["PHID-USER-carol"]),
+                json!(["PHID-USER-bob"]),
+                json!({"edge:type": 47})
+            )),
+            "[PHID-USER-alice] edited watcher(s) for [PHID-PROJ-1], added 1: [PHID-USER-bob]; \
+             removed 1: [PHID-USER-carol]."
+        );
+    }
+
+    /// `wip/feed-tail-4`: the auditors field keeps the default title, the
+    /// uplift request field has its own.
+    #[test]
+    fn revision_fields_mozilla_keeps() {
+        let field = |key: &str| {
+            text_of(feed_title(&of(
+                "PHID-DREV-1",
+                "core:customfield",
+                json!(null),
+                json!("x"),
+                json!({"customfield:key": key}),
+            )))
+        };
+        assert_eq!(
+            field("phabricator:auditors"),
+            "[PHID-USER-alice] updated [PHID-DREV-1]."
+        );
+        assert_eq!(
+            field("differential:uplift-request"),
+            "[PHID-USER-alice] updated the uplift request field for [PHID-DREV-1]."
+        );
     }
 
     #[test]

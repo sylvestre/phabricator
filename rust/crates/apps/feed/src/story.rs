@@ -547,8 +547,48 @@ async fn load_transactions(
     Ok((transactions, comments))
 }
 
+/// Whether the application of objects of `phid_type` is installed with its
+/// default view policy. PHP's object queries load nothing of an
+/// application the viewer can't see (`getAllInstalledTypes($viewer)`):
+/// its stories are dropped and its notifications purged as phantoms. Rust
+/// doesn't evaluate application policies for stories: a configured view
+/// policy (`phabricator.application-settings`, `policy.locked`) or an
+/// uninstalled application is PHP's. Types without an application (PHID
+/// types of applications themselves) are always default.
+pub fn application_view_is_default(config: &Config, phid_type: PhidType) -> bool {
+    let Some(class) = phab_policy::application::application_for_phid_type(phid_type) else {
+        return true;
+    };
+    let policies = ApplicationPolicies::from_config(config);
+    let allow_public = config.allow_public();
+    let default = if allow_public {
+        phab_policy::POLICY_PUBLIC
+    } else {
+        phab_policy::POLICY_USER
+    };
+    policies.is_installed(class)
+        && policies.policy(class, Capability::VIEW, allow_public) == default
+}
+
+/// The commits of `phids` the viewer can see (`DiffusionCommitQuery`),
+/// as the feed loads them: those whose handles are complete.
+pub async fn visible_commits(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    phids: &[Phid],
+    now: i64,
+) -> Result<Vec<Phid>, StoryError> {
+    Ok(
+        commit::load_visible_by_phids(database, config, viewer, phids, now)
+            .await?
+            .into_keys()
+            .collect(),
+    )
+}
+
 /// The projects of `phids` the viewer can see (`PhabricatorProjectQuery`).
-async fn visible_projects(
+pub async fn visible_projects(
     database: &Database,
     config: &Config,
     viewer: &Viewer,
@@ -896,6 +936,20 @@ pub async fn load_visible(
             continue;
         }
         match Candidate::parse(row) {
+            // PHP drops stories about objects of an application the viewer
+            // can't see (`getAllInstalledTypes($viewer)`); Rust doesn't
+            // follow that for every type: a configured view policy is PHP's.
+            Ok(Some(candidate))
+                if !application_view_is_default(config, candidate.object.phid_type()) =>
+            {
+                if unported == Unported::Skip {
+                    skipped += 1;
+                } else {
+                    return Err(StoryError::Unsupported(
+                        "stories of an application with a configured view policy",
+                    ));
+                }
+            }
             Ok(Some(candidate)) => candidates.push(candidate),
             Ok(None) => {}
             Err(StoryError::Unsupported(_)) if unported == Unported::Skip => skipped += 1,

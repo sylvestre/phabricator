@@ -10567,3 +10567,56 @@ Branch `wip/transactions-tail-4`, from `fabrique-20270101.1` (865f4efd7a). Detai
   workflow dialogs PHP's) and of the defaults' post (421, no transaction written).
   After the fixes (4dbc2caf32): workspace tests with MySQL 2398 passed, 0 failed (210
   binaries), clippy and `cargo +nightly fmt --check` clean.
+
+## 2027-01-01 (Feed and notifications, fourth pass: commit, project and revision stories everyday actions write)
+
+Branch `wip/feed-tail-4`, from `fabrique-20270101.1` (865f4efd7a); rust/FALLBACK_AUDIT.md has the
+tables ("Feed and notifications 4").
+
+- **Ported** (every reader of stories: `/`, `/home/`, `/feed/` and its queries, story pages,
+  profiles' and projects' feeds, the notification menu, `/notification/` and its queries,
+  `feed.query`'s `text`): commit stories beyond the import (comments, acceptances, concerns,
+  auditors with PHP's untranslated formats, subscribers, tags; `PhabricatorAuditTransaction`'s
+  rendered-then-discarded links), project icons (by `projects.icons`' label), colors
+  (`getShadeName()`) and watchers, revision author and repository changes (handles without
+  hovercards), AI change requests and approvals, the uplift request and auditors fields. Also: the
+  notification menu opened as a page (`GET /notification/panel/`, PHP's same JSON), unread
+  notifications about commits and projects in the menu (phantoms stay PHP's), PHP's invalid cursor
+  error for a cursor whose story the viewer can't load, visitors' `?viewerProjects=self` (Rust
+  failed on the empty PHID) and no "Save Query" for visitors' feed queries.
+- **Census** (fresh copies of `cebu-20261216.sql`, release builds, `fallback-sweep.py --feed`, widened
+  on this branch): users 84 → 76 of 3,796; after `seed-feed-tail-4.py` (one of each story through
+  PHP) 186 → 76 of 3,852; visitors 10 → 4 of 1,898.
+- **Left to PHP**: `feed.for_email` without `lando.url` (48, the user's open decision), `feed.query`'s
+  `html` views (16), `/feed/transactions/` (not routed, 8 and 4), `/notification/?unread=1` (4: PHP
+  saves a query from it); phantom notifications, unknown audit actions, values of unexpected types.
+- **Shared code** (minimal): `apps/differential/src/title.rs` (new titles, `shade_name`,
+  `project_feed_title_with_icons`; used by the publisher and `feed.query`'s text too),
+  `phab-web/src/project_manage.rs` (`shade_name` delegates to it), `apps/feed/src/story.rs`
+  (`visible_commits`, `visible_projects` public). `fallback-sweep.py --feed` asks more pages,
+  visitors' Conduit calls and checks nginx's routes.
+- New: `seed-feed-tail-4.py` (PHP's Conduit methods and the watch form; run it after the other
+  comparisons, realdata's included: after `seed-herald-tail.py`, before `feed-tail-4`), page-compare's
+  `feed-tail-4` (14 pages) and `feed-tail-4-anonymous` (7), `parity/web-writes/feed-tail-4-alice.json`
+  (46: 46 same), `parity/writes/feed-tail-4-text-alice.json` (37: 37 same); tests in `title.rs`,
+  `feed_builder.rs`, `tests/notification_panel.rs` and `tests/styles.rs`; no new nginx route.
+- **Security review** (nothing high or medium; fixed): stories about objects of an application
+  whose view policy is configured (`phabricator.application-settings`, `policy.locked`) or which
+  is uninstalled go to PHP (`story::application_view_is_default`: in `load_visible`, the title
+  plans, `feed.query`'s text, a revision's repository handle and the menu's commits and projects);
+  PHP drops those stories and purges their notifications. The dump configures only Differential's
+  custom `differential.default.view`, so nothing changes on it. New tests: a revision moved to a
+  repository nobody can see, an unread notification about an existing commit of such a
+  repository, a cursor on an existing revision alice can't see, Diffusion restricted (the feed
+  and the menu), an escaped configured icon label.
+- **Checks** (release build of 962338d040, the review fixes; page lists rerun on it with the same
+  results, on fresh fab66 and fab67): workspace tests with MySQL 2401 passed, 0 failed (210 binaries); `cargo +nightly fmt --check`
+  and clippy `--workspace --all-targets -D warnings` clean; nginx routing 577 ok, 0 other; `test_page_compare.py` OK (34 tests). Page-compare on fresh fab69
+  (private) and fab65 (public): alice 866 / 0 / 4, admin 930 / 4 / 4, common 65 / 14 / 0, after
+  `seed-herald-tail.py` realdata 518 / 31 / 4, after `seed-feed-tail-4.py` feed-tail-4 14 / 0 / 0
+  (alice and admin); public copy: anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5,
+  feed-tail-4-anonymous 7 / 0 / 0; every DIFFERENT is D9115's.
+  `parity-all.sh` on fresh fab68 and fab69 (120 min): writes 1853 / 60 / 0, web-writes
+  3267 / 158 / 0; against the tag (1816 / 60 / 0, 3221 / 158 / 0) the only changes are the new
+  corpora, `writes/feed-tail-4-text-alice` 37 same and `web-writes/feed-tail-4-alice` 46 same;
+  no other scenario changed verdict.

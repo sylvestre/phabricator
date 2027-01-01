@@ -2060,6 +2060,10 @@ async fn insert_revision_stories(test_db: &TestDatabase) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the feed, its pager and cursors, a story and the profiles"
+)]
 async fn the_feed_renders_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;
@@ -2101,6 +2105,69 @@ async fn the_feed_renders_in_both_styles() {
         )),
         "{page}"
     );
+    // `wip/feed-tail-4`: a cursor whose story the viewer can't load (its
+    // object is gone) is PHP's invalid cursor, as a cursor naming no story.
+    let gone = ((NOW as u64 - 3_600) << 32) + 9;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_feed`.feed_storydata (phid, chronologicalKey, storyType, \
+               storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-gone', \
+               {gone}, 'PhabricatorApplicationTransactionFeedStory', \
+               '{{\"objectPHID\":\"PHID-DREV-gone\",\"transactionPHIDs\":[]}}', \
+               'PHID-USER-bob', 1, 1)"
+        ))
+        .await;
+    let response = get(&test_db, &format!("/feed/?after={gone}"), Some(ALICE)).await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(&format!(
+            "Cursor &quot;{gone}&quot; does not identify a valid object in query \
+             &quot;PhabricatorFeedQuery&quot;."
+        )),
+        "{page}"
+    );
+    test_db
+        .execute("DELETE FROM `{ns}_feed`.feed_storydata WHERE phid = 'PHID-STRY-gone'")
+        .await;
+    // The same for a story about a revision which exists but alice can't
+    // see.
+    let secret = ((NOW as u64 - 3_600) << 32) + 10;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (90, 'Secret', 'PHID-DREV-secret', 'needs-review', '', '', '{BOB_PHID}', 1, 1, \
+               '{{}}', 'k', 'no-one', 'no-one', '{{}}', ''); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES ('PHID-XACT-DREV-secret', '{BOB_PHID}', 'PHID-DREV-secret', \
+               'public', '{BOB_PHID}', NULL, 0, 'differential.revision.accept', 'null', 'true', \
+               '{{}}', '{{}}', 1, 1); \
+             INSERT INTO `{{ns}}_feed`.feed_storydata (phid, chronologicalKey, storyType, \
+               storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-secret', \
+               {secret}, 'PhabricatorApplicationTransactionFeedStory', \
+               '{{\"objectPHID\":\"PHID-DREV-secret\",\"transactionPHIDs\":[\"PHID-XACT-DREV-secret\"]}}', \
+               '{BOB_PHID}', 1, 1)"
+        ))
+        .await;
+    let response = get(&test_db, &format!("/feed/?after={secret}"), Some(ALICE)).await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(&format!(
+            "Cursor &quot;{secret}&quot; does not identify a valid object in query \
+             &quot;PhabricatorFeedQuery&quot;."
+        )),
+        "{page}"
+    );
+    test_db
+        .execute("DELETE FROM `{ns}_feed`.feed_storydata WHERE phid = 'PHID-STRY-secret'")
+        .await;
     // A story alone, titled "Story", without the application's menu.
     assert_page_contains(
         &test_db,
@@ -8702,11 +8769,21 @@ async fn commit_and_application_stories_render_in_the_feed() {
         "the identity's link is thrown away: {page}"
     );
 
-    // Audit actions aren't ported.
+    // `wip/feed-tail-4`: audit actions render (their titles reuse the
+    // links `getTitleForFeed()` rendered first); actions PHP doesn't know
+    // aren't ported.
     test_db
         .execute(
             "UPDATE `{ns}_audit`.audit_transaction SET transactionType = 'audit:action', \
              newValue = '\"accept\"' WHERE phid = 'PHID-XACT-CMIT-merge'",
+        )
+        .await;
+    let page = text(get(&test_db, "/feed/", Some(ALICE)).await).await;
+    assert!(page.contains("</a> accepted <a"), "{page}");
+    test_db
+        .execute(
+            "UPDATE `{ns}_audit`.audit_transaction SET newValue = '\"bogus\"' \
+             WHERE phid = 'PHID-XACT-CMIT-merge'",
         )
         .await;
     let response = get(&test_db, "/feed/", Some(ALICE)).await;
@@ -20402,5 +20479,104 @@ async fn calendar_event_form_previews_render_in_the_phabricator_style() {
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
+    test_db.drop_databases().await;
+}
+
+/// `wip/feed-tail-4`: a logged-out visitor's feed query of "their"
+/// projects (`withMemberPHIDs(array(null))`: none), which shows every
+/// story the visitor can see, as PHP's "Advanced Search"; visitors' feed
+/// queries have no "Save Query" (`$user->isLoggedIn()`).
+#[tokio::test]
+async fn visitors_feeds_of_their_projects_show_every_story() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for path in [
+        "/feed/?viewerProjects=self",
+        "/feed/?userPHIDs=PHID-USER-smtgbo5evsea6efnaz7m",
+    ] {
+        let page = ok_text(get_logged_out(&test_db, path, None).await).await;
+        assert!(
+            page.contains("<title>Query: Advanced Search</title>"),
+            "{page}"
+        );
+        assert!(!page.contains("Save Query"), "{page}");
+    }
+}
+
+/// `wip/feed-tail-4` (review): a revision moved to a repository the viewer
+/// can't see is PHP's (its handle is "Restricted Repository", without a
+/// link); one they can see renders. Stories about objects of an
+/// application with a configured view policy are PHP's (it drops them).
+#[tokio::test]
+async fn feed_stories_of_hidden_repositories_and_restricted_applications() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_revision_stories(&test_db).await;
+    insert_repositories(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction_comment \
+             SET content = 'Plain words.'; \
+             UPDATE `{ns}_differential`.differential_transaction \
+             SET transactionType = 'differential.revision.repository', oldValue = 'null', \
+               newValue = '\"PHID-REPO-empty\"' \
+             WHERE phid = 'PHID-XACT-DREV-update001'",
+        )
+        .await;
+    let page = ok_text(get(&test_db, "/feed/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"<a href="/source/empty/" class="phui-handle">R2 Empty</a>"#),
+        "{page}"
+    );
+
+    // Diffusion restricted to administrators: PHP loads no repository.
+    let restricted = [(
+        "phabricator.application-settings",
+        serde_json::json!({
+            "PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "admin"}}
+        }),
+    )];
+    let response = get_configured(&test_db, "/feed/", Some(ALICE), &restricted).await;
+    assert_eq!(fallback_reason(&response), "feed stories Rust can't render");
+
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository SET viewPolicy = 'no-one' WHERE id = 2")
+        .await;
+    let response = get(&test_db, "/feed/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "handles Rust can't render");
+    test_db.drop_databases().await;
+}
+
+/// `wip/feed-tail-4` (review): commit stories while Diffusion's view
+/// policy is configured are PHP's.
+#[tokio::test]
+async fn commit_stories_of_a_restricted_diffusion() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_repositories(&test_db).await;
+    insert_imported_commits(&test_db).await;
+    insert_commit_and_application_stories(&test_db).await;
+    let response = get_configured(&test_db, "/feed/", Some(ALICE), &[]).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let restricted = [(
+        "phabricator.application-settings",
+        serde_json::json!({
+            "PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "admin"}}
+        }),
+    )];
+    let response = get_configured(&test_db, "/feed/", Some(ALICE), &restricted).await;
+    assert_eq!(fallback_reason(&response), "feed stories Rust can't load");
     test_db.drop_databases().await;
 }

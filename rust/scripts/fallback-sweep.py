@@ -1982,6 +1982,19 @@ def feed_requests():
     gets = [("lists", url) for url in (
         "/", "/feed/", "/feed/query/all/", "/feed/query/projects/", "/notification/",
         "/notification/query/all/", "/notification/query/unread/")]
+    # What else the feed's and notifications' menus and forms link: the
+    # advanced searches, the transaction feed, the lists with more than one
+    # filter, and the email settings which say which notifications a user
+    # gets (`wip/feed-tail-4`).
+    gets += [("more lists", url) for url in (
+        "/feed/query/advanced/", "/notification/query/advanced/", "/feed/transactions/",
+        "/feed/transactions/query/all/", "/feed/?viewerProjects=self",
+        "/notification/?unread=1", "/notification/panel/",
+        "/settings/panel/emailpreferences/", "/settings/panel/emaildelivery/",
+        "/settings/panel/emailformat/")]
+    if users and projects:
+        gets.append(("more lists",
+                     f"/feed/?userPHIDs={users[0][1]}&projectPHIDs={projects[0][1]}"))
     # The next pages of the feed, as each page's last story names them.
     gets += [("feed pager", f"/feed/?after={keys[at]}")
              for at in range(FEED_PAGE - 1, len(keys), FEED_PAGE)]
@@ -2163,18 +2176,35 @@ def ask_feed(viewers, minted, jobs):
             results.append((viewer, kind, f"POST {path} {shown}".rstrip(), status, reason))
 
     posts(ajax, jobs)
-    calls = [(viewer, kind, method, params) for viewer in users
+    # Logged-out visitors call without a token, as a public install's
+    # anonymous Conduit allows (`wip/feed-tail-4`).
+    calls = [(viewer, kind, method, params) for viewer in viewers
              for kind, method, params in conduit]
+
+    def conduit_params(viewer, params):
+        if viewer not in users:
+            return params
+        return {**params, "__conduit__": {"token": keys.get(viewer)}}
     answers = ask_rust(
         [(f"/api/{method}", None, urllib.parse.urlencode({
-            "params": json.dumps({**params, "__conduit__": {"token": keys.get(viewer)}},
-                                 separators=(",", ":")),
+            "params": json.dumps(conduit_params(viewer, params), separators=(",", ":")),
             "output": "json", "__conduit__": "1"}), None)
          for viewer, kind, method, params in calls], jobs)
     for (viewer, kind, method, params), (status, reason) in zip(calls, answers):
         shown = json.dumps(params, separators=(",", ":"))
         results.append((viewer, kind, f"{method} {shown}", status, reason))
     posts(writes, 1)
+    # Requests nginx sends to PHP never reach Rust (`wip/feed-tail-4`).
+    routed = nginx_routes()
+    for index, (viewer, kind, url, status, reason) in enumerate(results):
+        if url.startswith("POST "):
+            path = url.split(" ")[1]
+        elif url.startswith("/"):
+            path = url
+        else:
+            path = "/api/" + url.split(" ")[0]
+        if not routed(path.split("?")[0]):
+            results[index] = (viewer, kind, url, status, "(nginx sends it to PHP)")
     return results
 
 

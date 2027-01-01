@@ -66,7 +66,7 @@ use crate::viewer::WebUser;
 /// reviewers' lists (a `PHUIHandleListView`, which `pht()` renders as it
 /// formats the title, after the links before it) render after the author
 /// and the revision too, in argument order.
-const REVISION_TITLES: [&str; 24] = [
+const REVISION_TITLES: [&str; 26] = [
     "differential:update",
     "differential.revision.summary",
     "differential.revision.testplan",
@@ -91,6 +91,8 @@ const REVISION_TITLES: [&str; 24] = [
     "core:edge",
     "core:view-policy",
     "core:edit-policy",
+    "differential.revision.author",
+    "differential.revision.repository",
 ];
 
 /// `PhabricatorRepositoryIdentityPHIDType`.
@@ -355,11 +357,30 @@ impl TitlePlan {
     /// How PHP renders the title of a story about `object` whose primary
     /// transaction is `primary`, or `None` when Rust can't render it like
     /// PHP.
-    pub(crate) fn new(object: &Phid, primary: &Transaction) -> Option<Self> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match per kind of object, as PHP's transaction classes"
+    )]
+    pub(crate) fn new(
+        config: &phab_core::Config,
+        object: &Phid,
+        primary: &Transaction,
+    ) -> Option<Self> {
         use phab_app_differential::title;
+        // Stories about objects of an application the viewer may not see
+        // (a configured view policy) are PHP's: it drops them.
+        if !story::application_view_is_default(config, object.phid_type()) {
+            return None;
+        }
         let both = || vec![primary.author_phid.clone(), primary.object_phid.clone()];
         let (discarded, title, order) = match object.phid_type() {
-            PhidType::PROJECT => (Vec::new(), title::project_feed_title(primary), Vec::new()),
+            PhidType::PROJECT => (
+                Vec::new(),
+                title::project_feed_title_with_icons(primary, |key| {
+                    phab_app_project::web::icon_label(config, key)
+                }),
+                Vec::new(),
+            ),
             PhidType::REVISION => {
                 let discarded = match primary.transaction_type.as_str() {
                     // Returned from `DifferentialTransaction`'s own switch.
@@ -385,24 +406,55 @@ impl TitlePlan {
                     }
                     // The default title of `PhabricatorCustomField`, which
                     // the Bugzilla bug field keeps.
+                    // Mozilla's uplift request field and the auditors
+                    // field (which can't be disabled) have titles of their
+                    // own, or keep the default one.
                     "core:customfield"
-                        if primary
-                            .metadata_value("customfield:key")
-                            .and_then(Value::as_str)
-                            == Some("differential:bugzilla-bug-id") =>
+                        if matches!(
+                            primary
+                                .metadata_value("customfield:key")
+                                .and_then(Value::as_str),
+                            Some(
+                                "differential:bugzilla-bug-id"
+                                    | "differential:uplift-request"
+                                    | "phabricator:auditors"
+                            )
+                        ) =>
                     {
                         both()
                     }
+                    // Mozilla's AI change: `idx()` of the request's map.
+                    "mozilla.ai-change.request" if primary.new_value.is_object() => both(),
+                    "mozilla.ai-change.approve" => both(),
                     kind if REVISION_TITLES.contains(&kind) => both(),
                     _ => return None,
                 };
                 (discarded, title::feed_title(primary), Vec::new())
             }
-            PhidType::COMMIT if primary.transaction_type == "audit:commit" => (
-                vec![primary.author_phid.clone()],
-                title::audit_feed_title(primary),
-                commit_order(&primary.new_value),
-            ),
+            // `PhabricatorAuditTransaction::getTitleForFeed()` renders the
+            // author's and the commit's links first: its own titles use
+            // them (the commit's alone for `audit:commit`, whose author is
+            // the commit's); the modular and core types' titles, which its
+            // parent renders, throw them away.
+            PhidType::COMMIT => {
+                let (discarded, order) = match primary.transaction_type.as_str() {
+                    "audit:commit" => (
+                        vec![primary.author_phid.clone()],
+                        commit_order(&primary.new_value),
+                    ),
+                    "audit:inline" => (Vec::new(), Vec::new()),
+                    "audit:action"
+                        if matches!(
+                            primary.new_value.as_str(),
+                            Some("accept" | "concern" | "resign" | "close")
+                        ) =>
+                    {
+                        (Vec::new(), Vec::new())
+                    }
+                    _ => (both(), Vec::new()),
+                };
+                (discarded, title::audit_feed_title(primary), order)
+            }
             PhidType::APPLICATION => (
                 Vec::new(),
                 title::application_feed_title(primary),
@@ -429,16 +481,30 @@ impl TitlePlan {
             }
         });
         // `DifferentialRevisionBuildableTransaction` renders the buildable
-        // with `renderHandle()`.
-        let plain = if primary.transaction_type == "harbormaster:buildable" {
-            primary
+        // with `renderHandle()`, and so do the author and repository types
+        // their old and new values.
+        let plain = match primary.transaction_type.as_str() {
+            "harbormaster:buildable" => primary
                 .metadata_value("harbormaster:buildablePHID")
                 .and_then(Value::as_str)
-                .map(|phid| vec![Phid::new(phid)])?
-        } else {
-            Vec::new()
+                .map(|phid| vec![Phid::new(phid)])?,
+            "differential.revision.author" if object.phid_type() == PhidType::REVISION => {
+                revision_value_handles(primary, "PHID-USER-")?
+            }
+            // Repositories are Diffusion's objects.
+            "differential.revision.repository"
+                if object.phid_type() == PhidType::REVISION
+                    && story::application_view_is_default(config, PhidType::REPOSITORY) =>
+            {
+                revision_value_handles(primary, "PHID-REPO-")?
+            }
+            "differential.revision.repository" => return None,
+            _ => Vec::new(),
         };
-        let list_views = primary.transaction_type == "differential.revision.reviewers";
+        let list_views = matches!(
+            primary.transaction_type.as_str(),
+            "differential.revision.reviewers" | "diffusion.commit.auditors"
+        );
         let title_plan = Self {
             discarded,
             title,
@@ -487,6 +553,31 @@ impl TitlePlan {
         }
         (phids, users)
     }
+}
+
+/// The old and new values of a revision's author or repository change,
+/// which its title renders with `renderHandle()` (a plain link): PHIDs of
+/// `prefix` or nothing (a repository only), which differ; `None` for the
+/// values PHP would render otherwise. The transaction's author is never
+/// one of them (a commandeer shows the old author, a foist the new one,
+/// and the author's own link keeps its hovercard).
+fn revision_value_handles(primary: &Transaction, prefix: &str) -> Option<Vec<Phid>> {
+    let value = |value: &Value| match value {
+        Value::String(phid) if phid.starts_with(prefix) => Some(Some(Phid::new(phid.as_str()))),
+        Value::Null if prefix == "PHID-REPO-" => Some(None),
+        _ => None,
+    };
+    let old = value(&primary.old_value)?;
+    let new = value(&primary.new_value)?;
+    if old == new {
+        return None;
+    }
+    Some(
+        old.into_iter()
+            .chain(new)
+            .filter(|phid| *phid != primary.author_phid)
+            .collect(),
+    )
 }
 
 /// The order `PhabricatorAuditTransaction` renders the links of a commit's
@@ -608,7 +699,8 @@ pub(crate) async fn load<S: WebState>(
             return Err(unsupported());
         }
         let primary = story.primary_transaction().ok_or_else(unsupported)?;
-        let plan = TitlePlan::new(&story.object, primary).ok_or_else(unsupported)?;
+        let plan =
+            TitlePlan::new(state.config(), &story.object, primary).ok_or_else(unsupported)?;
         let first = first_comment
             .get(&story.row.chronological_key)
             .copied()
@@ -704,6 +796,23 @@ pub(crate) async fn load<S: WebState>(
     })
 }
 
+/// What [`cursor_story()`] answers for a cursor the viewer can't load.
+const CURSOR_NOT_LOADED: &str = "a cursor the viewer can't load";
+
+/// Whether the viewer loads the story of the cursor `key`: PHP's invalid
+/// cursor error when they don't.
+pub(crate) async fn cursor_is_visible<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: u64,
+) -> Result<bool, PageError> {
+    match cursor_story(state, viewer, key).await {
+        Ok(_) => Ok(true),
+        Err(PageError::Fallback(reason)) if reason == CURSOR_NOT_LOADED => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// The story of the cursor `key` (`?after=`), as the viewer loads it:
 /// `None` when it has no comments to render, a fallback when the viewer
 /// can't load it (PHP's invalid cursor).
@@ -742,7 +851,7 @@ async fn cursor_story<S: WebState>(
         .chain(stories.hidden)
         .next()
         .map(Some)
-        .ok_or(PageError::Fallback("a cursor the viewer can't load"))
+        .ok_or(PageError::Fallback(CURSOR_NOT_LOADED))
 }
 
 /// A `repository_identity` as its handle shows it.
@@ -971,6 +1080,30 @@ impl StoryHandles {
             let scope = crate::harbormaster::Scope::new(state, viewer);
             let loaded = crate::harbormaster::load_handles(state, &scope, &buildables).await?;
             for phid in buildables {
+                let handle = loaded.get(&phid).ok_or_else(missing)?;
+                let uri = handle.uri.clone().ok_or_else(missing)?;
+                handles.insert(
+                    phid.clone(),
+                    Handle {
+                        phid,
+                        name: handle.full_name.clone(),
+                        uri,
+                        closed: handle.closed,
+                        is_user: false,
+                        availability: crate::hovercard::Availability::Full,
+                    },
+                );
+            }
+        }
+
+        // `PhabricatorRepositoryRepositoryPHIDType`: "<monogram> <name>"
+        // (`getLinkName()`, the full name), struck when the repository
+        // isn't active; hidden repositories go to PHP.
+        let repositories = of_type(PhidType::REPOSITORY);
+        if !repositories.is_empty() {
+            let scope = crate::harbormaster::Scope::new(state, viewer);
+            let loaded = crate::harbormaster::load_handles(state, &scope, &repositories).await?;
+            for phid in repositories {
                 let handle = loaded.get(&phid).ok_or_else(missing)?;
                 let uri = handle.uri.clone().ok_or_else(missing)?;
                 handles.insert(
@@ -1422,7 +1555,12 @@ mod tests {
             new,
             Value::Null,
         );
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         assert_eq!(plan.discarded, vec![primary.author_phid.clone()]);
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-alice00000000001", "alice", "/p/alice/", true),
@@ -1447,7 +1585,12 @@ mod tests {
             serde_json::json!("failed"),
             serde_json::json!({"harbormaster:buildablePHID": "PHID-HMBB-one000000000001"}),
         );
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
             handle("PHID-DREV-one000000000001", "D1: One", "/D1", false),
@@ -1472,7 +1615,12 @@ mod tests {
             serde_json::json!({"capability.name": "differential.default.view"}),
         );
         primary.old_value = serde_json::json!("admin");
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         assert_eq!(plan.discarded, Vec::<Phid>::new());
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
@@ -1495,7 +1643,14 @@ mod tests {
         );
         // Other transactions of applications aren't ported.
         primary.transaction_type = "core:edit-policy".to_owned();
-        assert_eq!(TitlePlan::new(&primary.object_phid, &primary), None);
+        assert_eq!(
+            TitlePlan::new(
+                &phab_core::Config::default(),
+                &primary.object_phid,
+                &primary
+            ),
+            None
+        );
     }
 
     #[test]
@@ -1512,7 +1667,12 @@ mod tests {
             serde_json::json!({}),
         );
         primary.old_value = serde_json::json!("Old <b>");
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         let mut resources = Resources::new(0);
         let html = handles.render_title(&mut resources, &plan).unwrap();
         assert_eq!(metas(&html), vec![2, 3], "{html}");
@@ -1531,7 +1691,12 @@ mod tests {
             serde_json::json!({"edge:type": 41, "core.groupID": "x"}),
         );
         primary.old_value = serde_json::json!([]);
-        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         let mut resources = Resources::new(0);
         let html = handles.render_title(&mut resources, &plan).unwrap();
         assert_eq!(metas(&html), vec![2, 3, 4], "{html}");
@@ -1541,6 +1706,267 @@ mod tests {
         );
         // PHP reads the edge type from the first metadata value.
         primary.metadata = serde_json::json!({"core.groupID": "x", "edge:type": 41});
-        assert_eq!(TitlePlan::new(&primary.object_phid, &primary), None);
+        assert_eq!(
+            TitlePlan::new(
+                &phab_core::Config::default(),
+                &primary.object_phid,
+                &primary
+            ),
+            None
+        );
+    }
+
+    /// `wip/feed-tail-4`: the titles of commit stories beyond
+    /// `audit:commit`, revision author and repository changes, AI changes
+    /// and project icons and colors.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "one case per title")]
+    fn commit_revision_and_project_titles_of_feed_tail_4() {
+        let handles = StoryHandles::from_handles(HashMap::from([
+            handle("PHID-USER-alice00000000001", "alice", "/p/alice/", true),
+            handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
+            handle("PHID-CMIT-abc000000000001", "R1:abc: Fix", "/R1:abc", false),
+            handle("PHID-DREV-one000000000001", "D1: One", "/D1", false),
+            handle("PHID-REPO-one000000000001", "R1 One", "/source/one/", false),
+            handle("PHID-PROJ-one000000000001", "One", "/tag/one/", false),
+        ]));
+        let config = phab_core::Config::default();
+        let render = |primary: &Transaction| {
+            let plan = TitlePlan::new(&config, &primary.object_phid, primary)?;
+            let mut resources = Resources::new(0);
+            Some((
+                plan.clone(),
+                handles.render_title(&mut resources, &plan).unwrap(),
+            ))
+        };
+        let commit = "PHID-CMIT-abc000000000001";
+
+        // A comment on a commit: the audit transaction's links thrown away,
+        // then the core title's.
+        let (plan, html) = render(&transaction(
+            commit,
+            "core:comment",
+            Value::Null,
+            Value::Null,
+        ))
+        .unwrap();
+        assert_eq!(plan.discarded.len(), 2);
+        assert_eq!(metas(&html), vec![2, 3], "{html}");
+        assert!(
+            html.contains("</a> added a comment to <a href=\"/R1:abc\""),
+            "{html}"
+        );
+        let (_, html) = render(&transaction(
+            commit,
+            "diffusion.commit.concern",
+            Value::Bool(true),
+            Value::Null,
+        ))
+        .unwrap();
+        assert!(html.contains("</a> raised a concern with <a"), "{html}");
+        // Auditors: untranslated formats with counts, the list inline.
+        let mut auditors = transaction(
+            commit,
+            "diffusion.commit.auditors",
+            serde_json::json!({"PHID-USER-alice00000000001": "audit-required"}),
+            Value::Null,
+        );
+        auditors.old_value = serde_json::json!([]);
+        let (plan, html) = render(&auditors).unwrap();
+        assert!(plan.list_views);
+        assert_eq!(metas(&html), vec![2, 3, 4], "{html}");
+        assert!(
+            html.contains(concat!(
+                r#"</a> added 1 auditor(s) for <a href="/R1:abc" class="phui-handle" "#,
+                r#"data-sigil="hovercard" data-meta="0_3">R1:abc: Fix</a>: <span class="">"#
+            )),
+            "{html}"
+        );
+        // The legacy inline type uses the links it rendered.
+        let (plan, _) = render(&transaction(
+            commit,
+            "audit:inline",
+            Value::Null,
+            Value::Null,
+        ))
+        .unwrap();
+        assert_eq!(plan.discarded, Vec::<Phid>::new());
+        // Auditor values PHP's `array_diff_key()` refuses are PHP's.
+        auditors.old_value = Value::Null;
+        assert!(render(&auditors).is_none());
+
+        // A foist: the new author as a plain link, after the discarded
+        // links and the title's own.
+        let mut author = transaction(
+            "PHID-DREV-one000000000001",
+            "differential.revision.author",
+            serde_json::json!("PHID-USER-alice00000000001"),
+            Value::Null,
+        );
+        author.old_value = serde_json::json!("PHID-USER-bob000000000001");
+        let (plan, html) = render(&author).unwrap();
+        assert_eq!(plan.plain, vec![Phid::new("PHID-USER-alice00000000001")]);
+        assert_eq!(metas(&html), vec![2, 3], "{html}");
+        assert!(
+            html.ends_with(
+                r#"</a> upon <a href="/p/alice/" class="phui-handle phui-link-person">alice</a>."#
+            ),
+            "{html}"
+        );
+        // A commandeer shows the old author; an author which isn't a user
+        // is PHP's.
+        author.author_phid = Phid::new("PHID-USER-alice00000000001");
+        let (plan, html) = render(&author).unwrap();
+        assert_eq!(plan.plain, vec![Phid::new("PHID-USER-bob000000000001")]);
+        assert!(html.contains("</a> commandeered <a"), "{html}");
+        author.old_value = Value::Null;
+        assert!(render(&author).is_none());
+
+        let mut repository = transaction(
+            "PHID-DREV-one000000000001",
+            "differential.revision.repository",
+            serde_json::json!("PHID-REPO-one000000000001"),
+            Value::Null,
+        );
+        let (_, html) = render(&repository).unwrap();
+        assert!(
+            html.ends_with(r#"</a> to <a href="/source/one/" class="phui-handle">R1 One</a>."#),
+            "{html}"
+        );
+        repository.new_value = serde_json::json!("PHID-DIFF-1");
+        assert!(render(&repository).is_none());
+
+        let (_, html) = render(&transaction(
+            "PHID-DREV-one000000000001",
+            "mozilla.ai-change.request",
+            serde_json::json!({"kind": "merge-conflict"}),
+            Value::Null,
+        ))
+        .unwrap();
+        assert!(
+            html.contains("</a> requested approval of an AI merge conflict resolution in <a"),
+            "{html}"
+        );
+        assert!(
+            render(&transaction(
+                "PHID-DREV-one000000000001",
+                "mozilla.ai-change.request",
+                serde_json::json!("merge-conflict"),
+                Value::Null,
+            ))
+            .is_none()
+        );
+
+        // Mozilla's uplift request and the auditors field, after the
+        // discarded links; other fields are PHP's.
+        for (key, words) in [
+            (
+                "differential:uplift-request",
+                "</a> updated the uplift request field for <a",
+            ),
+            ("phabricator:auditors", "</a> updated <a"),
+        ] {
+            let (plan, html) = render(&transaction(
+                "PHID-DREV-one000000000001",
+                "core:customfield",
+                serde_json::json!("x"),
+                serde_json::json!({"customfield:key": key}),
+            ))
+            .unwrap();
+            assert_eq!(plan.discarded.len(), 2);
+            assert!(html.contains(words), "{html}");
+        }
+        assert!(
+            render(&transaction(
+                "PHID-DREV-one000000000001",
+                "core:customfield",
+                serde_json::json!("x"),
+                serde_json::json!({"customfield:key": "std:differential:other"}),
+            ))
+            .is_none()
+        );
+
+        // Icons by `projects.icons`' label, colors by their shade's name.
+        let project = "PHID-PROJ-one000000000001";
+        let (_, html) = render(&transaction(
+            project,
+            "project:icon",
+            serde_json::json!("tag"),
+            Value::Null,
+        ))
+        .unwrap();
+        assert!(
+            html.ends_with(r#"</a> to <span class="phui-timeline-value">Tag</span>."#),
+            "{html}"
+        );
+        let (_, html) = render(&transaction(
+            project,
+            "project:color",
+            serde_json::json!("green"),
+            Value::Null,
+        ))
+        .unwrap();
+        assert!(
+            html.ends_with(r#"</a> to <span class="phui-timeline-value">Green</span>."#),
+            "{html}"
+        );
+        assert!(
+            render(&transaction(
+                project,
+                "project:icon",
+                Value::Null,
+                Value::Null
+            ))
+            .is_none()
+        );
+
+        // A configured icon's label is text: its markup is escaped.
+        let mut configured = phab_core::Config::default();
+        configured.push_layer(
+            "test",
+            serde_json::Map::from_iter([(
+                "projects.icons".to_owned(),
+                serde_json::json!([
+                    {"key": "bold", "name": "<b>Bold</b> & co", "icon": "fa-bold"}
+                ]),
+            )]),
+        );
+        let icon = transaction(
+            project,
+            "project:icon",
+            serde_json::json!("bold"),
+            Value::Null,
+        );
+        let plan = TitlePlan::new(&configured, &icon.object_phid, &icon).unwrap();
+        let html = handles.render_title(&mut Resources::new(0), &plan).unwrap();
+        assert!(
+            html.ends_with(
+                r#"</a> to <span class="phui-timeline-value">&lt;b&gt;Bold&lt;/b&gt; &amp; co</span>."#
+            ),
+            "{html}"
+        );
+
+        // Diffusion's view policy configured: commit stories and
+        // repository handles are PHP's; revisions' other stories aren't.
+        let mut restricted = phab_core::Config::default();
+        restricted.push_layer(
+            "test",
+            serde_json::Map::from_iter([(
+                "phabricator.application-settings".to_owned(),
+                serde_json::json!({
+                    "PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "admin"}}
+                }),
+            )]),
+        );
+        let comment = transaction(commit, "core:comment", Value::Null, Value::Null);
+        assert!(TitlePlan::new(&restricted, &comment.object_phid, &comment).is_none());
+        let moved = transaction(
+            "PHID-DREV-one000000000001",
+            "differential.revision.repository",
+            serde_json::json!("PHID-REPO-one000000000001"),
+            Value::Null,
+        );
+        assert!(TitlePlan::new(&restricted, &moved.object_phid, &moved).is_none());
+        assert!(TitlePlan::new(&config, &moved.object_phid, &moved).is_some());
     }
 }

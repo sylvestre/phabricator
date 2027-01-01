@@ -391,6 +391,11 @@ pub(crate) async fn viewer_projects<S: WebState>(
     state: &S,
     viewer: &WebUser,
 ) -> Result<Vec<Phid>, PageError> {
+    // A logged-out visitor: `withMemberPHIDs(array(null))` matches no
+    // edge.
+    if viewer.is_anonymous() {
+        return Ok(Vec::new());
+    }
     let projects =
         phab_app_project::storage::load_member_projects(state.database(), &viewer.user.phid)
             .await?;

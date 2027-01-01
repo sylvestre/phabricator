@@ -208,20 +208,7 @@ fn policy_name(value: &Value, handles: &HashMap<Phid, Handle>) -> Result<String,
 
 /// `PHUITagView::getShadeName()`.
 pub(crate) fn shade_name(shade: &str) -> &str {
-    match shade {
-        "red" => "Red",
-        "orange" => "Orange",
-        "yellow" => "Yellow",
-        "blue" => "Blue",
-        "indigo" => "Indigo",
-        "violet" => "Violet",
-        "green" => "Green",
-        "grey" => "Grey",
-        "pink" => "Pink",
-        "checkered" => "Checkered",
-        "disabled" => "Disabled",
-        other => other,
-    }
+    phab_app_differential::title::shade_name(shade)
 }
 
 /// A list of handles (`renderHandleList()`).

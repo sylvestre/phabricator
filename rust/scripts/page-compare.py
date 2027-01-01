@@ -1820,6 +1820,27 @@ FEED_TAIL_3_PAGES = [
     "/feed/?userPHIDs=PHID-USER-smtgbo5evsea6efnaz7m", "/p/dave2/", "/p/carol/", "/p/admin/",
     "/p/alice/", "/notification/", "/notification/query/unread/", "/notification/query/all/",
 ]
+# `wip/feed-tail-4`: feeds with stories about commits (a comment, an
+# acceptance, a concern, auditors, subscribers, tags), project icons,
+# colors, members and watchers, revision authors, repositories, parents,
+# AI changes, uplift requests and auditors, and the notifications of
+# those they name, after `seed-feed-tail-4.py` (without it, the dump's
+# stories): `--viewer-pages feed-tail-4 <phsid>`, as alice and admin.
+FEED_TAIL_4_PAGES = [
+    "/", "/feed/", "/feed/query/all/", "/feed/?userPHIDs=PHID-USER-p2ejxxxls4jnndhjs4qb",
+    "/feed/?projectPHIDs=PHID-PROJ-cvurjiwfvh756mv2vhvi",
+    "/feed/?userPHIDs=PHID-USER-gjsswwcaxvzc2p3qhkkk&projectPHIDs=PHID-PROJ-cvurjiwfvh756mv2vhvi",
+    "/feed/?viewerProjects=self", "/p/admin/", "/p/alice/", "/p/bob/", "/project/profile/1/",
+    "/notification/", "/notification/query/unread/", "/notification/query/all/",
+]
+# The feeds of `wip/feed-tail-4` for a logged-out visitor of a public
+# install (after `seed-public-install.sh`): the viewer's projects (none),
+# a user's and a project's stories.
+FEED_TAIL_4_VISITOR_PAGES = [
+    "/", "/feed/", "/feed/query/all/", "/feed/?viewerProjects=self",
+    "/feed/?userPHIDs=PHID-USER-smtgbo5evsea6efnaz7m",
+    "/feed/?projectPHIDs=PHID-PROJ-ny4vv46ou3q6czrebiig", "/project/profile/2/",
+]
 # `wip/logged-out-7`: PHP's 404 of revisions, files, Herald rules, build
 # plans and steps which don't exist, and the login page of the forms PHP
 # shows only to users (`shouldAllowPublic()` false), before anything is
@@ -3151,6 +3172,11 @@ VIEWER_PAGES = {
     # Not a viewer: stories about users and files, after
     # `seed-feed-tail-3.py`, as alice and admin.
     "feed-tail-3": FEED_TAIL_3_PAGES,
+    # Not a viewer: commit, project and revision stories, after
+    # `seed-feed-tail-4.py`, as alice and admin.
+    "feed-tail-4": FEED_TAIL_4_PAGES,
+    # The feeds of `wip/feed-tail-4` for a logged-out visitor.
+    "feed-tail-4-anonymous": FEED_TAIL_4_VISITOR_PAGES,
     # The project forms of `wip/projects-tail-2` for a logged-out visitor.
     "projects-tail-2-anonymous": PROJECTS_TAIL_2_VISITOR_PAGES,
     # The advanced search and picture form of `wip/projects-tail-4` for a
@@ -3442,7 +3468,8 @@ def listed_pages(args):
                                                       ["diffusion-tail-6-anonymous"],
                                                       ["diffusion-tail-7-anonymous"],
                                                       ["herald-tail-4-anonymous"],
-                                                      ["herald-tail-5-anonymous"]):
+                                                      ["herald-tail-5-anonymous"],
+                                                      ["feed-tail-4-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         pages = VIEWER_PAGES[args[1]]
