@@ -1,3 +1,10 @@
+Where it runs in the tag script's order: after the alice, admin, common
+and realdata lists (and `seed-herald-tail.py`) on the private copy, after
+realdata-anonymous on the public one (after `seed-public-install.sh`),
+as `seed-projects-tail.py` does: the stories of its subprojects and
+milestones (parent and milestone transactions, which Rust's feed leaves
+to PHP) show on `/feed/`, `/`, `/home/` and alice's and admin's profiles,
+which those lists check. Its own lists find the projects by name.
 #!/usr/bin/env python3
 """Gives a copy of the development stack the subprojects and milestones
 `wip/projects-tail-6` ported, through PHP (Conduit and its web forms), for
