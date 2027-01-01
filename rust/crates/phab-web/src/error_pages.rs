@@ -440,7 +440,7 @@ async fn view_rejection_of<S: WebState>(
         rules: None,
         application: controller.application,
         crumbs: controller.crumbs,
-            crumbs_border: controller.crumbs_border,
+        crumbs_border: controller.crumbs_border,
         required: controller.required,
         message: Some(message),
     })

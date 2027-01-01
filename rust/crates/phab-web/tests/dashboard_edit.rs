@@ -2005,10 +2005,7 @@ async fn project_policies_are_set_from_the_web() {
             ("policy.edit", edit),
         ]
     };
-    for (view, edit) in [
-        ("PHID-PROJ-docs", "users"),
-        ("users", "PHID-PROJ-docs"),
-    ] {
+    for (view, edit) in [("PHID-PROJ-docs", "users"), ("users", "PHID-PROJ-docs")] {
         let response = post(&test_db, "/dashboard/edit/1/", &form(view, edit)).await;
         assert_eq!(
             fallback_reason(&response),

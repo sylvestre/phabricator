@@ -12308,7 +12308,9 @@ async fn dashboards_with_tags_render_in_the_phabricator_style() {
         )
         .await;
     let page = ok_text(get(&test_db, "/dashboard/view/1/", Some(ALICE)).await).await;
-    let edited = page.find(" edited projects, added ").expect("the edit string");
+    let edited = page
+        .find(" edited projects, added ")
+        .expect("the edit string");
     let rest = &page[edited..];
     let (front, removed, docs) = (
         rest.find("/tag/frontend/").expect("the added project"),
@@ -12410,12 +12412,13 @@ async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
         .await;
     let page = text(get(&test_db, "/dashboard/view/2/", Some(ALICE)).await).await;
     assert!(
-        page.contains(
-            r#"<div class="phui-crumbs-view phui-crumbs-border"><a href="/dashboard/""#
-        ),
+        page.contains(r#"<div class="phui-crumbs-view phui-crumbs-border"><a href="/dashboard/""#),
         "{page}"
     );
-    assert!(page.contains("You Shall Not Pass: Restricted Dashboard"), "{page}");
+    assert!(
+        page.contains("You Shall Not Pass: Restricted Dashboard"),
+        "{page}"
+    );
     let page = text(get(&test_db, "/W2", Some(ALICE)).await).await;
     assert!(
         page.contains(r#"<div class="phui-crumbs-view"><a href="/dashboard/""#),

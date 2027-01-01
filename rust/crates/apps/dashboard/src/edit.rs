@@ -366,7 +366,9 @@ async fn check_scrambled_files(
         .await
         .map_err(phab_db::DbError::from)?;
     if found.is_some() {
-        return Err(unsupported("view policies of objects with files to scramble"));
+        return Err(unsupported(
+            "view policies of objects with files to scramble",
+        ));
     }
     Ok(())
 }

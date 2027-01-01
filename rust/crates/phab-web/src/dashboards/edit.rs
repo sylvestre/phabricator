@@ -555,7 +555,10 @@ fn posted_form<S: WebState>(
         return Err(PageError::Fallback("posts which aren't edit form posts"));
     }
     let name = field(request, "name")?;
-    let policies = Policies::new(field(request, "policy.view")?, field(request, "policy.edit")?);
+    let policies = Policies::new(
+        field(request, "policy.view")?,
+        field(request, "policy.edit")?,
+    );
     Ok((name, policies))
 }
 

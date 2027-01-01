@@ -457,10 +457,19 @@ fn project_edge_title(
             })
             .collect()
     };
-    let what = |list: &[Phid]| if list.len() == 1 { "a project" } else { "projects" };
+    let what = |list: &[Phid]| {
+        if list.len() == 1 {
+            "a project"
+        } else {
+            "projects"
+        }
+    };
     let (text, links) = match (added.is_empty(), removed.is_empty()) {
         (false, true) => (format!(" added {}: ", what(&added)), listed(added, ".")),
-        (true, false) => (format!(" removed {}: ", what(&removed)), listed(removed, ".")),
+        (true, false) => (
+            format!(" removed {}: ", what(&removed)),
+            listed(removed, "."),
+        ),
         // `getTransactionEditString()`: "%s edited projects, added %4$s;
         // removed %6$s." in the US English translation.
         (false, false) => {
