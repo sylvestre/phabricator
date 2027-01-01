@@ -41,8 +41,15 @@ use crate::state::WebState;
 use crate::style::Style;
 use crate::viewer::WebUser;
 
-/// The users whose PHIDs are policies, by PHID.
-type PolicyUsers = HashMap<Phid, phab_auth::User>;
+/// The users and projects whose PHIDs are policies, by PHID, as the
+/// viewer's handles name them.
+#[derive(Default)]
+struct PolicyUsers {
+    users: HashMap<Phid, phab_auth::User>,
+    /// Global policies and projects the viewer sees
+    /// (`crate::project_profile::project_policy()`).
+    projects: HashMap<String, crate::project_profile::ProjectPolicy>,
+}
 
 /// A user's handle name (`getFullName()`).
 fn user_full_name(user: &phab_auth::User) -> String {
@@ -54,62 +61,78 @@ fn user_full_name(user: &phab_auth::User) -> String {
 }
 
 /// The icon and short name of a view policy in a header
-/// (`PhabricatorPolicy::getShortName()`): global, custom and user
-/// policies.
+/// (`PhabricatorPolicy::getShortName()`): global, custom, user and
+/// project policies (a project's handle name and icon; one the viewer
+/// can't see goes to PHP).
 fn policy_name(policy: &str, users: &PolicyUsers) -> Result<(String, String), PageError> {
     let named = |icon: &str, name: &str| Ok((icon.to_owned(), name.to_owned()));
     match policy {
         "public" => named("fa-globe", "Public"),
         "users" => named("fa-users", "All Users"),
         _ if policy.starts_with("PHID-PLCY-") => named("fa-certificate", "Custom Policy"),
-        _ => match users.get(&Phid::new(policy)) {
-            Some(user) => Ok(("fa-user".to_owned(), user_full_name(user))),
-            None => Err(PageError::Fallback(
-                "policies other than global, custom and user ones",
-            )),
-        },
+        _ => {
+            if let Some(user) = users.users.get(&Phid::new(policy)) {
+                return Ok(("fa-user".to_owned(), user_full_name(user)));
+            }
+            match users.projects.get(policy) {
+                Some(project) => Ok((project.icon.clone(), project.name.clone())),
+                None => Err(PageError::Fallback(
+                    "policies other than global, custom and user ones",
+                )),
+            }
+        }
     }
 }
 
-/// The users the policies of an object and of its transactions name.
+/// The users and projects the policies of an object and of its
+/// transactions name.
 async fn policy_users<S: WebState>(
     state: &S,
+    viewer: &WebUser,
     policies: &[&str],
     transactions: &[phab_app_harbormaster::web::Transaction],
 ) -> Result<PolicyUsers, PageError> {
-    let mut phids: Vec<Phid> = policies
-        .iter()
-        .filter(|policy| policy.starts_with("PHID-USER-"))
-        .map(|policy| Phid::new(*policy))
-        .collect();
+    let mut named: Vec<&str> = policies.to_vec();
     for transaction in transactions {
         if matches!(
             transaction.transaction_type.as_str(),
             "core:view-policy" | "core:edit-policy"
         ) {
             for value in [&transaction.old_value, &transaction.new_value] {
-                if let Some(policy) = value
-                    .as_str()
-                    .filter(|policy| policy.starts_with("PHID-USER-"))
-                {
-                    phids.push(Phid::new(policy));
+                if let Some(policy) = value.as_str() {
+                    named.push(policy);
                 }
             }
         }
     }
-    phids.sort();
-    phids.dedup();
-    Ok(
-        phab_auth::user::load_users_by_phid(state.database(), &phids)
-            .await?
-            .into_iter()
-            .map(|user| (user.phid.clone(), user))
-            .collect(),
-    )
+    named.sort_unstable();
+    named.dedup();
+    let phids: Vec<Phid> = named
+        .iter()
+        .filter(|policy| policy.starts_with("PHID-USER-"))
+        .map(|policy| Phid::new(*policy))
+        .collect();
+    let users = phab_auth::user::load_users_by_phid(state.database(), &phids)
+        .await?
+        .into_iter()
+        .map(|user| (user.phid.clone(), user))
+        .collect();
+    let mut projects = HashMap::new();
+    for policy in named {
+        if matches!(policy, "admin" | "no-one") || policy.starts_with("PHID-PROJ-") {
+            if let Some(project) =
+                crate::project_profile::project_policy(state, viewer, policy).await?
+            {
+                projects.insert(policy.to_owned(), project);
+            }
+        }
+    }
+    Ok(PolicyUsers { users, projects })
 }
 
 /// `renderPolicyName()`: `PhabricatorPolicyRef::newTransactionLink()` of
-/// a global, custom or user policy, in `state` (`old` or `new`).
+/// a global, custom, user or project policy, in `state` (`old` or
+/// `new`): a project's handle link, "(Project)" after it.
 fn policy_link(
     policy: &Value,
     state: &str,
@@ -129,7 +152,17 @@ fn policy_link(
             transaction.phid.as_str()
         ),
         _ => {
+            if let Some(project) = users.projects.get(policy)
+                && let Some(href) = &project.href
+            {
+                return Ok(format!(
+                    "<a href=\"{}\">{}</a> (Project)",
+                    escape(href),
+                    escape(&project.name)
+                ));
+            }
             let user = users
+                .users
                 .get(&Phid::new(policy))
                 .ok_or(PageError::Fallback("policies of other objects"))?;
             format!(
@@ -397,8 +430,9 @@ fn edge_projects(transactions: &[phab_app_harbormaster::web::Transaction]) -> Ve
 
 /// `getTitle()` of a tag change (`PhabricatorProjectObjectHasProjectEdgeType`'s
 /// add and remove strings, as the US English translation words them): the
-/// projects' hovercard links, separated by commas. Other edges, and
-/// changes which both add and remove, are PHP's.
+/// projects' hovercard links, separated by commas; a change which adds
+/// and removes is the edit string's. Other edges, and changes which
+/// neither add nor remove, are PHP's.
 fn project_edge_title(
     transaction: &phab_app_harbormaster::web::Transaction,
 ) -> Result<TimelineTitle, PageError> {
@@ -411,27 +445,33 @@ fn project_edge_title(
         return Err(PageError::Fallback("a dashboard transaction not ported"));
     }
     let (added, removed) = edge_changes(transaction)?;
-    let (verb, list) = match (added.is_empty(), removed.is_empty()) {
-        (false, true) => ("added", added),
-        (true, false) => ("removed", removed),
-        _ => return Err(PageError::Fallback("a dashboard transaction not ported")),
+    // `renderHandleList()`: the links, separated by commas, `last` after
+    // the last one.
+    let listed = |list: Vec<Phid>, last: &str| -> Vec<(Phid, String)> {
+        let count = list.len();
+        list.into_iter()
+            .enumerate()
+            .map(|(index, phid)| {
+                let after = if index + 1 == count { last } else { ", " };
+                (phid, after.to_owned())
+            })
+            .collect()
     };
-    let what = if list.len() == 1 {
-        "a project"
-    } else {
-        "projects"
+    let what = |list: &[Phid]| if list.len() == 1 { "a project" } else { "projects" };
+    let (text, links) = match (added.is_empty(), removed.is_empty()) {
+        (false, true) => (format!(" added {}: ", what(&added)), listed(added, ".")),
+        (true, false) => (format!(" removed {}: ", what(&removed)), listed(removed, ".")),
+        // `getTransactionEditString()`: "%s edited projects, added %4$s;
+        // removed %6$s." in the US English translation.
+        (false, false) => {
+            let mut links = listed(added, "; removed ");
+            links.extend(listed(removed, "."));
+            (" edited projects, added ".to_owned(), links)
+        }
+        (true, true) => return Err(PageError::Fallback("a dashboard transaction not ported")),
     };
-    let count = list.len();
-    let links = list
-        .into_iter()
-        .enumerate()
-        .map(|(index, phid)| {
-            let after = if index + 1 == count { "." } else { ", " };
-            (phid, after.to_owned())
-        })
-        .collect();
     Ok(TimelineTitle {
-        text: format!(" {verb} {what}: "),
+        text,
         icon: "fa-link",
         color: None,
         discard_object: false,
@@ -775,7 +815,7 @@ pub(crate) async fn panel_page<S: WebState>(
     let usage = panel_usage(state, viewer, &panel).await?;
     let scope = Scope::new(state, viewer);
     let transactions = transactions(state, "dashboard_paneltransaction", &panel.phid).await?;
-    let users = policy_users(state, &[&panel.view_policy], &transactions).await?;
+    let users = policy_users(state, viewer, &[&panel.view_policy], &transactions).await?;
     let policy = policy_name(&panel.view_policy, &users)?;
     let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, |transaction| {
         title(transaction, &users)
@@ -1091,7 +1131,7 @@ pub(crate) async fn older_events<S: WebState>(
     };
     let scope = Scope::new(state, viewer);
     let transactions = transactions(state, table, phid).await?;
-    let users = policy_users(state, &[&view_policy], &transactions).await?;
+    let users = policy_users(state, viewer, &[&view_policy], &transactions).await?;
     let handles =
         crate::revision_view::load_handles(state, viewer, &edge_projects(&transactions)).await?;
     let timeline = PhuiTimeline::load_page(
@@ -1171,7 +1211,7 @@ pub(crate) async fn dashboard_page<S: WebState>(
     let usage = dashboard_usage(state, viewer, &dashboard).await?;
     let scope = Scope::new(state, viewer);
     let transactions = transactions(state, "dashboard_transaction", &dashboard.phid).await?;
-    let users = policy_users(state, &[&dashboard.view_policy], &transactions).await?;
+    let users = policy_users(state, viewer, &[&dashboard.view_policy], &transactions).await?;
     let policy = policy_name(&dashboard.view_policy, &users)?;
     let mut handle_phids = edge_projects(&transactions);
     handle_phids.extend(tags.iter().cloned());
@@ -1312,7 +1352,7 @@ pub(crate) async fn manage_portal<S: WebState>(
     .await?;
     let scope = Scope::new(state, viewer);
     let transactions = transactions(state, "dashboard_portaltransaction", &portal.phid).await?;
-    let users = policy_users(state, &[&portal.view_policy], &transactions).await?;
+    let users = policy_users(state, viewer, &[&portal.view_policy], &transactions).await?;
     let mut handle_phids = edge_projects(&transactions);
     handle_phids.extend(tags.iter().cloned());
     let handles = crate::revision_view::load_handles(state, viewer, &handle_phids).await?;
@@ -1684,7 +1724,7 @@ mod tests {
 
     #[test]
     fn policies_name_global_and_custom_ones() {
-        let users = PolicyUsers::new();
+        let users = PolicyUsers::default();
         assert_eq!(policy_name("users", &users).unwrap().1, "All Users");
         assert_eq!(
             policy_name("PHID-PLCY-x", &users).unwrap().0,

@@ -286,6 +286,28 @@ pub struct Policies {
     pub view: String,
     /// `policy.edit`.
     pub edit: String,
+    /// Project policies among them which the caller checked the actor
+    /// keeps its capability with (`validatePolicyTransaction()`), so the
+    /// editor sets them too.
+    pub kept: Vec<String>,
+}
+
+impl Policies {
+    /// The policies `view` and `edit`, none of them checked.
+    #[must_use]
+    pub fn new(view: String, edit: String) -> Self {
+        Self {
+            view,
+            edit,
+            kept: Vec::new(),
+        }
+    }
+
+    /// Whether Rust sets `policy` of these: [`is_settable_policy()`], or
+    /// a project policy the caller checked.
+    fn sets(&self, policy: &str, actor: &phab_policy::Viewer) -> bool {
+        is_settable_policy(policy, actor) || self.kept.iter().any(|kept| kept == policy)
+    }
 }
 
 /// Whether Rust sets `policy` from a form: all users, the actor alone,
@@ -313,9 +335,38 @@ fn check_policies(
         (object.edit_policy.as_str(), policies.edit.as_str()),
     ];
     for (old, new) in changed {
-        if old != new && !is_settable_policy(new, &request.viewer) {
+        if old != new && !policies.sets(new, &request.viewer) {
             return Err(unsupported("policies Rust doesn't set"));
         }
+    }
+    Ok(())
+}
+
+/// `scrambleFileSecrets()` of a new view policy: the secrets of the
+/// object's attached files whose own policy is neither public nor "All
+/// Users" change, which Rust doesn't do; such edits are left to PHP.
+async fn check_scrambled_files(
+    request: &ApiRequest<'_>,
+    object: &Edited,
+    policies: &Policies,
+) -> Result<(), MethodError> {
+    if object.view_policy == policies.view {
+        return Ok(());
+    }
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT 1 FROM {} attachment JOIN {} file ON file.phid = attachment.filePHID \
+         WHERE attachment.objectPHID = ? AND file.viewPolicy NOT IN ('public', 'users') LIMIT 1",
+        database.table("file", "file_attachment"),
+        database.table("file", "file")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(object.phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    if found.is_some() {
+        return Err(unsupported("view policies of objects with files to scramble"));
     }
     Ok(())
 }
@@ -954,6 +1005,7 @@ pub async fn apply(
         | Change::Panel { policies, .. }
         | Change::Portal { policies, .. } => {
             check_policies(request, &object, policies)?;
+            check_scrambled_files(request, &object, policies).await?;
         }
         _ => {}
     }
@@ -1119,7 +1171,7 @@ pub async fn create(
         return Err(edit::validation_error(&errors));
     }
     for policy in [&policies.view, &policies.edit] {
-        if !is_settable_policy(policy, &request.viewer) {
+        if !policies.sets(policy, &request.viewer) {
             return Err(unsupported("policies Rust doesn't set"));
         }
     }
