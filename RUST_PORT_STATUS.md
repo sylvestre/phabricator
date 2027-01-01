@@ -10567,3 +10567,52 @@ Branch `wip/transactions-tail-4`, from `fabrique-20270101.1` (865f4efd7a). Detai
   workflow dialogs PHP's) and of the defaults' post (421, no transaction written).
   After the fixes (4dbc2caf32): workspace tests with MySQL 2398 passed, 0 failed (210
   binaries), clippy and `cargo +nightly fmt --check` clean.
+
+## 2027-01-01 (Projects, sixth pass: subprojects and milestones)
+
+Branch `wip/projects-tail-6`, from 3309880f3f. rust/FALLBACK_AUDIT.md ("Projects' tail 6") has the
+tables.
+
+- **The census's blind spot**: the copies have no subproject nor milestone, so
+  `fallback-sweep.py --projects` never reached the hierarchy. It now makes one through PHP
+  (a subproject of the first root project, two milestones, a subproject's milestone, another
+  project's milestone; idempotent) and asks every project's pages, menus and forms, and the
+  links they show (workflows as dialog requests).
+- **Pages of subprojects and milestones** (Phabricator style): crumbs of the ancestors, root
+  first (`project_crumbs()`, on the profile, members, subprojects, manage, menu, picture, edit
+  dialog and subproject creation pages); the parent's "Milestones" and "Subprojects" lists on its
+  profile ("View All", at most 25); a milestone's display name ("Parent (Milestone)") in its
+  profile and Manage titles, its parent's members, policies and color; the members page's
+  milestone note ("Members of the parent project are members of this project."), without join
+  or leave; "Watching Ancestor" when the viewer watches the parent; the subprojects page with both
+  lists, its curtain and notes, and for milestones PHP's notice.
+- **Forms**: a milestone's edit form (no icon, color nor policies; its posts stay PHP's);
+  milestone creation forms with a previous milestone (the "Previous Milestone" hint); PHP's "No
+  Milestones" and "No Subprojects" dialogs for a milestone as parent.
+- **Policies**: policy exceptions of subprojects and milestones (PHP rejects with the project's
+  own policy, or its parent's when the extended policy fails); policy controls list subprojects
+  and parents among the viewer's projects, the first five by name in the column's collation
+  (`PhabricatorProjectQuery`'s default order; Rust kept the five newest before).
+- **Other**: the advanced search forms of builtin queries (`/project/query/advanced/?query=all`,
+  also for visitors); `/project/edit/nocreate/` for visitors (the login page; nginx now sends it
+  to Rust; users keep PHP's dialog).
+- **Census** (fresh copies, warm-up and before with 3309880f3f's binary, after with the branch's,
+  same copies): `--projects` users 1,324 of 12,681 requests (408 URLs) → 239 of 12,649 (75 URLs),
+  visitors 124 of 3,300 (62 URLs) → 2 (1 URL: a parent's profile whose feed has subproject
+  stories, which Rust's feed leaves to PHP).
+- **What stays PHP's**: milestone edit posts, subproject and milestone creation posts, silencing
+  milestones and parents, unwatching a subproject whose parent the viewer watches, Conduit edits
+  of projects with subprojects (descriptions, members), archived projects' Manage pages, pictures
+  whose builtin image PHP must write, feed stories of hierarchy transactions; MFA, passwords,
+  OAuth, tokens and `conduit.connect` by rule.
+- **Shared code**: `profile_menu/` (the engine's ancestors, `chrome_and_crumbs()` without
+  `Result`), `policy_control.rs` (`default_projects()` ordered by name), `diffusion/search.rs`
+  (`builtin_advanced()` made `pub(crate)`); no edit-engine nor transaction code.
+- **Seed**: `seed-projects-tail-6.py` (the "Tail6" hierarchy, through PHP), after the alice,
+  admin, common and realdata lists on the private copy and after realdata-anonymous on the
+  public one: its project stories show on `/feed/`, `/`, `/home/` and the people profiles.
+- New: page-compare lists `projects-tail-6` and `projects-tail-6-anonymous`; nginx location
+  `^/project/edit/((form/default|nocreate)/)?$` and two routing checks; tests `styles.rs`
+  (`project_hierarchies_render_in_the_phabricator_style`,
+  `project_hierarchies_title_milestones_and_list_five_projects`, and the updated creation and
+  advanced search tests), the `project_picture` unit test; each fails without its change.
