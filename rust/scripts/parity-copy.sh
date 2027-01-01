@@ -222,8 +222,10 @@ create() {
   if [ -n "${PARITY_COPY_ROOT-}" ]; then
     # /tmp stays the copy's address (env.sh, scripts), its files live on
     # another disk: cebu's /tmp is a RAM tmpfs other work can fill.
+    [[ "$PARITY_COPY_ROOT" == /* ]] || die "PARITY_COPY_ROOT must be absolute"
+    [ ! -e "$dir" ] && [ ! -L "$dir" ] || die "$dir exists: destroy the copy first"
     mkdir -p "$PARITY_COPY_ROOT/parity-$p"
-    ln -sfn "$PARITY_COPY_ROOT/parity-$p" "$dir"
+    ln -s "$PARITY_COPY_ROOT/parity-$p" "$dir"
   else
     mkdir -p "$dir"
   fi
@@ -330,7 +332,18 @@ destroy() {
   docker volume rm "${p}_app" "${p}_repo" >/dev/null 2>&1 || true
   docker network rm "${p}_net" >/dev/null 2>&1 || true
   if [ -L "/tmp/parity-$p" ]; then
-    rm -rf "$(readlink "/tmp/parity-$p")"
+    # Only a directory this script made: named for the copy, owned by us,
+    # and under PARITY_COPY_ROOT when that is set.
+    local target
+    target=$(readlink -f "/tmp/parity-$p" || true)
+    if [ -n "$target" ] && [ -d "$target" ] && [ "$(basename "$target")" = "parity-$p" ] \
+      && [ -O "$target" ] \
+      && { [ -z "${PARITY_COPY_ROOT-}" ] \
+           || [ "$(dirname "$target")" = "$(readlink -f "$PARITY_COPY_ROOT")" ]; }; then
+      rm -rf "$target"
+    else
+      echo "parity-copy: not deleting ${target:-the target} of /tmp/parity-$p" >&2
+    fi
     rm -f "/tmp/parity-$p"
   else
     rm -rf "/tmp/parity-$p"
