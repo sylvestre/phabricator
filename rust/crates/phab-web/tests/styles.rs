@@ -12226,6 +12226,7 @@ async fn dashboard_lists_render_in_the_phabricator_style() {
 /// project the viewer can't see as "Restricted Project"), the timeline's
 /// tag changes, and the advanced search of builtin queries.
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn dashboards_with_tags_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -12358,6 +12359,7 @@ async fn dashboards_with_tags_render_in_the_phabricator_style() {
 /// the timeline links it with "(Project)"), administrators' dashboards, and
 /// a project policy the viewer can't see, which goes to PHP.
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -12386,7 +12388,7 @@ async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
         .await;
     let page = ok_text(get(&test_db, "/dashboard/view/1/", Some(ALICE)).await).await;
     for expected in [
-        r#"fa-briefcase bluegrey"#,
+        "fa-briefcase bluegrey",
         r#"<a class="policy-link" href="/policy/explain/PHID-DSHB-team/view/" data-sigil="workflow">Frontend</a>"#,
         r#" changed the visibility from &quot;All Users&quot; to &quot;<a href="/tag/frontend/">Frontend</a> (Project)&quot;."#,
     ] {
