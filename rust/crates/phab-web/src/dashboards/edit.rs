@@ -1290,7 +1290,8 @@ fn default_policies<S: WebState>(state: &S, viewer: &WebUser) -> Policies {
 /// on objects without automatic capabilities, spaces or object rules),
 /// marked as checked for the editor. Projects the viewer can't see, and
 /// milestones, stay unchecked: the editor leaves them to PHP, as it does
-/// the policies which would exclude the viewer (PHP's errors).
+/// the policies which would exclude the viewer (PHP's errors). "Public"
+/// is kept as a view policy of public installs.
 async fn keep_project_policies<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1301,6 +1302,14 @@ async fn keep_project_policies<S: WebState>(
         (phab_policy::Capability::VIEW, &policies.view),
         (phab_policy::Capability::EDIT, &policies.edit),
     ] {
+        // "Public" as a view policy where the install allows it (PHP
+        // refuses it for editing: `shouldAllowPublicPolicySetting()`).
+        if policy == "public" {
+            if capability == phab_policy::Capability::VIEW && state.config().allow_public() {
+                kept.push(policy.clone());
+            }
+            continue;
+        }
         if Phid::new(policy.as_str()).phid_type() != phab_core::PhidType::PROJECT
             || crate::project_profile::project_policy(state, viewer, policy)
                 .await?

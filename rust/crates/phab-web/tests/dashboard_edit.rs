@@ -158,7 +158,11 @@ async fn csrf_token(test_db: &TestDatabase) -> String {
 }
 
 async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
-    let config = config();
+    send_in(test_db, request, config()).await
+}
+
+/// [`send()`] with another configuration.
+async fn send_in(test_db: &TestDatabase, request: Request<Body>, config: Config) -> Response {
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
@@ -174,6 +178,16 @@ async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
 
 /// Posts a form as Bob, with `__form__` and a valid CSRF token.
 async fn post(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
+    post_in(test_db, path, pairs, config()).await
+}
+
+/// [`post()`] with another configuration.
+async fn post_in(
+    test_db: &TestDatabase,
+    path: &str,
+    pairs: &[(&str, &str)],
+    config: Config,
+) -> Response {
     let token = csrf_token(test_db).await;
     let mut all = vec![("__form__", "1"), ("__csrf__", token.as_str())];
     all.extend_from_slice(pairs);
@@ -186,7 +200,7 @@ async fn post(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Res
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(body))
         .unwrap();
-    send(test_db, request).await
+    send_in(test_db, request, config).await
 }
 
 /// Gets a page as Bob.
@@ -2093,6 +2107,47 @@ async fn project_policies_are_set_from_the_web() {
         )
         .await,
         ["PHID-PROJ-build"]
+    );
+
+    // "Public" as a view policy of public installs only (PHP's policy
+    // control doesn't offer it elsewhere, nor for editing).
+    let public = panel_form(&[("policy.view", "public")]);
+    assert_eq!(
+        fallback_reason(&post(&test_db, "/dashboard/panel/edit/1/", &public).await),
+        "policies Rust doesn't set"
+    );
+    let mut public_install = config();
+    let mut values = Map::new();
+    values.insert("policy.allow-public".to_owned(), json!(true));
+    public_install.push_layer("public", values);
+    let edit_public = panel_form(&[("policy.view", "users"), ("policy.edit", "public")]);
+    assert_eq!(
+        fallback_reason(
+            &post_in(
+                &test_db,
+                "/dashboard/panel/edit/1/",
+                &edit_public,
+                public_install.clone()
+            )
+            .await
+        ),
+        "policies Rust doesn't set"
+    );
+    let response = post_in(
+        &test_db,
+        "/dashboard/panel/edit/1/",
+        &public,
+        public_install,
+    )
+    .await;
+    assert_eq!(location(&response), "http://phabricator.test/W1");
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT viewPolicy AS line FROM `{ns}_dashboard`.dashboard_panel WHERE id = 1",
+        )
+        .await,
+        ["public"]
     );
 
     // Attached files whose secrets a new view policy scrambles.

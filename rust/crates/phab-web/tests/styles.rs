@@ -12459,7 +12459,7 @@ async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
 
     // A project the viewer can't see, named by an older policy
     // transaction (members see their projects whatever their policy):
-    // PHP names it "Restricted Project".
+    // PHP's restricted handle, "Restricted Project (Project)", no link.
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
@@ -12475,6 +12475,21 @@ async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
                'core:view-policy', '\"PHID-PROJ-hidden\"', '\"admin\"', \
                '{{\"source\":\"web\"}}', '{{}}', 10, 10)"
         ))
+        .await;
+    let page = ok_text(get(&test_db, "/dashboard/view/2/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            " changed the visibility from &quot;Restricted Project (Project)&quot; to \
+             &quot;Administrators&quot;."
+        ) || page.contains(
+            " changed the visibility from \"Restricted Project (Project)\" to \
+             \"Administrators\"."
+        ),
+        "{page}"
+    );
+    // A project which doesn't exist stays PHP's.
+    test_db
+        .execute("DELETE FROM `{ns}_project`.project WHERE id = 2")
         .await;
     let response = get(&test_db, "/dashboard/view/2/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "policies of other objects");

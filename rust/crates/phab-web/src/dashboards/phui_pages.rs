@@ -49,6 +49,8 @@ struct PolicyUsers {
     /// Global policies and projects the viewer sees
     /// (`crate::project_profile::project_policy()`).
     projects: HashMap<String, crate::project_profile::ProjectPolicy>,
+    /// Projects the viewer can't see ("Restricted Project").
+    restricted: Vec<String>,
 }
 
 /// A user's handle name (`getFullName()`).
@@ -118,16 +120,55 @@ async fn policy_users<S: WebState>(
         .map(|user| (user.phid.clone(), user))
         .collect();
     let mut projects = HashMap::new();
+    let mut restricted = Vec::new();
     for policy in named {
         if matches!(policy, "admin" | "no-one") || policy.starts_with("PHID-PROJ-") {
             if let Some(project) =
                 crate::project_profile::project_policy(state, viewer, policy).await?
             {
                 projects.insert(policy.to_owned(), project);
+            } else if policy.starts_with("PHID-PROJ-")
+                && hidden_project(state, viewer, policy).await?
+            {
+                restricted.push(policy.to_owned());
             }
         }
     }
-    Ok(PolicyUsers { users, projects })
+    Ok(PolicyUsers {
+        users,
+        projects,
+        restricted,
+    })
+}
+
+/// Whether `policy` is a project (not a milestone) the viewer can't see.
+async fn hidden_project<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    policy: &str,
+) -> Result<bool, PageError> {
+    let database = state.database();
+    let Some(project) = phab_app_project::storage::load_by_phid(database, &[Phid::new(policy)])
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(false);
+    };
+    if project.is_milestone() {
+        return Ok(false);
+    }
+    let visible = phab_app_project::policy::has_capability(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        &project,
+        phab_policy::Capability::VIEW,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    Ok(!visible)
 }
 
 /// `renderPolicyName()`: `PhabricatorPolicyRef::newTransactionLink()` of
@@ -143,7 +184,8 @@ fn policy_link(
         .as_str()
         .ok_or(PageError::Fallback("an unusual policy transaction"))?;
     Ok(match policy {
-        "public" => "Public".to_owned(),
+        // `getName()`, not the header's short name.
+        "public" => "Public (No Login Required)".to_owned(),
         "users" => "All Users".to_owned(),
         "admin" => "Administrators".to_owned(),
         "no-one" => "No One".to_owned(),
@@ -152,6 +194,11 @@ fn policy_link(
             transaction.phid.as_str()
         ),
         _ => {
+            // A project the viewer can't see: its restricted handle, no
+            // link.
+            if users.restricted.iter().any(|phid| phid == policy) {
+                return Ok("Restricted Project (Project)".to_owned());
+            }
             if let Some(project) = users.projects.get(policy)
                 && let Some(href) = &project.href
             {
