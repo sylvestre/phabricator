@@ -168,6 +168,15 @@ async fn check_phantoms<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), 
             .collect()
     };
     let (commits, projects) = (of(PhidType::COMMIT), of(PhidType::PROJECT));
+    // PHP purges notifications about objects of an application the viewer
+    // can't see; Rust doesn't evaluate application policies here.
+    for (list, kind) in [(&commits, PhidType::COMMIT), (&projects, PhidType::PROJECT)] {
+        if !list.is_empty() && !story::application_view_is_default(state.config(), kind) {
+            return Err(PageError::Fallback(
+                "notifications about objects of an application with a configured view policy",
+            ));
+        }
+    }
     let viewer_policy = viewer.user.viewer();
     let visible_commits = story::visible_commits(
         database,

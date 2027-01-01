@@ -51,6 +51,10 @@ fn story_title(
     story: &VisibleStory,
 ) -> Result<Option<Title>, StoryError> {
     let primary = story.primary_transaction().ok_or(UNSUPPORTED)?;
+    // Objects of an application with a configured view policy are PHP's.
+    if !crate::story::application_view_is_default(config, story.object.phid_type()) {
+        return Err(UNSUPPORTED);
+    }
     if story.object.phid_type() == phab_core::PhidType::PROJECT {
         return title::project_feed_title_with_icons(primary, |key| {
             phab_app_project::web::icon_label(config, key)

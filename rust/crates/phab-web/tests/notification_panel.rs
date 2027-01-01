@@ -172,7 +172,14 @@ async fn setup() -> Option<TestDatabase> {
 }
 
 async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
-    let config = config();
+    send_configured(test_db, request, config()).await
+}
+
+async fn send_configured(
+    test_db: &TestDatabase,
+    request: Request<Body>,
+    config: Config,
+) -> Response {
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
@@ -441,6 +448,71 @@ async fn unread_commit_and_project_notifications() {
     test_db.execute(&notify("PHID-PROJ-open", 7)).await;
     let response = panel(&test_db).await;
     assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+
+    // Commits: one in a repository nobody can see (PHP's handle is
+    // incomplete: a phantom), then visible; with Diffusion's view policy
+    // configured, PHP would purge them all: PHP's.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (1, 'PHID-REPO-hidden', 'Hidden', NULL, NULL, 'git', '{}', 1, 1, 'no-one', \
+               'no-one', 'no-one', '/nowhere/1/'); \
+             INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (1, 1, 'PHID-CMIT-hidden', '9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c', 1, \
+               'none', 'One', 1035, NULL)",
+        )
+        .await;
+    add_story(
+        &test_db,
+        9,
+        "PHID-DREV-one",
+        "differential.revision.accept",
+        false,
+    )
+    .await;
+    test_db.execute(&notify("PHID-CMIT-hidden", 9)).await;
+    let response = panel(&test_db).await;
+    assert_eq!(
+        fallback(&response),
+        Some("phantom notifications PHP discards")
+    );
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository SET viewPolicy = 'users'")
+        .await;
+    let response = panel(&test_db).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let mut restricted = config();
+    restricted.push_layer(
+        "restricted",
+        Map::from_iter([(
+            "phabricator.application-settings".to_owned(),
+            json!({"PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "admin"}}}),
+        )]),
+    );
+    let response = send_configured(
+        &test_db,
+        Request::post("/notification/panel/")
+            .header(header::COOKIE, ALICE)
+            .header(header::HOST, "phabricator.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("__ajax__=true&__metablock__=2"))
+            .unwrap(),
+        restricted,
+    )
+    .await;
+    assert_eq!(
+        fallback(&response),
+        Some("notifications about objects of an application with a configured view policy")
+    );
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_feed`.feed_storynotification WHERE chronologicalKey = {}",
+            chronological_key(9)
+        ))
+        .await;
 
     for object in ["PHID-PROJ-closed", "PHID-CMIT-gone"] {
         test_db.execute(&notify(object, 8)).await;

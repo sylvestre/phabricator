@@ -367,6 +367,11 @@ impl TitlePlan {
         primary: &Transaction,
     ) -> Option<Self> {
         use phab_app_differential::title;
+        // Stories about objects of an application the viewer may not see
+        // (a configured view policy) are PHP's: it drops them.
+        if !story::application_view_is_default(config, object.phid_type()) {
+            return None;
+        }
         let both = || vec![primary.author_phid.clone(), primary.object_phid.clone()];
         let (discarded, title, order) = match object.phid_type() {
             PhidType::PROJECT => (
@@ -486,9 +491,14 @@ impl TitlePlan {
             "differential.revision.author" if object.phid_type() == PhidType::REVISION => {
                 revision_value_handles(primary, "PHID-USER-")?
             }
-            "differential.revision.repository" if object.phid_type() == PhidType::REVISION => {
+            // Repositories are Diffusion's objects.
+            "differential.revision.repository"
+                if object.phid_type() == PhidType::REVISION
+                    && story::application_view_is_default(config, PhidType::REPOSITORY) =>
+            {
                 revision_value_handles(primary, "PHID-REPO-")?
             }
+            "differential.revision.repository" => return None,
             _ => Vec::new(),
         };
         let list_views = matches!(
@@ -1909,5 +1919,54 @@ mod tests {
             ))
             .is_none()
         );
+
+        // A configured icon's label is text: its markup is escaped.
+        let mut configured = phab_core::Config::default();
+        configured.push_layer(
+            "test",
+            serde_json::Map::from_iter([(
+                "projects.icons".to_owned(),
+                serde_json::json!([
+                    {"key": "bold", "name": "<b>Bold</b> & co", "icon": "fa-bold"}
+                ]),
+            )]),
+        );
+        let icon = transaction(
+            project,
+            "project:icon",
+            serde_json::json!("bold"),
+            Value::Null,
+        );
+        let plan = TitlePlan::new(&configured, &icon.object_phid, &icon).unwrap();
+        let html = handles.render_title(&mut Resources::new(0), &plan).unwrap();
+        assert!(
+            html.ends_with(
+                r#"</a> to <span class="phui-timeline-value">&lt;b&gt;Bold&lt;/b&gt; &amp; co</span>."#
+            ),
+            "{html}"
+        );
+
+        // Diffusion's view policy configured: commit stories and
+        // repository handles are PHP's; revisions' other stories aren't.
+        let mut restricted = phab_core::Config::default();
+        restricted.push_layer(
+            "test",
+            serde_json::Map::from_iter([(
+                "phabricator.application-settings".to_owned(),
+                serde_json::json!({
+                    "PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "admin"}}
+                }),
+            )]),
+        );
+        let comment = transaction(commit, "core:comment", Value::Null, Value::Null);
+        assert!(TitlePlan::new(&restricted, &comment.object_phid, &comment).is_none());
+        let moved = transaction(
+            "PHID-DREV-one000000000001",
+            "differential.revision.repository",
+            serde_json::json!("PHID-REPO-one000000000001"),
+            Value::Null,
+        );
+        assert!(TitlePlan::new(&restricted, &moved.object_phid, &moved).is_none());
+        assert!(TitlePlan::new(&config, &moved.object_phid, &moved).is_some());
     }
 }

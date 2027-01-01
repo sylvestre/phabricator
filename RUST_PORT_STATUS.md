@@ -10548,6 +10548,15 @@ tables ("Feed and notifications 4").
   `feed-tail-4` (14 pages) and `feed-tail-4-anonymous` (7), `parity/web-writes/feed-tail-4-alice.json`
   (46: 46 same), `parity/writes/feed-tail-4-text-alice.json` (37: 37 same); tests in `title.rs`,
   `feed_builder.rs`, `tests/notification_panel.rs` and `tests/styles.rs`; no new nginx route.
+- **Security review** (nothing high or medium; fixed): stories about objects of an application
+  whose view policy is configured (`phabricator.application-settings`, `policy.locked`) or which
+  is uninstalled go to PHP (`story::application_view_is_default`: in `load_visible`, the title
+  plans, `feed.query`'s text, a revision's repository handle and the menu's commits and projects);
+  PHP drops those stories and purges their notifications. The dump configures only Differential's
+  custom `differential.default.view`, so nothing changes on it. New tests: a revision moved to a
+  repository nobody can see, an unread notification about an existing commit of such a
+  repository, a cursor on an existing revision alice can't see, Diffusion restricted (the feed
+  and the menu), an escaped configured icon label.
 - **Checks** (release build of b3ad1c5d46; later commits are clippy attributes, tests and docs):
   workspace tests with MySQL 2399 passed, 0 failed (210 binaries); `cargo +nightly fmt --check`
   and clippy `--workspace --all-targets -D warnings` clean; nginx routing 577 ok, 0 other; `test_page_compare.py` OK (34 tests). Page-compare on fresh fab69
