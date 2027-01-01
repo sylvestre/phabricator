@@ -82,7 +82,7 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
-use crate::viewer::WebUser;
+use crate::viewer::{UsersOnly, WebUser};
 use crate::{datasource, revision_edit, system, transactions, web_edit};
 
 /// Why the editor leaves an edit which makes a cycle of dependencies to PHP.
@@ -746,7 +746,7 @@ async fn refusal<S: WebState>(
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn dialog<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     style: Style,
     Path((key, phid)): Path<(String, String)>,
     method: Method,
@@ -1344,7 +1344,7 @@ async fn ferret_page<S: WebState>(
 /// `GET|POST /search/source/{relationshipKey}/{sourcePHID}/`.
 pub(crate) async fn source<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     style: Style,
     Path((key, phid)): Path<(String, String)>,
     RawQuery(query): RawQuery,

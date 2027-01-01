@@ -2537,3 +2537,19 @@ Fichiers : `rust/crates/phab-web/src/feed_builder.rs`, `feed_search.rs`, `feed.r
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création de jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` et Mercurial hors champ ; `feed.for_email` (décision en attente). Restent à PHP par choix : les vues `html` de `feed.query`, `/feed/transactions/` (non routé), `/notification/?unread=1`, les notifications fantômes.
 
 Pas de question ouverte.
+
+## Ajouts du 1er janvier 2027, Differential, neuvième passe (`wip/differential-tail-9`)
+
+Fichiers : `rust/crates/phab-web/src/relationships.rs`, `revision_list.rs`, `revision_edit.rs`, `revision_view/mod.rs`, `diff_page.rs`, `search_page.rs` (partagé, changement minime : le menu d'application des requêtes de changesets est celui des révisions), `rust/nginx/rust-web.conf` (une route élargie), `rust/scripts/fallback-sweep.py`, `page-compare.py`, `test-nginx-routing.sh`.
+
+- **Sélecteur de commits (« Edit Related Commits »)** : la source n'est servie qu'après le chargement existant de la révision (application Differential et Diffusion, politiques de vue et d'édition, comme pour les parents et enfants). Le commit nommé par la requête est cherché comme `withIdentifiers()` de PHP, puis filtré par la politique de vue de son dépôt (`load_visible_by_identifiers`, `load_visible_by_phids`, inchangées) ; un hachage ambigu ne nomme rien. Les résultats du moteur Ferret passent par `selector_results()`, qui ne garde que les poignées visibles du lecteur (inchangé). Les noms que le motif non ancré de PHP accepterait sans être des noms de commits vont à PHP. Aucune écriture.
+- **Dialogue « Edit Related Commits »** : même chargement et même contrôle d'édition que les dialogues de parents ; un commit lié que le lecteur ne voit pas est affiché « Restricted Diffusion Commit », sans nom ni URI. Les envois du formulaire étaient déjà ceux de Rust (`wip/commits-hg`) ; nginx les lui envoie maintenant (`revision.has-commit` seulement ; le dialogue d'un commit reste à PHP).
+- **« Edit Query » d'une requête intégrée** : seulement pour les requêtes intégrées que le lecteur a (visiteurs compris) et qu'il n'a pas désactivées ; aucune ligne lue ni écrite au-delà des requêtes nommées ; pas de résultats.
+- **Requêtes des changesets** (`query/advanced/`, `query/edit/`) : après le chargement du diff sous la politique du lecteur (inchangé) ; `query/advanced/` enregistre la requête vide comme PHP (écriture en `GET`, mêmes colonnes, vérifiée contre la ligne de PHP) ; la page des requêtes enregistrées est celle des autres moteurs (`manage_page`, contrôles inchangés). Un diff sans révision va à PHP.
+- **Formulaire d'édition envoyé sans changement** : mêmes contrôles qu'un envoi avec changement (jeton CSRF, capacité d'édition, validations) ; l'éditeur enregistre la révision et met en file la publication comme PHP, sans transaction. **Plan de test requis vide** : l'erreur de PHP (texte fixe), rien d'écrit.
+- **Lien « Base » de l'historique (`?id=`)** : lu comme l'identifiant 0 (le diff actif), la chaîne de requête conservée telle quelle dans le lien de téléchargement (déjà échappée par le rendu existant).
+- **« Referenced Files »** : le nom `D<id>/new/.<epoch>.diff` est reconnu comme un diff brut ; le nom est toujours échappé à l'affichage, et les autres noms vont à PHP.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création de jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` et Mercurial hors champ (les noms de commits Mercurial ne sont que lus en base). Restent à PHP par choix : le dialogue et le sélecteur de révisions d'un commit, les envois des visiteurs aux dialogues de relations (boîte de connexion de PHP), les thèmes sombres et pour daltoniens.
+
+Pas de question ouverte.

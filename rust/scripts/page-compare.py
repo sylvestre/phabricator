@@ -1791,12 +1791,14 @@ DIFFERENTIAL_TAIL_9_PAGES = [
     "/D9112?id=", "/D50?id=",
 ]
 # The same for a logged-out visitor of a public install: "All Revisions"'
-# "Edit Query", the changesets' advanced search, the "Base" link. After `seed-public-install.sh`: `--viewer-pages
+# "Edit Query", the changesets' advanced search, the "Base" link, a
+# relationship dialog's login page. After `seed-public-install.sh`: `--viewer-pages
 # differential-tail-9-anonymous`.
 DIFFERENTIAL_TAIL_9_VISITOR_PAGES = [
     "/differential/query/advanced/?query=all",
     "/differential/diff/9165/changesets/query/advanced/",
     "/D9112?id=",
+    "/search/rel/revision.has-child/PHID-DREV-5fgap3ce554j55iyper7/",
 ]
 
 # `wip/files-tail-4`, after `seed-files-tail-4.py`, as alice and admin:
