@@ -7,7 +7,11 @@
 import importlib.util
 import os
 import tempfile
+import contextlib
+import io
+import shutil
 import unittest
+import unittest.mock
 
 SPEC = importlib.util.spec_from_file_location(
     "page_compare", os.path.join(os.path.dirname(os.path.abspath(__file__)), "page-compare.py"))
@@ -30,21 +34,111 @@ class ColdMarkupListsTest(unittest.TestCase):
         self.assertEqual(session, page_compare.ANONYMOUS)
         self.assertIn("/D9116?id=9123", pages)
 
-    def test_the_shared_stack_keeps_its_cache(self):
-        saved = os.environ.get("PHAB_COMPARE_DB")
-        try:
-            os.environ["PHAB_COMPARE_DB"] = "phabricator-phabdb-1"
-            self.assertIsNone(page_compare.copy_database())
-            self.assertEqual(page_compare.markup_cache_rows(0), 0)
-            with self.assertRaises(SystemExit):
-                page_compare.compare_phabricator("s", ["/D1"], cold_lists=True)
-            os.environ["PHAB_COMPARE_DB"] = "fab65-db"
-            self.assertEqual(page_compare.copy_database(), "fab65-db")
-        finally:
-            if saved is None:
+class CopyDatabaseTest(unittest.TestCase):
+    """page-compare changes the markup cache of a parity copy only."""
+
+    def setUp(self):
+        self.saved = (os.environ.get("PHAB_COMPARE_DB"), page_compare.PROXY,
+                      page_compare.COPY_PORT_FILE, page_compare.subprocess.run,
+                      page_compare.fetch_phabricator)
+        self.dir = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.dir, "parity-fab65"))
+        with open(os.path.join(self.dir, "parity-fab65", "port"), "w") as port:
+            port.write("1165\n")
+        page_compare.COPY_PORT_FILE = os.path.join(self.dir, "parity-{}", "port")
+        page_compare.PROXY = "http://127.0.0.1:1165"
+        self.commands = []
+        self.rows = []
+
+    def record(self, command, input=None, **_):
+        self.commands.append((command, input))
+        return unittest.mock.Mock(stdout=self.rows.pop(0) if self.rows else "")
+
+    def tearDown(self):
+        (database, page_compare.PROXY, page_compare.COPY_PORT_FILE,
+         page_compare.subprocess.run, page_compare.fetch_phabricator) = self.saved
+        if database is None:
+            os.environ.pop("PHAB_COMPARE_DB", None)
+        else:
+            os.environ["PHAB_COMPARE_DB"] = database
+        shutil.rmtree(self.dir)
+
+    def quietly(self, *args, **kwargs):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            page_compare.compare_phabricator(*args, **kwargs)
+        return out.getvalue()
+
+    def test_a_copy_is_its_database_behind_its_own_proxy(self):
+        os.environ["PHAB_COMPARE_DB"] = "fab65-db"
+        self.assertEqual(page_compare.copy_database(), "fab65-db")
+
+    def test_anything_else_is_refused(self):
+        for database in ("phabricator-phabdb-1", "phabricator_phabdb_1", "0123456789ab",
+                         "fab66-db", "", "fab65-db; DROP"):
+            os.environ["PHAB_COMPARE_DB"] = database
+            self.assertIsNone(page_compare.copy_database(), database)
+        os.environ["PHAB_COMPARE_DB"] = "fab65-db"
+        page_compare.PROXY = "http://localhost:1090"
+        self.assertIsNone(page_compare.copy_database())
+        with self.assertRaises(SystemExit):
+            page_compare.compare_phabricator("s", ["/D1"], cold_lists=True)
+
+    def test_no_command_runs_off_a_copy(self):
+        def refuse(*args, **kwargs):
+            raise AssertionError(f"ran {args}")
+        page_compare.subprocess.run = refuse
+        page_compare.fetch_phabricator = lambda path, phsid, rust: (
+            200, "page", True if rust else None)
+        for database in (None, "phabricator-phabdb-1"):
+            if database is None:
                 os.environ.pop("PHAB_COMPARE_DB", None)
             else:
-                os.environ["PHAB_COMPARE_DB"] = saved
+                os.environ["PHAB_COMPARE_DB"] = database
+            self.assertIsNone(page_compare.markup_cache_keys())
+            page_compare.delete_markup_cache_keys({"k@1@x"})
+            verdict, _ = page_compare.compare_uncached("/D1", "s", {"k@1@x"})
+            self.assertEqual(verdict, "same")
+            self.assertIn("same", self.quietly("s", ["/D1"]))
+
+    def test_only_the_keys_given_are_deleted(self):
+        os.environ["PHAB_COMPARE_DB"] = "fab65-db"
+        page_compare.subprocess.run = self.record
+        page_compare.delete_markup_cache_keys({"XCMT:PHID-XCMT-b@22@x", "it's@22@x"})
+        [(command, sql)] = self.commands
+        self.assertEqual(command[:4], ["docker", "exec", "-i", "fab65-db"])
+        self.assertEqual(
+            sql, "DELETE FROM phabricator_cache.cache_markupcache WHERE cacheKey IN "
+                 "('XCMT:PHID-XCMT-b@22@x', 'it\\'s@22@x')")
+
+    def test_a_page_deletes_the_rows_php_wrote_for_it_and_no_other(self):
+        os.environ["PHAB_COMPARE_DB"] = "fab65-db"
+        page_compare.subprocess.run = self.record
+        # Before PHP's page: the dump's row and the previous page's (the
+        # same second); after it, PHP's new row too.
+        self.rows = ["old@22@x\nprevious@22@x\n", "old@22@x\nprevious@22@x\nnew@22@x\n"]
+        pages = iter([(200, "php 0_1", None), (200, "rust 0_0", True),  # PHP cold, Rust warm
+                      (200, "page", None), (200, "page", True),        # both warm
+                      (200, "page", True), (200, "page", None)])       # both cold
+        page_compare.fetch_phabricator = lambda path, phsid, rust: next(pages)
+        out = self.quietly("s", ["/D9116"])
+        deletes = [sql for _, sql in self.commands if sql.startswith("DELETE")]
+        self.assertEqual(deletes, ["DELETE FROM phabricator_cache.cache_markupcache "
+                                   "WHERE cacheKey IN ('new@22@x')"])
+        self.assertIn("same", out)
+
+    def test_a_cold_list_restores_the_cache_it_emptied(self):
+        os.environ["PHAB_COMPARE_DB"] = "fab65-db"
+        page_compare.subprocess.run = self.record
+        page_compare.fetch_phabricator = lambda path, phsid, rust: (
+            200, "page", True if rust else None)
+        self.quietly("s", ["/D1", "/D2"], cold_lists=True)
+        sqls = [sql for _, sql in self.commands]
+        self.assertEqual(len(sqls), 4)
+        self.assertIn("CREATE TABLE phabricator_cache.cache_markupcache_page_compare "
+                      "LIKE phabricator_cache.cache_markupcache", sqls[0])
+        self.assertEqual(sqls[1:3], ["DELETE FROM phabricator_cache.cache_markupcache"] * 2)
+        self.assertIn("INSERT INTO phabricator_cache.cache_markupcache SELECT * FROM "
+                      "phabricator_cache.cache_markupcache_page_compare", sqls[3])
 
 
 class SameStateVerdictTest(unittest.TestCase):

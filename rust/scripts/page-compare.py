@@ -3512,26 +3512,80 @@ def fetch_phabricator(path, phsid, rust):
     return status, body, served
 
 
+# Where `parity-copy.sh` writes the proxy port of copy `<prefix>`.
+COPY_PORT_FILE = "/tmp/parity-{}/port"
+# The table `cache_markupcache` is saved in while a cold-markup list runs.
+MARKUP_CACHE = "phabricator_cache.cache_markupcache"
+MARKUP_CACHE_SAVED = "phabricator_cache.cache_markupcache_page_compare"
+
+
 def copy_database():
-    """The database container of the copy compared, or `None` on the
-    shared stack (whose caches page-compare leaves alone)."""
-    database = os.environ.get("PHAB_COMPARE_DB")
-    return database if database and database != "phabricator-phabdb-1" else None
+    """The database container of the parity copy compared, or `None`:
+    page-compare only changes the caches of a copy `parity-copy.sh` made,
+    whose database is `<prefix>-db` and whose proxy (`PHAB_COMPARE_PROXY`)
+    is that copy's (`/tmp/parity-<prefix>/port`). Anything else (the
+    shared stack, a container ID, a copy's database behind another proxy)
+    is left alone."""
+    database = os.environ.get("PHAB_COMPARE_DB", "")
+    match = re.fullmatch(r"([a-z][a-z0-9]*)-db", database)
+    if not match:
+        return None
+    try:
+        with open(COPY_PORT_FILE.format(match.group(1))) as port_file:
+            port = port_file.read().strip()
+    except OSError:
+        return None
+    if not port.isdigit() or PROXY not in (f"http://127.0.0.1:{port}",
+                                           f"http://localhost:{port}"):
+        return None
+    return database
 
 
-def markup_cache_rows(since, delete=False):
-    """The copy's markup cache rows written since `since` (a Unix time,
-    PHP's `dateCreated`), or none on the shared stack; `delete` removes
-    them instead, back to what the cache held before."""
-    database = copy_database()
-    if database is None:
-        return 0
-    where = f"FROM phabricator_cache.cache_markupcache WHERE dateCreated >= {int(since)}"
+def sql_quote(value):
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def copy_sql(sql):
+    """Runs `sql` on the copy's database (`copy_database()`, which must
+    be set); its rows."""
     done = subprocess.run(
-        ["docker", "exec", "-i", database, "mysql", "-uroot", "-ppassword", "-N"],
-        input=f"DELETE {where}" if delete else f"SELECT COUNT(*) {where}",
-        capture_output=True, text=True, check=True)
-    return 0 if delete else int(done.stdout.split()[0])
+        ["docker", "exec", "-i", copy_database(), "mysql", "-uroot", "-ppassword", "-N"],
+        input=sql, capture_output=True, text=True, check=True)
+    return done.stdout.splitlines()
+
+
+def markup_cache_keys():
+    """The keys of the copy's markup cache rows, or `None` off a copy."""
+    if copy_database() is None:
+        return None
+    return set(copy_sql(f"SELECT cacheKey FROM {MARKUP_CACHE}"))
+
+
+def delete_markup_cache_keys(keys):
+    """Deletes the copy's markup cache rows of `keys` (those PHP wrote
+    while drawing a page), back to what the cache held before."""
+    if copy_database() is None or not keys:
+        return
+    copy_sql(f"DELETE FROM {MARKUP_CACHE} WHERE cacheKey IN "
+             f"({', '.join(sql_quote(key) for key in sorted(keys))})")
+
+
+def save_markup_cache():
+    """Saves the copy's markup cache before a cold-markup list empties it."""
+    copy_sql(f"DROP TABLE IF EXISTS {MARKUP_CACHE_SAVED}; "
+             f"CREATE TABLE {MARKUP_CACHE_SAVED} LIKE {MARKUP_CACHE}; "
+             f"INSERT INTO {MARKUP_CACHE_SAVED} SELECT * FROM {MARKUP_CACHE}")
+
+
+def empty_markup_cache():
+    copy_sql(f"DELETE FROM {MARKUP_CACHE}")
+
+
+def restore_markup_cache():
+    """Puts back the rows `save_markup_cache()` saved, and only them."""
+    copy_sql(f"DELETE FROM {MARKUP_CACHE}; "
+             f"INSERT INTO {MARKUP_CACHE} SELECT * FROM {MARKUP_CACHE_SAVED}; "
+             f"DROP TABLE {MARKUP_CACHE_SAVED}")
 
 
 def same_state_verdict(cold, warm):
@@ -3554,18 +3608,18 @@ def same_state_verdict(cold, warm):
     return "same", warm[:4]
 
 
-def compare_uncached(path, phsid, since):
-    """`wip/cold-markup-1`: PHP rendered `path` without a markup cache row
-    and filled it (`loadPreprocessorCaches()`: the block views its
-    `preprocessText()` rendered took new metadata IDs), then Rust read the
-    row, so the two pages were fetched at different cache states. Compares
-    again at the same state each time: with the rows PHP filled (PHP, then
-    Rust), then without them (the rows written since `since` removed; Rust
+def compare_uncached(path, phsid, filled):
+    """`wip/cold-markup-1`: PHP rendered `path` without markup cache rows
+    and filled them (`filled`, their keys: `loadPreprocessorCaches()`, the
+    block views its `preprocessText()` rendered took new metadata IDs),
+    then Rust read them, so the two pages were fetched at different cache
+    states. Compares again at the same state each time: with the rows PHP
+    filled (PHP, then Rust), then without them (those keys deleted; Rust
     first, then PHP, which fills them again). `same_state_verdict()`."""
     php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
     rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
     warm = (php_status, php, rust_status, rust, served)
-    markup_cache_rows(since, delete=True)
+    delete_markup_cache_keys(filled)
     rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
     php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
     cold = (php_status, php, rust_status, rust, served)
@@ -3575,8 +3629,9 @@ def compare_uncached(path, phsid, since):
 def compare_cold_and_warm(path, phsid):
     """The lists of `COLD_MARKUP_LISTS`: `path` with an empty markup
     cache (Rust first, then PHP, which fills it), then with the rows PHP
-    filled (PHP, then Rust). `same_state_verdict()`."""
-    markup_cache_rows(0, delete=True)
+    filled (PHP, then Rust). `same_state_verdict()`. The list saves the
+    cache before and restores it after (`compare_phabricator()`)."""
+    empty_markup_cache()
     rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
     php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
     cold = (php_status, php, rust_status, rust, served)
@@ -3587,32 +3642,44 @@ def compare_cold_and_warm(path, phsid):
 
 
 def compare_phabricator(phsid, pages, cold_lists=False):
-    import time
-    if cold_lists and copy_database() is None:
-        raise SystemExit("the cold-markup lists empty the markup cache: a copy only")
+    if cold_lists:
+        if copy_database() is None:
+            raise SystemExit("the cold-markup lists empty the markup cache: "
+                             "a parity copy only (PHAB_COMPARE_DB and PHAB_COMPARE_PROXY)")
+        save_markup_cache()
+        try:
+            compare_pages(phsid, pages, cold_lists)
+        finally:
+            restore_markup_cache()
+        return
+    compare_pages(phsid, pages, cold_lists)
+
+
+def compare_pages(phsid, pages, cold_lists):
     print(f"{'page':48} {'php':>4} {'rust':>4}  verdict")
     for path in pages:
-        since = time.time()
         if cold_lists:
             verdict, (php_status, php, rust_status, rust) = compare_cold_and_warm(path, phsid)
             report(path, verdict, php_status, php, rust_status, rust)
             continue
+        before = None if RUST_FIRST else markup_cache_keys()
         if RUST_FIRST:
             rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
             php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
         else:
             php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+            filled = None if before is None else markup_cache_keys() - before
             rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
         if served is None:
             verdict = "(PHP serves it)"
         elif isinstance(served, str):
             verdict = f"(PHP serves it: {served})"
-        elif not RUST_FIRST and markup_cache_rows(since):
+        elif not RUST_FIRST and filled:
             # PHP's page was its first render of texts it hadn't cached,
             # Rust's read the cache PHP filled: two cache states. Both are
             # compared again, each at one state on both sides, so the
             # page gives the same verdict whatever ran before it.
-            verdict, (php_status, php, rust_status, rust) = compare_uncached(path, phsid, since)
+            verdict, (php_status, php, rust_status, rust) = compare_uncached(path, phsid, filled)
         elif php == rust and php_status == rust_status:
             verdict = "same"
         else:
