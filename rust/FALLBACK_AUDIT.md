@@ -2575,6 +2575,53 @@ Sites (`fallback-sites.py`): 3,892 → 3,894, Herald 196 → 198 (the new guards
 
 Evidence: `parity/web-writes/herald-tail-4.json` (11: rules of six adapters created, form errors, an edit and its form, disabling, a rule about rules created and one enabled) 9 same, 2 left to PHP, 0 DIFFERENT; `herald-tail-4-alice.json` (4: personal commit, mail and project rules, a global rule refused) 4 same; `web-writes-public/herald-tail-4-anonymous.json` (4) 3 same, 1 left to PHP. page-compare's `herald-tail-4` (53 pages: the rules' pages, forms and dialogs, the webhook's pages and forms, the rule transcripts' transaction views) same as alice (52, the creation form PHP's) and admin (53); `herald-tail-4-anonymous` 52 same, 1 PHP's (the webhook's page).
 
+## Diffusion's tail 7: commits Git no longer has, sync logs, creation and form pages (`wip/diffusion-tail-7`)
+
+From `rust-port` 2a0176ba45 (`fabrique-20261231.3`). Census on fresh copies of `cebu-20261216.sql`, release builds (the tag's, then the branch's): `fallback-sweep.py --diffusion --file-ajax` as alice and admin on a private copy, as `anonymous` and `nobody` on a copy made public by `seed-public-install.sh`. The before census matches the sixth pass's after census exactly.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--diffusion --file-ajax`, users (alice, admin) | 405 of 2,645 (211 of 1,367 URLs) | 368 of 2,645 (187 URLs) |
+| `--diffusion --file-ajax`, visitors (`anonymous`, `nobody`) | 16 of 1,296 | 0 of 1,296 |
+
+| Reason (`--diffusion --file-ajax`) | before users / visitors | after users / visitors |
+|---|---|---|
+| Diffusion pages Rust doesn't draw (admin's creation pages, the sync log and its queries, symbols) | 16 / 0 | 2 / 0 (`/diffusion/symbol/main/`) |
+| a commit Git can't read (R2's 101 and 102, `/R2:` and `/diffusion/2/commit/`) | 8 / 8 | 0 / 0 |
+| unpublished commits (R2's 103) | 4 / 4 | 0 / 0 |
+| commits Diffusion hasn't imported (`?before=` through one) | 4 / 4 | 0 / 0 |
+| the pages of the repository form whose fields Rust doesn't write (Policies, Symbols) | 6 / 0 | 0 / 0 (R1's two: "Mercurial repositories") |
+| the repository picture form | 3 / 0 | 0 / 0 |
+| identity edit actions (`form/default/`) | 2 / 0 | 0 / 0 |
+| Mercurial repositories | 247 / 0 | 251 / 0 (+ `?vcs=hg` of the two creation pages, R1's Policies and Symbols) |
+| a working copy this host doesn't have (R3, outside the repositories' directory) | 97 / 0 | 97 / 0 |
+| commits of other repositories (commit edits of R1's hg commits) | 10 / 0 | 10 / 0 |
+| a binary this host lacks (R1's manage pages, `hg`) | 4 / 0 | 4 / 0 |
+| (not routed) the sync log's export | 2 / 0 | 2 / 0 |
+| paths which are not a map (`lastmodifiedquery` with `{}`) | 2 / 0 | 2 / 0 |
+
+(The after census ran on the build before a2d881ad6f, which only renames R1's two form pages' reason from "the pages of the repository form..." to "Mercurial repositories"; the same requests.)
+
+Ported:
+
+1. **Commits Git doesn't have** (`diffusion/commit_page.rs`): PHP's `loadCommitState()` runs three Git queries (branches, tags, refs) and swallows their `CommandException`; when all three fail Rust asks `diffusion.existsquery` and, when it says no, draws the page PHP draws: the warning "This commit no longer exists in the repository...", no Branches/Tags properties nor the branches behavior, the "Empty Commit" (no path changes) or "Commit No Longer Exists" notice instead of the paths, no changeset formation. A failure of only some queries, an existsquery error or true, a hint in `repository_commithint` for an empty commit stay PHP's.
+2. **Unpublished commits** without hold reasons (`holdReasons`/`autocloseReason`): the "Unpublished Commit · Learn More" panel and the orange "Unpublished" tag. Commits without an author date: "Authored on" with an empty date (absent, null, empty or zero; anything else PHP's).
+3. **`?before=` through a commit Diffusion hasn't imported** (`file_page.rs`): PHP's `DiffusionRenameHistoryQuery::loadCommitId()` calls `getID()` on null: its unhandled `Error` page, for visitors too.
+4. **Sync logs** (`diffusion/sync_log.rs`): `synclog/`, `query/all/`, `query/advanced/` (saves the empty query, as PHP) and `query/edit/`; the empty table only (an install with a sync event falls back).
+5. **Repository creation** for users with "Can Create Repositories" (`diffusion/create.rs`): the chooser on `/diffusion/edit/` and `form/default/` (links keep the path), the Git form (`?vcs=git`, posting to its path). Configured forms, Spaces, no Projects, missing builtin images, `?vcs=hg`, other parameters and posts stay PHP's.
+6. **The picture form** (`diffusion/picture.rs`): the builtin pictures in PHP's order, deduplicated, "Default Picture", the upload box. A repository with a picture, missing builtins, query strings stay PHP's.
+7. **The Policies and Symbols pages** of a Git repository (`repository_form.rs`, `GET` without query): "Visible To"/"Editable By" (`policy_control.rs`) and "Languages" (joined by ", ") / "Uses Symbols From"; symbol sources and posts stay PHP's.
+8. **The identity form's `form/default/`**: the creation form, posting to its own path.
+
+What stays PHP's, and why:
+
+- Mercurial (by rule): its commits, manage pages, commit edits, creation (`?vcs=hg`) and form pages.
+- R3's working copy outside the repositories' directory (Rust can't see PHP's filesystem there).
+- The symbol search (`/diffusion/symbol/<name>/`): PHP's external sources answer from PHP's own function and class tables.
+- The sync log's export (not routed), `lastmodifiedquery` with `paths: {}` (malformed).
+
+Evidence: page-compare lists `diffusion-tail-7` (alice, admin) and `diffusion-tail-7-anonymous` (public copy), every page compared by hand on fab65/fab66 first (0 diff lines each).
+
 ## Diffusion's tail 6: Git failures PHP lets through, missing working copies, lint, creation (`wip/diffusion-tail-6`)
 
 From `rust-port` a529c83b4a (`fabrique-20261230.1`). Census on fresh copies of `cebu-20261216.sql`, release builds: `fallback-sweep.py --diffusion --file-ajax` as alice and admin on a private copy, as `anonymous` and `nobody` on a copy made public by `seed-public-install.sh`.

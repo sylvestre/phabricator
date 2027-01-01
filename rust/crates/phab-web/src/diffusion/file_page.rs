@@ -14,9 +14,10 @@
 //!
 //! Every decision is made before the file is written, so a page left to
 //! PHP (`421`) stores nothing. `?before=` redirects to the previous
-//! commit of the file (blame's "Skip Past This Commit"). Left to PHP:
-//! what [`super::phabricator`] leaves it, `before` with a line or through
-//! commits Diffusion hasn't imported, `lint`, `encode` settings other
+//! commit of the file (blame's "Skip Past This Commit"); through a commit
+//! Diffusion hasn't imported, PHP's unhandled exception page. Left to PHP:
+//! what [`super::phabricator`] leaves it, `before` with a line, `lint`,
+//! `encode` settings other
 //! than ISO-8859-1 and Windows-1252 and text which is not UTF-8 without
 //! one (PHP guesses its encoding), JSON PHP explains with a message or whose numbers are floats,
 //! Remarkup PHP hasn't cached views of, coverage, the viewer's
@@ -313,13 +314,20 @@ async fn first_parent(context: &Context, commit: &str) -> Result<Option<String>,
 
 /// `DiffusionRenameHistoryQuery`'s `loadCommitId()` and
 /// `loadCommitSequence()`: the commit's ID and its first path change's
-/// sequence. A commit Diffusion hasn't imported is PHP's fatal error, one
-/// without path changes its type error.
+/// sequence. A commit Diffusion hasn't imported is PHP's fatal error
+/// (`getID()` of the null `executeOne()` gives), which Rust draws as PHP's
+/// unhandled exception page; one without path changes is PHP's type error,
+/// left to PHP.
 async fn commit_sequence<S: WebState>(
     state: &S,
     context: &Context,
     identifier: &str,
 ) -> Result<(i64, i64), PageError> {
+    // `withIdentifiers()` matches a prefix too: only full hashes are
+    // looked up exactly.
+    if identifier.len() != 40 || !identifier.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(PageError::Fallback("abbreviated commit hashes"));
+    }
     let database = state.database();
     let commit = super::commits::load(
         database,
@@ -328,7 +336,16 @@ async fn commit_sequence<S: WebState>(
     )
     .await?
     .pop()
-    .ok_or(PageError::Fallback("commits Diffusion hasn't imported"))?;
+    .ok_or_else(|| {
+        let mut controller =
+            crate::error_pages::Controller::new(&super::dialogs::DIFFUSION_DIALOG, "/diffusion/");
+        controller.required = super::CONTEXT_RESOURCES;
+        crate::error_pages::Unhandled::raised(
+            "Error",
+            "Call to a member function getID() on null",
+            controller,
+        )
+    })?;
     let sequence = sequence_of(state, context, commit.id).await?;
     Ok((commit.id, sequence))
 }

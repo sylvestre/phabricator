@@ -70,6 +70,18 @@ pub(crate) fn info_view_icon_view(
     body: Option<&str>,
     view: &TagView,
 ) -> String {
+    let title = title.map(escape);
+    info_view_html(resources, (severity, flush), title.as_deref(), body, view)
+}
+
+/// [`info_view_icon_view()`] with a title of HTML.
+fn info_view_html(
+    resources: &mut Resources,
+    (severity, flush): (&str, bool),
+    title: Option<&str>,
+    body: Option<&str>,
+    view: &TagView,
+) -> String {
     let icon = match severity {
         "error" => Some("fa-exclamation-circle"),
         "warning" => Some("fa-exclamation-triangle"),
@@ -98,7 +110,7 @@ pub(crate) fn info_view_icon_view(
                 phutil_tag(
                     "h1",
                     &Attrs::new().with("class", "phui-info-view-head"),
-                    Some(&escape(title)),
+                    Some(title),
                 )
             });
             let body = body.map(|body| div("phui-info-view-body", body));
@@ -115,6 +127,27 @@ pub(crate) fn info_view_icon_view(
                 body.unwrap_or_default()
             ))
         },
+    )
+}
+
+/// [`info_view_icon()`] whose title is HTML (`setTitle()` of an array of
+/// text and tags).
+///
+/// Neither `title_html` nor `body_html` is escaped: callers must pass only
+/// HTML Rust built (with `phutil_tag` and escaped text), never a value from
+/// a request or the database as is.
+pub(crate) fn info_view_icon_html_title(
+    resources: &mut Resources,
+    severity: &str,
+    title_html: &str,
+    body_html: &str,
+) -> String {
+    info_view_html(
+        resources,
+        (severity, false),
+        Some(title_html),
+        Some(body_html),
+        &TagView::default(),
     )
 }
 

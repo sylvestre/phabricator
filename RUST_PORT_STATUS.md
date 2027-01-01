@@ -10464,3 +10464,54 @@ Branch `wip/system-tail-4`, from `fabrique-20261231.3` (2a0176ba45). rust/FALLBA
   realdata-anonymous 786 / 12 / 5, system-tail-4-anonymous 31 / 0 / 0; every DIFFERENT is D9115's.
   Workspace tests with MySQL 2391 / 2391 (at 501d61455d), nginx routing 577 ok / 0 non-ok, fmt and
   clippy clean.
+
+## 2027-01-01 (Diffusion, seventh pass: commits Git no longer has, sync logs, creation and form pages)
+
+Branch `wip/diffusion-tail-7`, from `rust-port` 2a0176ba45 (`fabrique-20261231.3`);
+rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 7").
+
+- **Ported** (Phabricator style, Git only): the commit page of imported commits Git doesn't have
+  (`loadCommitState()`'s three queries fail as PHP swallows them, then `diffusion.existsquery` is
+  false: the warning, no branches or tags, "Empty Commit" / "Commit No Longer Exists" instead of the
+  paths), of unpublished commits without hold reasons ("Unpublished Commit" panel and tag) and of
+  commits without an author date; `?before=` through a commit Diffusion hasn't imported (PHP's
+  `Error` page, for visitors too); the sync logs when the install has no sync event (`synclog/`,
+  `query/all/`, `query/advanced/`, `query/edit/`); repository creation for administrators (the
+  chooser on `/diffusion/edit/` and `form/default/`, the Git form with `?vcs=git`); the repository
+  picture form; the Policies and Symbols pages of Git repositories (`GET`); the identity form's
+  `form/default/`.
+- **Census** (fresh copies of `cebu-20261216.sql`, release builds): `--diffusion --file-ajax` users
+  405 → 368 of 2,645, visitors 16 → 0 of 1,296.
+- **Left to PHP**: Mercurial (by rule: 251 of the 368, including `?vcs=hg` and R1's form pages); R3's
+  working copy outside the repositories' directory (97); commit edits of R1's hg commits (10); R1's
+  manage pages (`hg`, 4); the symbol search (PHP's external sources read PHP's own function and
+  class tables; 2); the sync log's export (not routed, 2); `lastmodifiedquery` with `paths: {}`
+  (malformed, 2). Also: commits with hints or hold reasons, sync logs with events, configured
+  creation forms, Spaces, repositories with a picture, symbol sources, every post of these forms.
+- **Shared code** (minimal): `phui/layout.rs` gains `info_view_icon_html_title()` (a `PHUIInfoView`
+  whose title is HTML Rust built; `info_view_icon_view()` still escapes, through a common private
+  function); `project_picture.rs` makes `FORMATS`, `Choice` and `buttons` `pub(crate)`;
+  `phab-db/src/schema.rs` adds `repository_syncevent`'s contract (`id`); `apps/diffusion/src/git.rs`
+  names its "a Git command which fails" reason `COMMAND_FAILS`.
+- New: page-compare's `diffusion-tail-7` (22 pages) and `diffusion-tail-7-anonymous` (8); tests in
+  `styles.rs` (`diffusion_tail_7_pages_render_in_the_phabricator_style`,
+  `commits_without_changes_render` in the commit page test, `?before=` through an unimported
+  commit); no seed script, no web-writes corpus (the only write is the empty saved query of
+  `query/advanced/`, as PHP), no new nginx route.
+- **Checks** (release build of 6ea9284622; later commits are docs only): workspace tests
+  with MySQL 2389 passed, 0 failed (210 binaries); `cargo +nightly fmt --check` and clippy
+  `--workspace --all-targets -D warnings` clean; nginx routing 577 ok, 0 other; `test_page_compare.py`
+  OK (34 tests). Page-compare on fresh fab69 (private) and fab65 (public): alice 866 / 0 / 4, admin
+  930 / 4 / 4, common 65 / 14 / 0, diffusion-tail-7 22 / 0 / 0 (alice and admin), after
+  `seed-herald-tail.py` realdata 518 / 31 / 4; public copy (session `none`): anonymous 61 / 0 / 0,
+  realdata-anonymous 786 / 12 / 5, diffusion-tail-7-anonymous 8 / 0 / 0; every DIFFERENT is
+  D9115's.
+- **Review** (read-only, another agent; no high or medium): `?before=` with an abbreviated commit
+  now falls back (it drew PHP's 500 where PHP redirects); the Policies page checks Spaces itself
+  (it already fell back through `policy_control.rs`); tests for the picture, configured form and
+  partly read commit fallbacks; `info_view_icon_html_title()` documents its unescaped input
+  (306cad67d3). Admin's list moved 929 / 5 to 930 / 4: `/diffusion/edit/2/page/policies/`.
+- **Parity-all** (release build of 306cad67d3, fresh fab66 and fab67): writes 1816 / 60 / 0,
+  web-writes 3220 / 159 / 0, verdicts == scenarios: the tag's totals exactly (no corpus added or
+  changed). diffusion-tail-7 22 / 0 / 0 (alice, admin) and -anonymous 8 / 0 / 0 again on those
+  copies.

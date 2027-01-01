@@ -163,12 +163,75 @@ struct Facts {
     committer: Option<Provenance>,
     /// "Reviewer": the user of the `reviewerPHID` detail.
     reviewer: Option<Phid>,
-    author_epoch: i64,
+    /// `None` for a commit without an author date (an empty note).
+    author_epoch: Option<i64>,
     /// The handle of the commit's revision, if any.
     revision: Option<Handle>,
     /// The commits it reverts, and those which revert it.
     reverts: Vec<Handle>,
     reverted_by: Vec<Handle>,
+    /// `getCommitExists()`: whether Git still has the commit. When it
+    /// doesn't, the error panel says so, and the details show no parents,
+    /// branches, tags or references.
+    exists: bool,
+    /// The commit isn't permanent: the "Unpublished" tag and panel.
+    unpublished: bool,
+    /// `renderStatusMessage()` of the main column, when the page shows no
+    /// changesets: its title and text.
+    status: Option<(&'static str, &'static str)>,
+}
+
+/// One query of `loadCommitState()`: its answer, or `None` when it raises
+/// PHP's `CommandException` (a Git command which fails), which the
+/// controller catches. Other errors are the page's.
+async fn state_query(
+    context: &Context,
+    method: &dyn phab_conduit::Method,
+    params: Value,
+) -> Result<Option<Value>, PageError> {
+    match context
+        .execute(method, params, phab_auth::Writes::Skipped)
+        .await?
+    {
+        Ok(value) => Ok(Some(value)),
+        Err(phab_conduit::MethodError::Conduit {
+            code,
+            info: Some(info),
+        }) if code == "ERR-CONDUIT-CORE" && info.starts_with("Command failed with error #") => {
+            Ok(None)
+        }
+        // A command which fails, whose exception Rust doesn't reproduce:
+        // the page shows its message only for a commit Git has, which
+        // `load()` leaves to PHP.
+        Err(phab_conduit::MethodError::Unsupported(reason))
+            if reason == phab_app_diffusion::git::COMMAND_FAILS =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(context.page_error(error, false)),
+    }
+}
+
+/// `getAuthorEpoch()` as `phabricator_datetime()` shows it: `None` for
+/// the empty note of a commit without an author date, which PHP renders
+/// as "Authored on " (`phabricator_format_local_time()` of a falsy epoch);
+/// a date Rust can't read as PHP does goes to PHP.
+fn author_date(commit: &Commit) -> Result<Option<i64>, PageError> {
+    if let Some(epoch) = commit.author_epoch() {
+        return Ok(Some(epoch));
+    }
+    // `getCommitRef()`: the `ref` map's key, else the detail.
+    let value = commit
+        .detail("ref")
+        .and_then(Value::as_object)
+        .and_then(|reference| reference.get("authorEpoch"))
+        .or_else(|| commit.detail("authorEpoch"));
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if text.is_empty() || text == "0" => Ok(None),
+        Some(Value::Number(number)) if number.as_i64() == Some(0) => Ok(None),
+        Some(_) => Err(PageError::Fallback("unusual author dates")),
+    }
 }
 
 /// The handles of the commits the edges of `edge_type` name, which
@@ -384,8 +447,15 @@ async fn load<S: WebState>(
     if commit.has_flags(commits::IMPORTED_UNREACHABLE) {
         return Err(PageError::Fallback("unreachable commits"));
     }
-    if !commit.has_flags(commits::IMPORTED_PERMANENT) {
-        return Err(PageError::Fallback("unpublished commits"));
+    // `newPublisherHoldReasons()`: the panel of an unpublished commit
+    // without hold reasons says "No further details are available.".
+    let unpublished = !commit.has_flags(commits::IMPORTED_PERMANENT);
+    if unpublished
+        && ["holdReasons", "autocloseReason"]
+            .iter()
+            .any(|key| commit.detail(key).is_some_and(phab_core::php::is_truthy))
+    {
+        return Err(PageError::Fallback("unpublished commits with hold reasons"));
     }
     // `if ($data->getCommitDetail('reviewerPHID'))`: a user's handle.
     let reviewer = match commit.detail("reviewerPHID") {
@@ -458,13 +528,47 @@ async fn load<S: WebState>(
     };
     let transactions = transactions(state, &commit).await?;
 
-    // `loadCommitState()`: a failure is an error PHP shows.
+    // `loadCommitState()`: PHP catches the queries' `CommandException`s,
+    // then asks `diffusion.existsquery`: a commit Git no longer has is the
+    // page's error panel; the errors of a commit Git has are the messages
+    // PHP shows, which Rust leaves to PHP.
     let identifier = commit.identifier.clone();
-    let failed = |_| PageError::Fallback("a commit Git can't read");
-    let parents = context
-        .call(&Query(CommitParentsQuery), json!({"commit": identifier}))
-        .await
-        .map_err(failed)?;
+    let parents = state_query(
+        context,
+        &Query(CommitParentsQuery),
+        json!({"commit": identifier}),
+    )
+    .await?;
+    let merges = state_query(
+        context,
+        &Query(MergedCommitsQuery),
+        json!({"commit": identifier, "limit": MERGE_LIMIT + 1}),
+    )
+    .await?;
+    let refs = state_query(context, &Query(RefsQuery), json!({"commit": identifier})).await?;
+    let answered = [parents.is_some(), merges.is_some(), refs.is_some()];
+    let exists = match state_answers(answered) {
+        Some(true) => true,
+        Some(false) => {
+            let exists = context
+                .call(
+                    &Query(phab_app_diffusion::exists_query::ExistsQuery),
+                    json!({"commit": identifier}),
+                )
+                .await
+                .map_err(|_| PageError::Fallback("a commit Git can't read"))?;
+            if phab_core::php::is_truthy(&exists) {
+                return Err(PageError::Fallback("a commit Git can't read"));
+            }
+            false
+        }
+        None => return Err(PageError::Fallback("a commit Git can't read")),
+    };
+    let (parents, merges, refs) = (
+        parents.unwrap_or(Value::Null),
+        merges.unwrap_or(Value::Null),
+        refs.unwrap_or(Value::Null),
+    );
     let parents: Vec<String> = parents
         .as_array()
         .map(|parents| {
@@ -475,17 +579,6 @@ async fn load<S: WebState>(
                 .collect()
         })
         .unwrap_or_default();
-    let merges = context
-        .call(
-            &Query(MergedCommitsQuery),
-            json!({"commit": identifier, "limit": MERGE_LIMIT + 1}),
-        )
-        .await
-        .map_err(failed)?;
-    let refs = context
-        .call(&Query(RefsQuery), json!({"commit": identifier}))
-        .await
-        .map_err(failed)?;
     let refs: Vec<String> = refs
         .as_array()
         .map(|refs| {
@@ -504,9 +597,24 @@ async fn load<S: WebState>(
     if limited || changes.len() > CHANGES_LIMIT {
         return Err(PageError::Fallback("commits of more than 100 paths"));
     }
-    if changes.is_empty() {
-        return Err(PageError::Fallback("empty commits"));
+    // `DiffusionCommitHintQuery` of an empty commit: an unreadable or
+    // rewritten commit is PHP's.
+    if changes.is_empty() && has_hint(state, repository, &commit.identifier).await? {
+        return Err(PageError::Fallback("commits with hints"));
     }
+    let status = if changes.is_empty() {
+        Some((
+            "Empty Commit",
+            "This commit is empty and does not affect any paths.",
+        ))
+    } else if !exists {
+        Some((
+            "Commit No Longer Exists",
+            "This commit no longer exists in the repository.",
+        ))
+    } else {
+        None
+    };
     let mut changesets = Vec::new();
     for change in &changes {
         if !matches!(change.change_type, 1..=3) {
@@ -616,9 +724,7 @@ async fn load<S: WebState>(
     phids.dedup();
     let refs_of_users = crate::object_curtain::load_user_refs(state, viewer, &phids).await?;
     let users = phids.into_iter().zip(refs_of_users).collect();
-    let author_epoch = commit
-        .author_epoch()
-        .ok_or(PageError::Fallback("commits without an author date"))?;
+    let author_epoch = author_date(&commit)?;
     Ok(Facts {
         commit,
         requested: hash.to_owned(),
@@ -636,7 +742,31 @@ async fn load<S: WebState>(
         revision,
         reverts,
         reverted_by,
+        exists,
+        unpublished,
+        status,
     })
+}
+
+/// Whether the repository has a hint (`repository_commithint`) for the
+/// commit as its old identifier.
+async fn has_hint<S: WebState>(
+    state: &S,
+    repository: &super::Repository,
+    identifier: &str,
+) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE repositoryPHID = ? AND oldCommitIdentifier = ? LIMIT 1",
+        database.table("repository", "repository_commithint")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(repository.phid.as_str())
+        .bind(identifier)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
 }
 
 /// The "committed" title of the transaction
@@ -704,7 +834,10 @@ fn details_box(
             target: author.clone(),
             note: Some(escape(&format!(
                 "Authored on {}",
-                chrome.datetime(facts.author_epoch)
+                facts
+                    .author_epoch
+                    .map(|epoch| chrome.datetime(epoch))
+                    .unwrap_or_default()
             ))),
             highlighted: false,
         });
@@ -752,8 +885,10 @@ fn details_box(
         ));
     }
     let span = |id: &str| phutil_tag("span", &Attrs::new().with("id", id), Some("Unknown"));
-    properties.push(("Branches", span("commit-branches")));
-    properties.push(("Tags", span("commit-tags")));
+    if facts.exists {
+        properties.push(("Branches", span("commit-branches")));
+        properties.push(("Tags", span("commit-tags")));
+    }
     if !facts.refs.is_empty() {
         let links: Vec<String> = facts
             .refs
@@ -802,6 +937,29 @@ fn details_box(
     details.background = Some("phui-box-blue-property".to_owned());
     details.children = Box::new(move |_| list);
     Ok(details.render(resources))
+}
+
+/// The panel of an unpublished commit without hold reasons
+/// (`PHUIInfoView` titled "Unpublished Commit · Learn More").
+fn unpublished_panel(resources: &mut Resources) -> String {
+    // `PhabricatorEnv::getDoclink()`.
+    let link = phutil_tag(
+        "a",
+        &Attrs::new()
+            .with(
+                "href",
+                "https://secure.phabricator.com/diviner/find/?name=Diffusion%20User%20Guide%3A%20\
+                 Permanent%20Refs&type=article&jump=1",
+            )
+            .with("target", "_blank"),
+        Some("Learn More"),
+    );
+    layout::info_view_icon_html_title(
+        resources,
+        "warning",
+        &format!("Unpublished Commit \u{b7} {link}"),
+        "No further details are available.",
+    )
 }
 
 /// `buildTableOfContents()`'s context links: each changeset's history
@@ -1057,21 +1215,29 @@ pub(crate) async fn render<S: WebState>(
             .map(|person| facts.provenance_html(&mut resources, person))
             .transpose()?,
     );
-    let root = format!("{}commit/{}", repository.uri(), commit.identifier);
-    resources.init_behavior_with(
-        "diffusion-commit-branches",
-        json!({
-            format!("{root}/branches/"): "commit-branches",
-            format!("{root}/tags/"): "commit-tags",
-        }),
-    );
+    if facts.exists {
+        let root = format!("{}commit/{}", repository.uri(), commit.identifier);
+        resources.init_behavior_with(
+            "diffusion-commit-branches",
+            json!({
+                format!("{root}/branches/"): "commit-branches",
+                format!("{root}/tags/"): "commit-tags",
+            }),
+        );
+    }
     let mut message = message;
     crate::remarkup::number_marks(&mut resources, &mut message);
     if !facts.merges.is_empty() {
         // `newObjectItemViews()`.
         resources.require("diffusion-css");
     }
-    let context_cells = toc_context(&mut resources, &context, &facts);
+    // `$show_changesets`: a commit Git has, with changes.
+    let show_changesets = facts.status.is_none();
+    let context_cells = if show_changesets {
+        toc_context(&mut resources, &context, &facts)
+    } else {
+        Vec::new()
+    };
     // `renderAddCommentPanel()`, and the comment's textarea ID.
     resources.require("differential-core-view-css");
     let comment_id = resources.unique_id();
@@ -1126,7 +1292,7 @@ pub(crate) async fn render<S: WebState>(
     };
     let name = local_name(repository, &commit.identifier);
     let mut failure: Option<PageError> = None;
-    let body = formation.render(&mut resources, |resources, formation_id| {
+    let mut draw_page = |resources: &mut Resources, formation_id: &mut Option<String>| {
         let crumbs = crate::phui::views::crumbs(
             resources,
             &[],
@@ -1171,7 +1337,23 @@ pub(crate) async fn render<S: WebState>(
                 ),
             )
         });
-        let mut main = description.render(resources);
+        // `$unpublished_panel` and `$error_panel`.
+        let mut main = String::new();
+        if facts.unpublished {
+            main.push_str(&unpublished_panel(resources));
+        }
+        if !facts.exists {
+            main.push_str(&layout::info_view_icon(
+                resources,
+                "warning",
+                None,
+                Some(
+                    "This commit no longer exists in the repository. It may have been part of \
+                     a branch which was deleted.",
+                ),
+            ));
+        }
+        main.push_str(&description.render(resources));
         match details_box(resources, &context, &chrome, &facts, &provenance) {
             Ok(html) => main.push_str(&html),
             Err(error) => {
@@ -1225,6 +1407,15 @@ pub(crate) async fn render<S: WebState>(
             });
             main.push_str(&merges.render(resources));
         }
+        if let Some((title, text)) = facts.status {
+            main.push_str(&layout::info_view_icon_flush(
+                resources,
+                "notice",
+                Some(title),
+                Some(text),
+                true,
+            ));
+        }
 
         // The curtain.
         let mut actions = vec![
@@ -1265,28 +1456,31 @@ pub(crate) async fn render<S: WebState>(
         );
 
         // The footer: the table of contents, the changesets, the form.
-        let mut toc = ObjectBox::new();
-        toc.header = Some(Header::new(format!("Changes ({})", facts.changesets.len())));
-        toc.background = Some("phui-box-blue-property".to_owned());
-        toc.collapsed = true;
-        toc.children = Box::new(|resources: &mut Resources| {
-            let table = contents::table_of_contents(
+        let mut footer = String::new();
+        if show_changesets {
+            let mut toc = ObjectBox::new();
+            toc.header = Some(Header::new(format!("Changes ({})", facts.changesets.len())));
+            toc.background = Some("phui-box-blue-property".to_owned());
+            toc.collapsed = true;
+            toc.children = Box::new(|resources: &mut Resources| {
+                let table = contents::table_of_contents(
+                    resources,
+                    &facts.changesets,
+                    Some(&context_cells),
+                    &std::collections::HashMap::new(),
+                );
+                format!("{table}{}", layout::anchor(resources, "toc", true))
+            });
+            footer.push_str(&toc.render(resources));
+            footer.push_str(&contents::changeset_list(
                 resources,
-                &facts.changesets,
-                Some(&context_cells),
-                &std::collections::HashMap::new(),
-            );
-            format!("{table}{}", layout::anchor(resources, "toc", true))
-        });
-        let mut footer = toc.render(resources);
-        footer.push_str(&contents::changeset_list(
-            resources,
-            &source,
-            None,
-            &listed,
-            formation_id,
-            logged_out,
-        ));
+                &source,
+                None,
+                &listed,
+                formation_id,
+                logged_out,
+            ));
+        }
         match logged_out_form {
             // The commit controller sets no request URI.
             Some(true) => footer.push_str(&comment::login_to_comment(resources, "")),
@@ -1309,10 +1503,16 @@ pub(crate) async fn render<S: WebState>(
             },
             icon: Some("fa-code-fork".to_owned()),
             action_list_id: Some(action_list_id.clone()),
-            tags: vec![super::phabricator::commit_hash_tag(
+            tags: std::iter::once(super::phabricator::commit_hash_tag(
                 &context,
                 &commit.identifier,
-            )],
+            ))
+            .chain(facts.unpublished.then(|| crate::phui::views::Tag {
+                name: "Unpublished".to_owned(),
+                color: Some("orange".to_owned()),
+                ..crate::phui::views::Tag::default()
+            }))
+            .collect(),
             ..Header::default()
         }
         .render(resources);
@@ -1325,7 +1525,14 @@ pub(crate) async fn render<S: WebState>(
             &footer,
         );
         format!("{crumbs}{column}")
-    });
+    };
+    // `DifferentialFileTreeEngine::newView()`: a disabled panel (no
+    // changesets) leaves the content as it is.
+    let body = if show_changesets {
+        formation.render(&mut resources, draw_page)
+    } else {
+        draw_page(&mut resources, &mut None)
+    };
     if let Some(error) = failure {
         return Err(error);
     }
@@ -1341,4 +1548,37 @@ pub(crate) async fn render<S: WebState>(
     };
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
+}
+
+/// What `loadCommitState()`'s three queries tell, by which of them
+/// answered: all (`Some(true)`, a commit Git has), none (`Some(false)`:
+/// `diffusion.existsquery` decides) or only some (`None`: a commit Git
+/// reads in part, PHP's).
+fn state_answers(answered: [bool; 3]) -> Option<bool> {
+    match answered {
+        [true, true, true] => Some(true),
+        [false, false, false] => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::state_answers;
+
+    #[test]
+    fn commits_git_reads_in_part_are_phps() {
+        assert_eq!(state_answers([true, true, true]), Some(true));
+        assert_eq!(state_answers([false, false, false]), Some(false));
+        for answered in [
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+            [true, true, false],
+            [true, false, true],
+            [false, true, true],
+        ] {
+            assert_eq!(state_answers(answered), None, "{answered:?}");
+        }
+    }
 }

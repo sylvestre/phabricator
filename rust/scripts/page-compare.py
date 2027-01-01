@@ -2083,6 +2083,37 @@ DIFFUSION_TAIL_6_PAGES = [
 # The same for a logged-out visitor of a public install (R2 is public
 # there). `--viewer-pages diffusion-tail-6-anonymous`.
 DIFFUSION_TAIL_6_VISITOR_PAGES = DIFFUSION_TAIL_6_PAGES[:15]
+# `wip/diffusion-tail-7`: R2's imported commits Git doesn't have (empty,
+# no longer existing, one unpublished), the previous commit of a file
+# through a commit Diffusion hasn't imported (PHP's fatal error), the
+# sync logs, repository creation (alice: the policy exception; admin: the
+# chooser and the Git form), the picture form, the Policies and Symbols
+# pages of the repository form and the identity form's builtin form:
+# `--viewer-pages diffusion-tail-7 <phsid>`, as alice and admin.
+DIFFUSION_TAIL_7_PAGES = [
+    "/diffusion/2/commit/9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c/",
+    "/diffusion/2/commit/a0b1c2d3e4f5061728394a5b6c7d8e9f00112233/",
+    "/diffusion/2/commit/b1c2d3e4f5a6071829304a5b6c7d8e9f00112244/",
+    "/R2:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+    "/R2:a0b1c2d3e4f5061728394a5b6c7d8e9f00112233",
+    "/R2:b1c2d3e4f5a6071829304a5b6c7d8e9f00112244",
+    "/diffusion/2/browse/master/dir/b.txt;81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4"
+    "?before=59965686ade70d003a571d2352862b01b4c3c3b8",
+    "/diffusion/2/browse/master/dir/b.txt;59965686ade70d003a571d2352862b01b4c3c3b8"
+    "?before=59965686ade70d003a571d2352862b01b4c3c3b8",
+    "/diffusion/synclog/", "/diffusion/synclog/query/all/",
+    "/diffusion/synclog/query/edit/",
+    "/diffusion/edit/", "/diffusion/edit/?vcs=git", "/diffusion/edit/form/default/",
+    "/diffusion/edit/form/default/?vcs=git",
+    "/diffusion/picture/2/", "/diffusion/picture/3/",
+    "/diffusion/edit/2/page/policies/", "/diffusion/edit/2/page/symbols/",
+    "/diffusion/edit/3/page/policies/", "/diffusion/edit/3/page/symbols/",
+    "/diffusion/identity/edit/form/default/",
+]
+# The same for a logged-out visitor of a public install (R2 is public
+# there): the commits and the previous commit of a file.
+# `--viewer-pages diffusion-tail-7-anonymous`.
+DIFFUSION_TAIL_7_VISITOR_PAGES = DIFFUSION_TAIL_7_PAGES[:8]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -3130,6 +3161,10 @@ VIEWER_PAGES = {
     "diffusion-tail-6": DIFFUSION_TAIL_6_PAGES,
     # The pages of `wip/diffusion-tail-6` for a logged-out visitor.
     "diffusion-tail-6-anonymous": DIFFUSION_TAIL_6_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/diffusion-tail-7`, as alice and admin.
+    "diffusion-tail-7": DIFFUSION_TAIL_7_PAGES,
+    # The pages of `wip/diffusion-tail-7` for a logged-out visitor.
+    "diffusion-tail-7-anonymous": DIFFUSION_TAIL_7_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: Manage pages with transactions, after
@@ -3389,6 +3424,7 @@ def listed_pages(args):
                                                       ["diffusion-tail-4-anonymous"],
                                                       ["diffusion-tail-5-anonymous"],
                                                       ["diffusion-tail-6-anonymous"],
+                                                      ["diffusion-tail-7-anonymous"],
                                                       ["herald-tail-4-anonymous"],
                                                       ["herald-tail-5-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one

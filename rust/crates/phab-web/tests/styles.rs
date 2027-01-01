@@ -5513,6 +5513,296 @@ async fn insert_repositories(test_db: &TestDatabase) {
         .await;
 }
 
+/// `wip/diffusion-tail-7`'s pages: the sync logs (none), repository
+/// creation (the chooser and the Git form) for an administrator, the
+/// repository picture form, the Policies and Symbols pages of the
+/// repository form, the identity form's builtin form; what stays PHP's.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture: each page, then what stays PHP's"
+)]
+async fn diffusion_tail_7_pages_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    // Sync logs: none, the empty table; a sync event is PHP's.
+    let page = text(get(&test_db, "/diffusion/synclog/", Some(ALICE)).await).await;
+    for fragment in [
+        "<title>Query: All Sync Logs</title>",
+        r#"<th class="n">Sync</th><th>Repository</th><th>Device</th><th>From Device</th><th class="n">Version</th><th class="n">From Version</th><th class="wide right">Result</th><th class="n">Code</th><th class="right">Date</th><th class="n right">Sync Wait</th></tr><tr class="no-data"><td colspan="10">No data available.</td></tr></table>"#,
+    ] {
+        assert!(page.contains(fragment), "{fragment}\n{page}");
+    }
+    let page = text(get(&test_db, "/diffusion/synclog/query/advanced/", Some(ALICE)).await).await;
+    assert!(
+        page.contains("&quot;placeholder&quot;:&quot;Type a repository name...&quot;"),
+        "{page}"
+    );
+    for path in [
+        "/diffusion/synclog/?x=1",
+        "/diffusion/synclog/query/nowhere/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
+    let response = get(&test_db, "/diffusion/synclog/", Some(ALICE_MODERN)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "modern");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_syncevent (phid, repositoryPHID, \
+               epoch, devicePHID, fromDevicePHID, deviceVersion, fromDeviceVersion, resultType, \
+               resultCode, syncWait, properties) VALUES ('PHID-SYNC-a', 'PHID-REPO-parity', 1, 'PHID-ALMD-a', \
+               'PHID-ALMD-b', 1, 1, 'sync', 0, 0, '{}')",
+        )
+        .await;
+    let response = get(&test_db, "/diffusion/synclog/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "sync events");
+    // Creation: alice can't create repositories (PHP's policy exception,
+    // a 200 in this style, as before); as an administrator, the chooser and the Git form once
+    // PHP stored the builtin images.
+    let page = text(get(&test_db, "/diffusion/edit/", Some(ALICE)).await).await;
+    assert!(
+        page.contains("You do not have permission to create new repositories."),
+        "{page}"
+    );
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    // The chrome of administrators counts the setup issues PHP recorded.
+    record_setup_issues(&test_db, "[]", NOW - 60).await;
+    let response = get(&test_db, "/diffusion/edit/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a builtin image PHP would create"
+    );
+    let mut rows = Vec::new();
+    for (index, name) in [
+        "repo/repo-git.png",
+        "repo/repo-svn.png",
+        "repo/repo-hg.png",
+        "repo/building.png",
+        "repo/cloud.png",
+        "repo/commit.png",
+        "repo/database.png",
+        "repo/desktop.png",
+        "repo/gears.png",
+        "repo/globe.png",
+        "repo/locked.png",
+        "repo/microchip.png",
+        "repo/mobile.png",
+        "repo/repo.png",
+        "repo/servers.png",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let key = phab_app_project::typeahead::builtin_file_key(name).unwrap();
+        rows.push(format!(
+            "({id}, 'PHID-FILE-repo-{index}', '{file}', 'image/png', 1, 'blob', 'raw', '1', 1, \
+             1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'public', '{key}')",
+            id = 100 + index,
+            file = name.replace('/', "_"),
+        ));
+    }
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, secretKey, metadata, \
+               mailKey, viewPolicy, builtinKey) VALUES {}",
+            rows.join(", ")
+        ))
+        .await;
+    for path in ["/diffusion/edit/", "/diffusion/edit/form/default/"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+        let page = text(response).await;
+        for fragment in [
+            "<title>Choose Repository Type</title>".to_owned(),
+            format!(
+                r#"<a href="{path}?vcs=git" class="phui-action-panel-hitarea"><span class="phui-action-panel-header">Create Git Repository</span>"#
+            ),
+            "repo_repo-hg.png".to_owned(),
+        ] {
+            assert!(page.contains(&fragment), "{fragment}\n{page}");
+        }
+    }
+    for path in [
+        "/diffusion/edit/?vcs=git",
+        "/diffusion/edit/form/default/?vcs=git",
+    ] {
+        let page = text(get(&test_db, path, Some(ALICE)).await).await;
+        let action = path.split('?').next().unwrap();
+        for fragment in [
+            "<title>Create Repository</title>".to_owned(),
+            format!(r#"<form class="" action="{action}" method="POST">"#),
+            r#"<input type="hidden" name="vcs" value="git" />"#.to_owned(),
+            r#"<label class="aphront-form-label" for="UQ0_6">Tags"#.to_owned(),
+        ] {
+            assert!(page.contains(&fragment), "{fragment}\n{page}");
+        }
+    }
+    for (path, reason) in [
+        ("/diffusion/edit/?vcs=hg", "Mercurial repositories"),
+        ("/diffusion/edit/?vcs=svn", "creation pages with parameters"),
+        (
+            "/diffusion/edit/nocreate/",
+            "Diffusion pages Rust doesn't draw",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = get(&test_db, "/diffusion/edit/", Some(ALICE_MODERN)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "Diffusion pages Rust doesn't draw"
+    );
+    // A configured creation form is PHP's.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (1, 'PHID-FORM-1', 'diffusion.repository', 'default', 'Create Repository', \
+               'users', '{}', 0, 1, 1, 1, 1, 0, 0, 'default')",
+        )
+        .await;
+    let response = get(&test_db, "/diffusion/edit/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "configured repository forms");
+    test_db
+        .execute("DELETE FROM `{ns}_search`.search_editengineconfiguration")
+        .await;
+    // The picture form: the builtin pictures, then the default one.
+    let page = text(get(&test_db, "/diffusion/picture/1/", Some(ALICE)).await).await;
+    for fragment in [
+        "<title>Edit Picture</title>",
+        "Edit Repository Picture</span>",
+        "Supported formats: jpg, png, gif",
+        "PHID-FILE-repo-14",
+        "Default Picture",
+    ] {
+        assert!(page.contains(fragment), "{fragment}\n{page}");
+    }
+    let response = get(&test_db, "/diffusion/picture/1/?x=1", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET profileImagePHID = 'PHID-FILE-repo-3' \
+             WHERE id = 1",
+        )
+        .await;
+    let response = get(&test_db, "/diffusion/picture/1/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "repositories with a picture");
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository SET profileImagePHID = NULL WHERE id = 1")
+        .await;
+    // The Policies and Symbols pages of the repository form.
+    let page = text(get(&test_db, "/diffusion/edit/1/page/policies/", Some(ALICE)).await).await;
+    for fragment in [
+        "<title>Edit Repository: Parity &lt;i&gt;</title>",
+        r#"<label class="aphront-form-label" for="UQ0_0">Visible To</label>"#,
+        r#"<label class="aphront-form-label" for="UQ0_3">Editable By</label>"#,
+        r#"<input type="hidden" id="UQ0_2" name="policy.view" value="users" />"#,
+        r"editURI&quot;:&quot;\/policy\/edit\/object\/PHID-REPO-parity\/&quot;",
+    ] {
+        assert!(page.contains(fragment), "{fragment}\n{page}");
+    }
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET details = \
+               '{\"symbol-languages\":[\"php\",\"js\"]}' WHERE id = 1",
+        )
+        .await;
+    let page = text(get(&test_db, "/diffusion/edit/1/page/symbols/", Some(ALICE)).await).await;
+    for fragment in [
+        r#"name="symbolLanguages" value="php, js""#,
+        r#"<label class="aphront-form-label" for="UQ0_1">Uses Symbols From</label>"#,
+    ] {
+        assert!(page.contains(fragment), "{fragment}\n{page}");
+    }
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET details = \
+               '{\"symbol-sources\":[\"PHID-REPO-empty\"]}' WHERE id = 1",
+        )
+        .await;
+    for (path, reason) in [
+        (
+            "/diffusion/edit/1/page/symbols/",
+            "repositories with symbol sources",
+        ),
+        (
+            "/diffusion/edit/1/page/symbols/?x=1",
+            "the pages of the repository form whose fields Rust doesn't write",
+        ),
+        (
+            "/diffusion/edit/1/page/automation/",
+            "the pages of the repository form whose fields Rust doesn't write",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    // Mercurial's stay PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET versionControlSystem = 'hg', \
+               details = '{}' WHERE id = 1",
+        )
+        .await;
+    for path in [
+        "/diffusion/edit/1/page/policies/",
+        "/diffusion/edit/1/page/symbols/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "Mercurial repositories",
+            "{path}"
+        );
+    }
+    // The identity form's builtin form: the creation form, posting to its
+    // own path.
+    let page = text(
+        get(
+            &test_db,
+            "/diffusion/identity/edit/form/default/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    for fragment in [
+        "<title>Create Identity</title>",
+        r#"<form class="" action="/diffusion/identity/edit/form/default/" method="POST">"#,
+    ] {
+        assert!(page.contains(fragment), "{fragment}\n{page}");
+    }
+    let response = get(
+        &test_db,
+        "/diffusion/identity/edit/form/other/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "identity edit actions");
+    // With Spaces, PHP's policy controls have the space selector.
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET versionControlSystem = 'git' \
+             WHERE id = 1; \
+             INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
+               isArchived) VALUES \
+             (1, 'PHID-SPCE-default', 'Default', 'users', 'users', 1, 1, 1, '', 0)",
+        )
+        .await;
+    let response = get(&test_db, "/diffusion/edit/1/page/policies/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "repository forms with Spaces");
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn repository_homes_render_in_both_styles() {
     let Some(test_db) = setup().await else {
@@ -6376,6 +6666,105 @@ World</p></div></div></div>"#;
 
 /// The revision of the commit `hash`: "Differential Revision", with the
 /// revision's link; a second revision goes to PHP.
+/// Commits without path changes: an empty commit Git has (its branches,
+/// no author date), then imported commits Git doesn't have (no branches,
+/// the warning), one of them unpublished; hints and hold reasons are PHP's.
+async fn commits_without_changes_render(test_db: &TestDatabase) {
+    let empty = "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5";
+    let page = text(get(test_db, empty, Some(ALICE)).await).await;
+    for fragment in [
+        "<title>R1:85948bd7ad4b</title>",
+        "Empty Commit</h1>",
+        "This commit is empty and does not affect any paths.",
+        r#"<td class="phui-status-item-note">Authored on </td>"#,
+        r#"<span id="commit-branches">Unknown</span>"#,
+    ] {
+        assert!(page.contains(fragment), "{fragment}\n{page}");
+    }
+    assert!(!page.contains("Changes ("), "{page}");
+    assert!(!page.contains("Unpublished"), "{page}");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus) VALUES \
+             (16, 1, 'PHID-CMIT-gone', '9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c', \
+               1794600500, 'none', 'Gone', 1035), \
+             (17, 1, 'PHID-CMIT-unpublished', 'b1c2d3e4f5a6071829304a5b6c7d8e9f00112244', \
+               1794600600, 'none', 'Unpublished', 11); \
+             INSERT INTO `{ns}_repository`.repository_commitdata (commitID, authorName, \
+               commitMessage, commitDetails) VALUES \
+             (16, 'alice <alice@example.com>', 'Gone', '{}'), \
+             (17, 'alice <alice@example.com>', 'Unpublished', '{}')",
+        )
+        .await;
+    let gone = text(
+        get(
+            test_db,
+            "/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    for fragment in [
+        "This commit no longer exists in the repository. It may have been part of a branch \
+         which was deleted.",
+        // Empty before it no longer exists, as PHP's panels go.
+        "Empty Commit</h1>",
+    ] {
+        assert!(gone.contains(fragment), "{fragment}\n{gone}");
+    }
+    assert!(!gone.contains("commit-branches"), "{gone}");
+    assert!(!gone.contains("Unpublished Commit"), "{gone}");
+    let unpublished = text(
+        get(
+            test_db,
+            "/R1:b1c2d3e4f5a6071829304a5b6c7d8e9f00112244",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    for fragment in [
+        "Unpublished Commit · <a href=\"https://secure.phabricator.com/diviner/find/?name=Diffusion%20User%20Guide%3A%20Permanent%20Refs&amp;type=article&amp;jump=1\" target=\"_blank\">Learn More</a>",
+        "No further details are available.",
+        "This commit no longer exists in the repository. It may have been part of a branch",
+        "<span class=\"phui-tag-core \">Unpublished</span>",
+    ] {
+        assert!(unpublished.contains(fragment), "{fragment}\n{unpublished}");
+    }
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository_commitdata \
+               SET commitDetails = '{\"holdReasons\":[\"x\"]}' WHERE commitID = 17; \
+             INSERT INTO `{ns}_repository`.repository_commithint (repositoryPHID, \
+               oldCommitIdentifier, newCommitIdentifier, hintType) VALUES \
+             ('PHID-REPO-parity', '9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c', \
+               NULL, 'unreadable')",
+        )
+        .await;
+    for (path, reason) in [
+        (
+            "/R1:b1c2d3e4f5a6071829304a5b6c7d8e9f00112244",
+            "unpublished commits with hold reasons",
+        ),
+        (
+            "/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+            "commits with hints",
+        ),
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_repository`.repository_commit WHERE id IN (16, 17); \
+             DELETE FROM `{ns}_repository`.repository_commitdata WHERE commitID IN (16, 17); \
+             DELETE FROM `{ns}_repository`.repository_commithint",
+        )
+        .await;
+}
+
 async fn commit_revisions_render(test_db: &TestDatabase, hash: &str) {
     test_db
         .execute(
@@ -6477,10 +6866,6 @@ async fn commit_pages_render_in_the_phabricator_style() {
             "an HMAC key PHP has not made yet",
         ),
         ("/R1:20fb56".to_owned(), "abbreviated commit hashes"),
-        (
-            "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5".to_owned(),
-            "empty commits",
-        ),
     ] {
         let response = get(&test_db, &path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
@@ -6493,6 +6878,7 @@ async fn commit_pages_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    commits_without_changes_render(&test_db).await;
     commit_revisions_render(&test_db, hash).await;
     test_db
         .execute(
@@ -6520,6 +6906,50 @@ async fn commit_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // An abbreviated commit on the way (PHP's `withIdentifiers()` matches
+    // the prefix): PHP's, once the grandparent has a path change.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_pathchange (repositoryID, pathID, \
+               commitID, changeType, fileType, isDirect, commitSequence) VALUES \
+             (1, 1, 11, 1, 7, 1, 1794600000)",
+        )
+        .await;
+    let response = get(
+        &test_db,
+        &format!("/diffusion/1/browse/master/README;20fb56cd8ff0?before={hash}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "abbreviated commit hashes");
+    test_db
+        .execute("DELETE FROM `{ns}_repository`.repository_pathchange WHERE commitID = 11")
+        .await;
+    // The previous commit of a file through a commit Diffusion hasn't
+    // imported (the grandparent of `before`): PHP's fatal error.
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_repository`.repository_commit \
+             WHERE commitIdentifier = 'd61f24fe3e14bb3307532a9bc02968d7462cb336'",
+        )
+        .await;
+    let response = get(
+        &test_db,
+        &format!("/diffusion/1/browse/master/README;{hash}?before={hash}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        fallback_reason(&response)
+    );
+    let page = text(response).await;
+    assert!(
+        page.contains("Call to a member function getID() on null"),
+        "{page}"
+    );
     test_db.drop_databases().await;
 }
 

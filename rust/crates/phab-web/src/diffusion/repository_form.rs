@@ -258,7 +258,8 @@ pub(crate) async fn edit_default<S: WebState>(
     // ID (`edit/nocreate/`...), PHP's for users.
     if super::EDIT_ACTIONS.contains(&id.as_str()) {
         // Actions without an ID create repositories.
-        return super::creation(State(state), crate::viewer::PublicViewer(viewer), body).await;
+        super::creation_rejection(state.as_ref(), &viewer, &body).await?;
+        return Err(PageError::Fallback("Diffusion pages Rust doesn't draw"));
     }
     super::require_login_at(&viewer, &id)?;
     respond(
@@ -292,7 +293,29 @@ pub(crate) async fn edit_page<S: WebState>(
         // The edit engine loads the repository with its view and edit
         // capabilities before it selects the page: the policy exception of
         // viewers who can't edit it, whatever the page.
-        editable(state.as_ref(), &viewer, &id).await?;
+        let repository = editable(state.as_ref(), &viewer, &id).await?;
+        // The Policies and Symbols pages of a Git repository as a plain
+        // `GET` shows them; their posts are PHP's (the Rust editor doesn't
+        // write their fields), Mercurial's too.
+        if method == Method::GET
+            && body.is_empty()
+            && uri.query().is_none()
+            && style == Style::Phabricator
+            && matches!(page.as_str(), "policies" | "symbols")
+        {
+            match repository.vcs.as_str() {
+                "git" => {}
+                "hg" => return Err(PageError::Fallback("Mercurial repositories")),
+                _ => return Err(PageError::Fallback("repositories other than Git")),
+            }
+            return read_only_page(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                (&repository, &uri, &page),
+            )
+            .await;
+        }
         return Err(PageError::Fallback(
             "the pages of the repository form whose fields Rust doesn't write",
         ));
@@ -1136,6 +1159,96 @@ async fn render_page<S: WebState>(
         headers,
         (repository, uri, panel),
         (controls, messages),
+    )
+    .await
+}
+
+/// The Policies or Symbols page (`page/policies/`, `page/symbols/`) with
+/// the repository's values: "Visible To" and "Editable By"; "Languages"
+/// (`symbol-languages`, joined by `PhabricatorStringListEditField`) and
+/// "Uses Symbols From". Symbol sources (repository tokens) and languages
+/// which aren't a list of strings are PHP's.
+async fn read_only_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (repository, uri, page): (&Repository, &Uri, &str),
+) -> Result<Response, PageError> {
+    let controls = if page == "policies" {
+        // With Spaces, PHP adds the space selector to the policy controls.
+        if crate::hovercard::spaces_exist(state).await? {
+            return Err(PageError::Fallback("repository forms with Spaces"));
+        }
+        let subject = repository.subject();
+        let view = subject
+            .policy(phab_policy::Capability::VIEW)
+            .unwrap_or_default();
+        let edit = subject
+            .policy(phab_policy::Capability::EDIT)
+            .unwrap_or_default();
+        let policies =
+            crate::policy_control::Policies::load(state, viewer, &[view, edit], &[]).await?;
+        let edit_uri = format!("/policy/edit/object/{}/", repository.phid.as_str());
+        vec![
+            Control::Policy {
+                label: "Visible To".to_owned(),
+                name: "policy.view".to_owned(),
+                value: view.to_owned(),
+                capability: "view".to_owned(),
+                groups: policies.groups("view", view)?,
+                edit_uri: edit_uri.clone(),
+            },
+            Control::Policy {
+                label: "Editable By".to_owned(),
+                name: "policy.edit".to_owned(),
+                value: edit.to_owned(),
+                capability: "edit".to_owned(),
+                groups: policies.groups("edit", edit)?,
+                edit_uri,
+            },
+        ]
+    } else {
+        let languages = match repository.detail("symbol-languages") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(PageError::Fallback("unusual symbol languages"))?
+                .join(", "),
+            Some(_) => return Err(PageError::Fallback("unusual symbol languages")),
+        };
+        match repository.detail("symbol-sources") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(items)) if items.is_empty() => {}
+            Some(_) => return Err(PageError::Fallback("repositories with symbol sources")),
+        }
+        vec![
+            Control::EditText {
+                label: "Languages".to_owned(),
+                name: "symbolLanguages".to_owned(),
+                value: Some(languages),
+                required: false,
+                caption: None,
+            },
+            Control::EditTokenizer {
+                label: "Uses Symbols From".to_owned(),
+                name: "symbolRepositoryPHIDs".to_owned(),
+                datasource: "DiffusionRepositoryDatasource".to_owned(),
+                placeholder: "Type a repository name...".to_owned(),
+                tokens: Vec::new(),
+                limit: None,
+                initial: Vec::new(),
+            },
+        ]
+    };
+    let panel = format!("{}manage/{page}/", repository.uri());
+    render_form(
+        state,
+        viewer,
+        headers,
+        (repository, uri, &panel),
+        (controls, Vec::new()),
     )
     .await
 }

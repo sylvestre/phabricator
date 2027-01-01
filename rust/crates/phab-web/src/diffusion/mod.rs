@@ -25,6 +25,7 @@ pub(crate) mod commit_list;
 mod commit_page;
 mod commits;
 mod compare;
+mod create;
 mod default;
 mod dialogs;
 mod document;
@@ -51,6 +52,7 @@ mod refs_page;
 mod repository_form;
 pub(crate) mod search;
 mod services;
+mod sync_log;
 pub(crate) mod uri;
 pub(crate) mod uris;
 
@@ -998,9 +1000,8 @@ pub(crate) const EDIT_ACTIONS: [&str; 5] =
     ["parameters", "nodefault", "nocreate", "nomanage", "comment"];
 
 /// Diffusion's pages PHP shows only to users (`shouldAllowPublic()`
-/// false), which Rust doesn't draw: the sync log (`DiffusionSyncLogListController`, its
-/// queries too) and symbol
-/// pages (`DiffusionSymbolController`). A logged-out visitor gets the
+/// false), which Rust doesn't draw: symbol pages (`DiffusionSymbolController`;
+/// the sync logs are [`sync_log`]'s). A logged-out visitor gets the
 /// login page `willBeginExecution()` delegates to before anything else;
 /// users get PHP's page.
 async fn users_only(
@@ -1014,21 +1015,41 @@ async fn users_only(
 /// ID: `edit/`, its `?vcs=` pages, forms and actions): after the login
 /// page of visitors, `requireApplicationCapability()` of "Can Create
 /// Repositories" before anything else, whose policy exception Rust draws
-/// for the users who lack it (a `GET`: posts stay PHP's, as does the form
-/// of users who may create repositories).
+/// for the users who lack it (a `GET`: posts stay PHP's); users who may
+/// create repositories get [`create`]'s pages at `edit/` and
+/// `edit/form/default/` (the actions and other forms are PHP's).
 pub(crate) async fn creation<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    (style, uri, headers): (crate::style::Style, axum::http::Uri, axum::http::HeaderMap),
     body: axum::body::Bytes,
 ) -> Result<axum::response::Response, PageError> {
+    creation_rejection(&*state, &viewer, &body).await?;
+    let path = uri.path();
+    if style != crate::style::Style::Phabricator {
+        return Err(PageError::Fallback("Diffusion pages Rust doesn't draw"));
+    }
+    if path != "/diffusion/edit/" && path != "/diffusion/edit/form/default/" {
+        return Err(PageError::Fallback("Diffusion pages Rust doesn't draw"));
+    }
+    create::render(&*state, &viewer, &headers, path, uri.query()).await
+}
+
+/// What [`creation()`] answers before the form: the login page of
+/// visitors, posts left to PHP, then the capability's policy exception.
+pub(crate) async fn creation_rejection<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    body: &[u8],
+) -> Result<(), PageError> {
     viewer.require_login()?;
     if !body.is_empty() {
         return Err(PageError::Fallback("Diffusion pages Rust doesn't draw"));
     }
-    viewer.require_application(&*state, APPLICATION).await?;
+    viewer.require_application(state, APPLICATION).await?;
     let capability = ("diffusion.create", phab_policy::POLICY_ADMIN);
     if !crate::favorites::has_application_capability(
-        &*state,
+        state,
         &viewer.user.viewer(),
         APPLICATION,
         capability,
@@ -1036,8 +1057,8 @@ pub(crate) async fn creation<S: WebState>(
     .await?
     {
         return Err(crate::error_pages::application_rejection(
-            &*state,
-            &viewer,
+            state,
+            viewer,
             (APPLICATION, "Diffusion"),
             capability,
             (
@@ -1048,16 +1069,21 @@ pub(crate) async fn creation<S: WebState>(
         )
         .await);
     }
-    Err(PageError::Fallback("Diffusion pages Rust doesn't draw"))
+    Ok(())
 }
 
 /// `/diffusion/identity/edit/<id>/<action>`: the identity forms of
 /// `getEditRoutePattern()` (`form/<key>/`) give a logged-out visitor the
-/// login page (`DiffusionIdentityEditController` is for users); the rest
-/// is PHP's.
-async fn identity_edit_actions(
+/// login page (`DiffusionIdentityEditController` is for users); a user's
+/// `GET` of the builtin form (`form/default/`) is the creation form
+/// ([`identity_edit::create()`], posting to its own path); the rest is
+/// PHP's.
+async fn identity_edit_actions<S: WebState>(
+    state: State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     axum::extract::Path((id, action)): axum::extract::Path<(String, String)>,
+    (method, uri, headers): (axum::http::Method, Uri, HeaderMap),
+    body: Bytes,
 ) -> Result<axum::response::Response, PageError> {
     let form = id == "form"
         && action
@@ -1065,6 +1091,9 @@ async fn identity_edit_actions(
             .is_some_and(|key| !key.is_empty() && !key.contains('/'));
     if form {
         viewer.require_login()?;
+        if action == "default/" && method == axum::http::Method::GET && body.is_empty() {
+            return identity_edit::create(state, viewer, method, uri, headers, body).await;
+        }
     }
     Err(PageError::Fallback("identity edit actions"))
 }
@@ -1549,7 +1578,7 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         )
         .route(
             "/diffusion/identity/edit/{id}/{*action}",
-            routing::any(identity_edit_actions),
+            routing::any(identity_edit_actions::<S>),
         )
         .route(
             "/diffusion/identity/edit/",
@@ -1557,8 +1586,11 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         )
         .route("/diffusion/edit/", routing::any(creation::<S>))
         .route("/diffusion/edit/form/{key}/", routing::any(creation::<S>))
-        .route("/diffusion/synclog/", routing::any(users_only))
-        .route("/diffusion/synclog/query/{key}/", routing::any(users_only))
+        .route("/diffusion/synclog/", routing::any(sync_log::list))
+        .route(
+            "/diffusion/synclog/query/{key}/",
+            routing::any(sync_log::query),
+        )
         .route("/diffusion/symbol/{name}/", routing::any(users_only))
         .route(
             "/diffusion/edit/{id}/",

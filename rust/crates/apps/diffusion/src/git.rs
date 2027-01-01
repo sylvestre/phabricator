@@ -81,6 +81,10 @@ pub fn ref_selector(selector: &str) -> Result<String, MethodError> {
 /// host and it can't tell whether PHP's host has it.
 pub const NOT_ON_THIS_HOST: &str = "a working copy this host doesn't have";
 
+/// Why Rust leaves a Git command which exits with an error to PHP: PHP's
+/// `CommandException` names the host's command line and output.
+pub const COMMAND_FAILS: &str = "a Git command which fails";
+
 /// Why a command fails when neither host has the working copy
 /// ([`WorkingCopy::missing_on_both_hosts()`]): PHP's `assertLocalExists()`
 /// raises its `FilesystemException`, which the callers answer as PHP does
@@ -417,7 +421,7 @@ impl WorkingCopy {
     ) -> Result<Vec<u8>, MethodError> {
         let output = self.exec(argv, stdin).await?;
         if !output.success() {
-            return Err(MethodError::Unsupported("a Git command which fails"));
+            return Err(MethodError::Unsupported(COMMAND_FAILS));
         }
         Ok(output.stdout)
     }
@@ -431,7 +435,7 @@ impl WorkingCopy {
         if !output.success() {
             return Err(self
                 .command_exception(&argv, &output)
-                .unwrap_or(MethodError::Unsupported("a Git command which fails")));
+                .unwrap_or(MethodError::Unsupported(COMMAND_FAILS)));
         }
         Ok(output.stdout)
     }
