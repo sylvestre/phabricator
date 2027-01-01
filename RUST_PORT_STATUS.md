@@ -10627,3 +10627,16 @@ tables.
   DIFFERENT is D9115's. nginx routing 579 ok, 0 other; `test_page_compare.py` OK; workspace tests
   with MySQL 2401 passed, 0 failed (210 binaries); `cargo +nightly fmt --check` and clippy
   `--workspace --all-targets -D warnings` clean.
+- **Parity** (fresh fab70, fab71, release build e42d5cdf0c): writes 1836/60/0 (1896), web-writes
+  3229/159/0 (3388), verdicts == scenarios: the base's, no write being ported.
+- **Security review** (independent, read-only; nothing high or medium), fixed after the parity
+  run: a milestone of an archived parent's "Looks Like" tag is "disabled" on its Manage page
+  (`getDisplayColor()`, as on the picture form); tests of children the viewer can't see under a
+  visible parent (not listed on the profile and subprojects page), of the exceptions' explanations
+  (the parent's "no one" for a subproject, the parent's policy for a milestone whose grandparent
+  fails), of a member subproject whose parent doesn't exist (left out of the policy controls; a
+  member of a subproject is a materialized member of its ancestors, who can always see them, so a
+  hidden parent can't occur there), and of visitors (public subprojects, milestones and
+  subprojects pages; the login page for a users-policy subproject; PHP's login on a private
+  install); `default_projects()`' comment. styles.rs 198 passed, phab-web lib 457, clippy and fmt
+  clean.

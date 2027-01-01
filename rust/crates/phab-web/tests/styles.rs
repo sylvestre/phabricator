@@ -20429,7 +20429,13 @@ async fn calendar_event_form_previews_render_in_the_phabricator_style() {
 }
 
 /// `wip/projects-tail-6`: Alpha's subproject Gamma (alice a member), its
-/// milestone "Sprint 1", and a subproject whose parent nobody sees.
+/// milestone "Sprint 1" and a subproject nobody sees ("Secret Sub"), and a
+/// subproject whose parent nobody sees (Child, alice a member) with its
+/// milestone "Child Sprint", and alice's subproject "Orphan" whose parent
+/// doesn't exist (T13484's damaged graph). A milestone has its parent's
+/// policies, and a member of a subproject is a (materialized) member of its
+/// ancestors, whom members can always see: neither can be hidden under a
+/// parent the viewer sees.
 async fn insert_project_hierarchy(test_db: &TestDatabase) {
     insert_people_and_projects(test_db).await;
     test_db
@@ -20453,9 +20459,24 @@ async fn insert_project_hierarchy(test_db: &TestDatabase) {
              (8, 'Child', 'PHID-PROJ-child', 'x', 1, 1, '0', 'users', 'users', 'users', \
                'project', 'blue', 'k', 0, 0, 0, 'agah', 1, 'k008', '{{}}', 'default', 'child', \
                'PHID-PROJ-hidden', NULL); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug, parentProjectPHID, \
+               milestoneNumber) VALUES \
+             (20, 'Secret Sub', 'PHID-PROJ-secret', 'x', 1, 1, '0', 'no-one', 'no-one', \
+               'no-one', 'project', 'blue', 'k', 0, 0, 0, 'ai', 1, 'k020', '{{}}', 'default', \
+               'secret', 'PHID-PROJ-alpha', NULL), \
+             (21, 'Child Sprint', 'PHID-PROJ-childsprint', 'x', 1, 1, '0', 'users', 'users', \
+               'users', 'project', 'blue', 'k', 0, 0, 0, 'agaj', 2, 'k021', '{{}}', 'default', \
+               NULL, 'PHID-PROJ-child', 1), \
+             (22, 'Orphan', 'PHID-PROJ-orphan', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'ak', 1, 'k022', '{{}}', 'default', 'orphan', \
+               'PHID-PROJ-missing', NULL); \
              INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
              ('PHID-PROJ-gamma', 13, '{ALICE_PHID}', 1, 0), \
-             ('PHID-PROJ-gamma', 60, '{ALICE_PHID}', 1, 0)"
+             ('PHID-PROJ-gamma', 60, '{ALICE_PHID}', 1, 0), \
+             ('PHID-PROJ-orphan', 60, '{ALICE_PHID}', 1, 0)"
         ))
         .await;
 }
@@ -20479,6 +20500,12 @@ async fn project_hierarchies_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // Children the viewer can't see aren't listed.
+    for path in ["/project/profile/1/", "/project/subprojects/1/"] {
+        let page = text(get(&test_db, path, Some(ALICE)).await).await;
+        assert!(page.contains("Gamma"), "{path}: {page}");
+        assert!(!page.contains("Secret Sub"), "{path}: {page}");
+    }
     // A subproject's crumbs name its parent.
     assert_page_contains(
         &test_db,
@@ -20529,8 +20556,11 @@ async fn project_hierarchies_render_in_the_phabricator_style() {
         &["Alpha &lt;i&gt;"],
     )
     .await;
-    // Alice is a member of a subproject: her policy controls list it.
+    // Alice is a member of a subproject: her policy controls list it, not
+    // the subproject whose parent doesn't exist (the policy query drops it).
     assert_page_contains(&test_db, "/project/edit/1/", &["PHID-PROJ-gamma"]).await;
+    let page = text(get(&test_db, "/project/edit/1/", Some(ALICE)).await).await;
+    assert!(!page.contains("PHID-PROJ-orphan"), "{page}");
     // A milestone's edit form has no icon, color nor policies.
     let response = get(&test_db, "/project/edit/6/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -20545,12 +20575,6 @@ async fn project_hierarchies_render_in_the_phabricator_style() {
         &[r#"<a href="/project/subprojects/5/" class="phui-crumb-view"><span class="phui-crumb-name"> Subprojects</span> </a>"#],
     )
     .await;
-    // A subproject whose parent alice can't see: the exception of the
-    // parent's policy, not PHP's.
-    let response = get(&test_db, "/project/profile/8/", Some(ALICE)).await;
-    assert!(response.headers().get(FALLBACK_HEADER).is_none());
-    let page = text(response).await;
-    assert!(page.contains("Restricted Project"), "{page}");
     // The advanced search of a builtin query.
     assert_page_contains(
         &test_db,
@@ -20561,6 +20585,42 @@ async fn project_hierarchies_render_in_the_phabricator_style() {
     // The no-create dialog is PHP's for users.
     let response = get(&test_db, "/project/edit/nocreate/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "the no-create dialog");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_hierarchies_raise_the_policy_exceptions_php_raises() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_project_hierarchy(&test_db).await;
+    // A subproject whose parent alice can't see: the exception of the
+    // parent's policy, not PHP's.
+    let response = get(&test_db, "/project/profile/8/", Some(ALICE)).await;
+    assert!(response.headers().get(FALLBACK_HEADER).is_none());
+    let page = text(response).await;
+    assert!(page.contains("Restricted Project"), "{page}");
+    assert!(
+        page.contains("By default, no one can take this action."),
+        "{page}"
+    );
+    assert!(
+        !page.contains("Logged in users can take this action."),
+        "{page}"
+    );
+    // A milestone whose parent alice passes but whose grandparent she
+    // doesn't: PHP names the parent's view policy (the extended object's).
+    let response = get(&test_db, "/project/profile/21/", Some(ALICE)).await;
+    assert!(response.headers().get(FALLBACK_HEADER).is_none());
+    let page = text(response).await;
+    assert!(
+        page.contains("Logged in users can take this action."),
+        "{page}"
+    );
+    assert!(
+        !page.contains("By default, no one can take this action."),
+        "{page}"
+    );
     test_db.drop_databases().await;
 }
 
@@ -20601,4 +20661,80 @@ async fn project_hierarchies_title_milestones_and_list_five_projects() {
     assert!(page.contains("PHID-PROJ-alpha&quot;:{&quot;name"), "{page}");
     assert!(!page.contains("PHID-PROJ-gamma"), "{page}");
     test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_hierarchies_for_visitors_and_archived_parents() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_project_hierarchy(&test_db).await;
+    // A milestone of an archived parent: its "Looks Like" tag is
+    // "disabled" (`getDisplayColor()`, the parent's `getColor()`).
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET status = '100' WHERE id = 1")
+        .await;
+    let page = text(get(&test_db, "/project/manage/6/", Some(ALICE)).await).await;
+    assert!(page.contains("phui-tag-disabled"), "{page}");
+    test_db
+        .execute(
+            "UPDATE `{ns}_project`.project SET status = '0' WHERE id = 1; \
+             UPDATE `{ns}_project`.project SET viewPolicy = 'public' WHERE id IN (1, 5)",
+        )
+        .await;
+    insert_login_provider(&test_db).await;
+    // Visitors of a public install: public subprojects and the parent's
+    // subprojects page.
+    let page = ok_text(get_logged_out(&test_db, "/project/profile/5/", None).await).await;
+    assert!(
+        page.contains(r#"<a href="/project/profile/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Alpha &lt;i&gt;</span> </a>"#),
+        "{page}"
+    );
+    let page = ok_text(get_logged_out(&test_db, "/project/subprojects/1/", None).await).await;
+    assert!(page.contains("Gamma"), "{page}");
+    assert!(!page.contains("Secret Sub"), "{page}");
+    // A users-policy milestone of a public parent is public (its parent's
+    // policies); a users-policy subproject of a public parent gets the
+    // login page (`PhabricatorPolicyRequestExceptionHandler`).
+    let page = ok_text(get_logged_out(&test_db, "/project/profile/6/", None).await).await;
+    assert!(page.contains("Alpha &lt;i&gt; (Sprint 1)"), "{page}");
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET viewPolicy = 'users' WHERE id = 5")
+        .await;
+    for path in ["/project/profile/5/", "/project/view/5/"] {
+        let response = get_logged_out_with(&test_db, path, None, true).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(page.contains("<title>Login</title>"), "{path}: {page}");
+    }
+    // On a private install, visitors' pages are PHP's (its login page).
+    for path in ["/project/profile/5/", "/project/subprojects/1/"] {
+        let response = get_logged_out_configured(
+            &test_db,
+            path,
+            (None, true),
+            &[("policy.allow-public", serde_json::json!(false))],
+        )
+        .await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
+/// The BMO login provider and the CSRF key the login page needs.
+async fn insert_login_provider(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{ns}_auth`.auth_providerconfig (phid, providerClass, providerType, \
+               providerDomain, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
+               shouldAllowLink, shouldAllowUnlink, shouldTrustEmails, properties, dateCreated, \
+               dateModified, shouldAutoLogin) VALUES \
+             ('PHID-AUTH-bmo', 'PhabricatorBMOAuthProvider', 'bmo', 'bugzilla.mozilla.org', \
+               1, 1, 1, 1, 1, 0, '{\"oauth:app:id\":\"client\",\"oauth:app:secret\":\"s3cret\"}', \
+               1, 1, 0)",
+        )
+        .await;
 }

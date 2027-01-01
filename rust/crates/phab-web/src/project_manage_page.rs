@@ -764,7 +764,9 @@ pub(crate) async fn manage<S: WebState>(
         .await?
         .ok_or(PageError::Fallback("view policies Rust can't describe"))?;
     let display_name = project.display_name(menu.parent());
-    let display_color = owner.color.clone();
+    // The handle's tag color, `getDisplayColor()`: a milestone of an
+    // archived parent is "disabled".
+    let display_color = crate::project_picture::display_color(project, menu.parent()).to_owned();
     // The description field's section (`appendFieldsToPropertyList()`),
     // marked up as the profile marks it up.
     let description = storage::load_description(database, &project.phid).await?;

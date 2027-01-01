@@ -419,7 +419,8 @@ impl Policies {
     }
 }
 
-/// The active projects the viewer is a member of, newest first, up to
+/// The active projects the viewer is a member of, by name (in the column's
+/// collation, `PhabricatorProjectQuery`'s default order), up to
 /// [`DEFAULT_PROJECTS`] the viewer can see.
 async fn default_projects<S: WebState>(
     state: &S,

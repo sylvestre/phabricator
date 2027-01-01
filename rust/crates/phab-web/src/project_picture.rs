@@ -119,7 +119,7 @@ fn compose_color(color: &str) -> &str {
 
 /// `getDisplayColor()`: a milestone's is its parent's `getColor()`, which
 /// is "disabled" for archived projects.
-fn display_color<'a>(project: &'a Project, parent: Option<&'a Project>) -> &'a str {
+pub(crate) fn display_color<'a>(project: &'a Project, parent: Option<&'a Project>) -> &'a str {
     let display = crate::project_profile::member_source(project, parent);
     if display.is_archived() {
         "disabled"
