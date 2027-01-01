@@ -10557,8 +10557,8 @@ tables ("Feed and notifications 4").
   repository nobody can see, an unread notification about an existing commit of such a
   repository, a cursor on an existing revision alice can't see, Diffusion restricted (the feed
   and the menu), an escaped configured icon label.
-- **Checks** (release build of b3ad1c5d46; later commits are clippy attributes, tests and docs):
-  workspace tests with MySQL 2399 passed, 0 failed (210 binaries); `cargo +nightly fmt --check`
+- **Checks** (release build of 962338d040, the review fixes; page lists rerun on it with the same
+  results, on fresh fab66 and fab67): workspace tests with MySQL 2401 passed, 0 failed (210 binaries); `cargo +nightly fmt --check`
   and clippy `--workspace --all-targets -D warnings` clean; nginx routing 577 ok, 0 other; `test_page_compare.py` OK (34 tests). Page-compare on fresh fab69
   (private) and fab65 (public): alice 866 / 0 / 4, admin 930 / 4 / 4, common 65 / 14 / 0, after
   `seed-herald-tail.py` realdata 518 / 31 / 4, after `seed-feed-tail-4.py` feed-tail-4 14 / 0 / 0
