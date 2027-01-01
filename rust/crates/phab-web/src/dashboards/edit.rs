@@ -848,6 +848,18 @@ async fn object_tags<S: WebState>(state: &S, phid: &Phid) -> Result<Vec<Phid>, P
     Ok(projects)
 }
 
+/// `projectPHIDs` posted both as a list and as text (the tokenizer's
+/// disabled input, which browsers don't post): PHP's request keeps
+/// whichever came last, Rust doesn't order them, so PHP answers.
+fn check_tag_fields(request: &LoginRequest) -> Result<(), PageError> {
+    for key in ["projectPHIDs", "projectPHIDs.initial"] {
+        if !request.array(key).is_empty() && request.str(key).is_some() {
+            return Err(PageError::Fallback("tags posted as a list and as text"));
+        }
+    }
+    Ok(())
+}
+
 /// The first posted tag `phid_get_type()` doesn't read as a PHID (a
 /// hashtag the web form doesn't resolve), when the other tags are PHIDs
 /// Rust tags objects with: the editor's exception.
@@ -894,6 +906,7 @@ async fn tags<S: WebState>(state: &S, viewer: &WebUser, phids: &[Phid]) -> Resul
 /// no effect. Tokens which aren't project PHIDs (hashtags, which
 /// `PhabricatorProjectPHIDResolver` resolves) are left to PHP.
 fn posted_tags(request: &LoginRequest, tags: &[Phid]) -> Result<TagChange, PageError> {
+    check_tag_fields(request)?;
     let tags: Vec<String> = tags.iter().map(ToString::to_string).collect();
     let initial: Vec<String> = request
         .array("projectPHIDs.initial")
@@ -1073,6 +1086,7 @@ pub(crate) async fn portal_create<S: WebState>(
         return edit_page::render(state, &viewer, request.headers(), form(), values).await;
     }
     let (name, policies) = posted_form(state, &viewer, &request)?;
+    check_tag_fields(&request)?;
     if unresolved_tag(&request).is_some() {
         return Err(PageError::Fallback("tags which aren't project PHIDs"));
     }
@@ -1483,6 +1497,7 @@ pub(crate) async fn dashboard_create<S: WebState>(
         return Err(PageError::Fallback("icons not in the icon set"));
     }
     let layout = field(&request, "layout")?;
+    check_tag_fields(&request)?;
     if let Some(token) = unresolved_tag(&request) {
         // `checkEdgeList()`'s exception, which the editor raises once the
         // transactions are valid: nothing is written.

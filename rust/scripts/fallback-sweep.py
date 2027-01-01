@@ -594,7 +594,8 @@ def dashboard_writes(users, minted, tokens):
     def replaced(fields, key, values):
         out = [(k, v) for k, v in fields if k not in (key, key + "[]")]
         if key == "projectPHIDs":
-            return out + [(key + "[]", value) for value in values] + [(key, "")]
+            # No text input: browsers don't post the tokenizer's (disabled).
+            return out + [(key + "[]", value) for value in values]
         return out + [(key, values)]
 
     for user in users:
@@ -615,7 +616,11 @@ def dashboard_writes(users, minted, tokens):
                       "SELECT id FROM phabricator_dashboard.dashboard_portal "
                       "WHERE editPolicy = 'users' ORDER BY id")]
         for path, page in forms:
-            fields = form_fields(path, minted[user])
+            # The tokenizer's text input is disabled: browsers don't post
+            # it (posted after the tags, it reads as no tags, and the
+            # policy posts removed them).
+            fields = [(k, v) for k, v in form_fields(path, minted[user])
+                      if k != "projectPHIDs"]
             if not any(name == "editEngine" for name, _ in fields):
                 continue
             changes = []

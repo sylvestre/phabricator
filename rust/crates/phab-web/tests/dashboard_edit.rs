@@ -2065,6 +2065,20 @@ async fn project_policies_are_set_from_the_web() {
         ["PHID-PROJ-build PHID-PROJ-build"]
     );
 
+    // Tags posted as a list and as the tokenizer's text input, which
+    // browsers don't post: PHP keeps whichever came last.
+    for tags in [
+        [("projectPHIDs[]", "PHID-PROJ-build"), ("projectPHIDs", "")],
+        [("projectPHIDs", ""), ("projectPHIDs[]", "PHID-PROJ-build")],
+    ] {
+        let mut fields = form("PHID-PROJ-build", "PHID-PROJ-build");
+        fields.extend(tags);
+        assert_eq!(
+            fallback_reason(&post(&test_db, "/dashboard/edit/1/", &fields).await),
+            "tags posted as a list and as text"
+        );
+    }
+
     // A panel and a portal.
     let response = post(
         &test_db,
