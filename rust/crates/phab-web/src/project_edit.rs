@@ -1188,7 +1188,7 @@ pub(crate) async fn edit<S: WebState>(
 /// the create crumb of logged-out visitors opens as a workflow: they get
 /// the login page or dialog from `UsersOnly` (the edit controller isn't
 /// public); users PHP's "No Create Permission" dialog.
-pub(crate) async fn no_create<S: WebState>(
+pub(crate) async fn no_create(
     crate::viewer::UsersOnly(_viewer): crate::viewer::UsersOnly,
 ) -> Result<Response, PageError> {
     Err(PageError::Fallback("the no-create dialog"))
@@ -1219,7 +1219,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/project/edit/nocreate/",
-            routing::get(no_create::<S>).post(no_create::<S>),
+            routing::get(no_create).post(no_create),
         )
         .route(
             "/project/edit/form/{key}/",

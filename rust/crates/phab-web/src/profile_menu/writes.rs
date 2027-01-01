@@ -181,7 +181,7 @@ async fn controller_dialog_page<S: WebState>(
     (engine, resources): (&Engine, Resources),
     dialog: &PhuiDialog,
 ) -> Result<Response, PageError> {
-    let (chrome, crumbs) = chrome_and_crumbs(engine)?;
+    let (chrome, crumbs) = chrome_and_crumbs(engine);
     crate::revision_edit_page::application_dialog_page_in(
         state,
         viewer,
@@ -194,9 +194,7 @@ async fn controller_dialog_page<S: WebState>(
 }
 
 /// The menu controller's chrome and crumbs (`buildApplicationCrumbs()`).
-pub(super) fn chrome_and_crumbs(
-    engine: &Engine,
-) -> Result<(&'static Application, Vec<Crumb>), PageError> {
+pub(super) fn chrome_and_crumbs(engine: &Engine) -> (&'static Application, Vec<Crumb>) {
     // The application's crumb, to its base URI.
     let crumb = |application: &Application, href: &str| Crumb {
         name: application.name.to_owned(),
@@ -231,7 +229,7 @@ pub(super) fn chrome_and_crumbs(
             ],
         ),
     };
-    Ok((chrome, crumbs))
+    (chrome, crumbs)
 }
 
 /// `result`, an invalid CSRF token being the exception of the menu's
@@ -245,9 +243,7 @@ pub(super) async fn in_menu_controller<S: WebState, T>(
     let Err(PageError::InvalidCsrf(None)) = result else {
         return result;
     };
-    let Ok((application, crumbs)) = chrome_and_crumbs(engine) else {
-        return Err(PageError::InvalidCsrf(None));
-    };
+    let (application, crumbs) = chrome_and_crumbs(engine);
     let required = if matches!(engine.owner, Owner::Project(_)) {
         navigation_required(engine, &engine.load_items(state, Mode::Combined).await?)
     } else {

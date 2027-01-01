@@ -20556,6 +20556,15 @@ async fn project_hierarchies_render_in_the_phabricator_style() {
     // The no-create dialog is PHP's for users.
     let response = get(&test_db, "/project/edit/nocreate/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "the no-create dialog");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_hierarchies_title_milestones_and_list_five_projects() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_project_hierarchy(&test_db).await;
     // A milestone's "Manage" page is titled with its display name.
     assert_page_contains(
         &test_db,

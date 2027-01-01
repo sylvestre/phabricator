@@ -923,9 +923,8 @@ pub(crate) async fn profile<S: WebState>(
         });
         side.push_str(&list_box.render(&mut resources));
     }
-    side.push_str(&format!(
-        "{}{}",
-        UserList {
+    side.push_str(
+        &UserList {
             header: "Members",
             no_data: "This project does not have any members.",
             remove_uri: String::new(),
@@ -936,7 +935,9 @@ pub(crate) async fn profile<S: WebState>(
             panel: Some(panel_uri.clone()),
         }
         .render(&mut resources),
-        UserList {
+    );
+    side.push_str(
+        &UserList {
             header: "Watchers",
             no_data: "This project does not have any watchers.",
             remove_uri: String::new(),
@@ -947,7 +948,7 @@ pub(crate) async fn profile<S: WebState>(
             panel: Some(panel_uri),
         }
         .render(&mut resources),
-    ));
+    );
     let (watch_icon, watch_text, watch_href, watch_disabled) = if is_ancestor_watcher && !is_watcher
     {
         (
