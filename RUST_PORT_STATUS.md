@@ -10565,3 +10565,5 @@ Branch `wip/transactions-tail-4`, from `fabrique-20270101.1` (865f4efd7a). Detai
   still to read"; test in `refusals.rs`, which fails without the fix; no corpus has such a call,
   so parity stands); tests of the calendar form without prototypes (the page 404 as PHP, the
   workflow dialogs PHP's) and of the defaults' post (421, no transaction written).
+  After the fixes (4dbc2caf32): workspace tests with MySQL 2398 passed, 0 failed (210
+  binaries), clippy and `cargo +nightly fmt --check` clean.
