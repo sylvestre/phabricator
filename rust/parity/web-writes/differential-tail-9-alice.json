@@ -146,7 +146,7 @@
   ]
  },
  {
-  "name": "web: differential tail 9: D6's commit selector, an ambiguous short hash",
+  "name": "web: differential tail 9: D6's commit selector, a short hash",
   "path": "/search/source/revision.has-commit/{D6}/",
   "fields": {
    "__ajax__": "true",
