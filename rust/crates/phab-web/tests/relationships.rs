@@ -1223,3 +1223,128 @@ async fn ajax_policy_errors_with_a_custom_policys_rules_stay_phps() {
         "policy exceptions of Ajax requests with a custom policy's rules"
     );
 }
+
+/// The commit edges of revisions (31) and their inverse (32), in both
+/// databases.
+async fn commit_edges(test_db: &TestDatabase) -> Vec<String> {
+    lines(
+        test_db,
+        "SELECT CONCAT_WS(' ', 'differential', type, src, dst) AS line \
+         FROM `{ns}_differential`.edge WHERE type IN (31, 32) \
+         UNION ALL SELECT CONCAT_WS(' ', 'repository', type, src, dst) AS line \
+         FROM `{ns}_repository`.edge WHERE type IN (31, 32) ORDER BY line",
+    )
+    .await
+}
+
+async fn assert_nothing_written(test_db: &TestDatabase) {
+    assert_eq!(commit_edges(test_db).await, Vec::<String>::new());
+    assert_eq!(edge_transactions(test_db).await, Vec::<String>::new());
+}
+
+/// "Edit Related Commits" posted (`revision.has-commit`, which nginx routes
+/// to Rust since `wip/differential-tail-9`): PHP's CSRF check, its policy
+/// exception for a hidden commit added or removed, its edit rejection, and
+/// the edges and transaction of an addition.
+#[tokio::test]
+async fn commit_posts_are_checked_and_written_as_php_writes_them() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    add_commits(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (5, 'Read only', 'PHID-DREV-5', 'needs-review', '', '', 'PHID-USER-alice', 1, 1, \
+               '{}', 'k', 'users', 'PHID-USER-alice', NULL, '{}', 'PHID-DIFF-5')",
+        )
+        .await;
+    let path = "/search/rel/revision.has-commit/PHID-DREV-1/";
+    // A bad CSRF token: PHP refuses it.
+    let response = post(
+        &test_db,
+        path,
+        &[
+            ("__form__", "1"),
+            ("__csrf__", "nope"),
+            ("phids", "PHID-CMIT-1"),
+        ],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+    assert_nothing_written(&test_db).await;
+    // A commit Bob can't see, added: PHP's policy exception.
+    let response = save(&test_db, path, &[("phids", "PHID-CMIT-3")]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let page = body(response).await;
+    assert!(page.contains("Restricted Diffusion Commit"), "{page}");
+    assert_nothing_written(&test_db).await;
+    // A revision Bob sees but can't edit: PHP's edit rejection.
+    let response = save(
+        &test_db,
+        "/search/rel/revision.has-commit/PHID-DREV-5/",
+        &[("phids", "PHID-CMIT-1")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_nothing_written(&test_db).await;
+    // An addition: the edge and its inverse, and the revision's edge
+    // transaction.
+    let response = save(&test_db, path, &[("phids", "PHID-CMIT-1")]).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::FOUND,
+        "{:?}",
+        response.headers()
+    );
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/D1"
+    );
+    assert_eq!(
+        commit_edges(&test_db).await,
+        [
+            "differential 31 PHID-DREV-1 PHID-CMIT-1",
+            "repository 32 PHID-CMIT-1 PHID-DREV-1",
+        ]
+    );
+    let transactions = edge_transactions(&test_db).await;
+    assert_eq!(transactions.len(), 1, "{transactions:?}");
+    assert!(
+        transactions[0].starts_with(r#"PHID-DREV-1 [] ["PHID-CMIT-1"] "#)
+            && transactions[0].contains(WEB_SOURCE)
+            && transactions[0].contains(r#""edge:type":31"#),
+        "{transactions:?}"
+    );
+    // A hidden commit D1 has, removed: PHP's policy exception; nothing
+    // more written.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-1', 31, 'PHID-CMIT-3', 1, 0)",
+        )
+        .await;
+    let response = save(
+        &test_db,
+        path,
+        &[
+            ("phids", "PHID-CMIT-1"),
+            ("initialPHIDs", "PHID-CMIT-1, PHID-CMIT-3"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(body(response).await.contains("Restricted Diffusion Commit"));
+    assert_eq!(
+        commit_edges(&test_db).await,
+        [
+            "differential 31 PHID-DREV-1 PHID-CMIT-1",
+            "differential 31 PHID-DREV-1 PHID-CMIT-3",
+            "repository 32 PHID-CMIT-1 PHID-DREV-1",
+        ]
+    );
+    assert_eq!(edge_transactions(&test_db).await.len(), 1);
+    test_db.drop_databases().await;
+}

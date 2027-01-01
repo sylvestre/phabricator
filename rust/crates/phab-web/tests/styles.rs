@@ -11908,6 +11908,51 @@ async fn the_authors_pages_render_in_the_phabricator_style() {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
     }
+    // The saved queries of a diff of a revision alice can't see: PHP's
+    // policy page, nothing saved, the revision unnamed.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (33, 'Bobs secret', 'PHID-DREV-thirtythree', 'needs-review', '', '', \
+               '{BOB_PHID}', 1, 1, '{{}}', 'k', '{BOB_PHID}', '{BOB_PHID}', '{{}}', \
+               'PHID-DIFF-thirtythree'); \
+             INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (33, 'PHID-DIFF-thirtythree', 33, '{BOB_PHID}', 0, 0, 3, 1, 1, 'users')"
+        ))
+        .await;
+    let saved_before = rows(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    for path in [
+        "/differential/diff/33/changesets/query/advanced/",
+        "/differential/diff/33/changesets/query/edit/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        let status = response.status();
+        let page = text(response).await;
+        assert!(
+            (status == StatusCode::OK
+                && page.contains("You do not have permission to view this object."))
+                || status == StatusCode::NOT_FOUND,
+            "{path}: {status} {page}"
+        );
+        assert!(!page.contains("D33"), "{path}: {page}");
+        assert!(!page.contains("Bobs secret"), "{path}: {page}");
+    }
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+        )
+        .await,
+        saved_before
+    );
     let response = get(&test_db, "/differential/diff/create/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;

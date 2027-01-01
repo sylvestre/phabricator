@@ -28,11 +28,15 @@
 //! (Ajax) requests, invalid CSRF tokens, viewers who can't edit the
 //! revision, configured revision forms or `differential.fields` which add
 //! or remove fields of the form, revisions with an uplift request (which
-//! PHP's form clears), validation errors PHP shows on the form (empty
-//! titles and test plans, texts which read as commit message fields),
-//! subscriber and tag changes which both add and remove (the reviewers'
-//! are one `reviewers.edit` transaction), edits without effect, and every
-//! edit the editor leaves to PHP.
+//! PHP's form clears), validation errors Rust doesn't draw like PHP (an
+//! empty test plan on a new revision), subscriber and tag changes which
+//! both add and remove (the reviewers' are one `reviewers.edit`
+//! transaction), and every edit the editor leaves to PHP.
+//!
+//! PHP's form errors (an empty title, a required test plan left empty, texts
+//! which read as commit message fields) are drawn on the form, as PHP draws
+//! them; a form posted unchanged saves the revision and queues its publish
+//! task, as PHP's editor continuing on no effect.
 //!
 //! Without JavaScript tokenizers, the Rust form lists the tokens as
 //! checkboxes and adds names typed in its own `rust.add.*` inputs: a post
