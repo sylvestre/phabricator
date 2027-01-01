@@ -3315,3 +3315,33 @@ Ported:
 After: users 10: `Ölmühle` 4 (Rust doesn't fold uppercase non-ASCII letters as `mb_convert_case()` does), robots.txt and the favicon asked without a cookie at the census's file domain 4 (on the copies it is the platform's host, `phabricator.test`, so Rust reads the viewer, and a logged-out request on a private install is PHP's, which answers it with an anonymous session), the test datasource 2 (its functions have no description: PHP warns). Visitor 3: `Ölmühle` 2, the test datasource 1.
 
 What stays PHP's, and why: case folding beyond ASCII; requests without a session cookie on a private install (the anonymous session PHP mints); the test datasource; existing spaces for visitors; PHIDs of existing objects and other types in the search box; other `cluster.search` services; the daemon list's pages, query strings and stale statuses; MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate` by rule; `/config/` out of scope.
+
+## Transactions' tail 4: calendar event forms, list values which aren't lists (`wip/transactions-tail-4`)
+
+From `fabrique-20270101.1` (865f4efd7a). Census with `fallback-sweep.py --transactions` (and `--ajax`) on fresh copies of `cebu-20261216.sql`: alice, admin, mak and sthompson on a private copy (fab72), a visitor without cookie (`nobody`) and with PHP's anonymous session (`anonymous`) on a copy made public by `seed-public-install.sh` (fab73). No other seed. "Before" is the release build of the tag, "after" the branch's, on the same copies, in that order.
+
+| Sweep | Requests | PHP before | PHP after |
+|---|---|---|---|
+| `--transactions`, users | 2,467 / 2,467 | 53 | 44 |
+| `--transactions`, visitors | 1,004 / 1,004 | 2 | 0 |
+| `--ajax`, users | 12,429 / 12,429 | 0 | 0 |
+| `--ajax`, visitors | 6,402 / 6,402 | 0 | 0 |
+
+| Reason (requests left to PHP) | before | after |
+|---|---|---|
+| human-readable output (`conduit.ping`, `conduit.getcapabilities` with `output=human` and the console) | 36 | 36 |
+| (not routed) unknown methods and methods of removed applications (`nope.nope`, `maniphest.search`) | 8 | 8 |
+| the fields of an engine not ported (the calendar event form: `view/`, `defaults/`, `lock/`, `reorder/` of `default`) | 7 | 0 |
+| list values other than PHIDs (`differential.revision.edit`'s `subscribers.add` with a string) | 2 | 0 |
+| total, users | 53 | 44 |
+| the calendar event form's preview (`nobody`, `anonymous`) | 2 | 0 |
+| total, visitors | 2 | 0 |
+
+Calendar is a prototype application: its pages exist only with `phabricator.show-prototypes` on, which the development stack and the copies set. On an install without prototypes these 9 requests are 404s whichever side answers.
+
+Ported:
+
+1. **Calendar event forms** (`edit_engines/forms/view.rs`, the `editengine` catalog): `generate-catalogs.php` now writes the fields of `calendar.event` (`PhabricatorCalendarEventEditEngine::buildCustomEditFields()` and the common ones: space, name, all day, start, end, cancelled, host, invitees, description, icon, recurrence, frequency, until, policies, tags, subscribers, comment), so the form previews, the defaults form, the lock and reorder dialogs and their posts work for calendar forms as for the other engines (`parity/web-writes/transactions-tail-4.json`: save, preview, defaults, reorder, lock, as admin; `-alice.json`: her preview and the policy exception of the lock dialog; `parity/ajax/transactions-tail-4.json`: the six workflow dialogs). The preview draws a new event as PHP's `initializeNewCalendarEvent()`: the start at the next hour of the viewer's zone (`PhabricatorTime::getNow() + 3600`, floored to the hour in the viewer's zone), the end an hour later, the viewer as the only invitee ("Unknown Object (????)" with an empty PHID for a logged-out visitor, as PHP's null PHID), "Recurring" hidden, "Repeat Until" an empty, disabled date control. Two form controls are new in `phui/form.rs`: `Control::Date` with a value (no checkbox, not disabled) beside the existing empty one, and `Control::BoolCheckbox` (`PhabricatorBoolEditField` with `setAsCheckbox()`: "All Day Event", its id allocated before the other controls' as PHP's). The field defaults' post (`defaults/<key>/` with values) stays PHP's, as for the other engines.
+2. **List values which aren't lists** (`apps/differential/src/edit/lists.rs`): `differential.revision.edit`'s `subscribers.*` and `projects.*` transactions whose value is a string, a number, `null`, a boolean, or a map whose keys aren't 0, 1, … get PHP's exception (`ConduitListParameterType`: "Expected a list, but value is not a list." or "…is an object.", wrapped as "Exception when processing transaction of type …: Error while reading "value": …"), in PHP's order: the revision, then every type, then each value (`parity/writes/transactions-tail-4.json` and `-alice.json`, 10 each, all same).
+
+Left to PHP (and why): Conduit's console and human-readable output (by rule: the console posts with the browser's session); unknown methods and methods of removed applications (nginx lists the ported methods; a catch-all for `/api/` would be broader than these 8 requests); calendar forms near a change of the viewer's zone offset (the next hour in the zone would need PHP's DST arithmetic; a new fallback "new events near a change of the zone's offset"), calendar events themselves (their pages, `calendar.event.edit`), the defaults' post; list values of other edit methods (their applications' code).
