@@ -1970,8 +1970,8 @@ async fn query_panels_are_created_and_edited_from_the_web() {
 
 /// `wip/dashboards-tail-4`: the edit and create forms set project
 /// policies the actor keeps their capability with (Bob is a member of
-/// "Build", not of "Docs", which PHP refuses; a project Bob can't see
-/// stays PHP's too), and a view policy change of an object with attached
+/// "Build", not of "Docs", which PHP refuses; members see their projects
+/// whatever their view policy, as PHP's automatic capability says), and a view policy change of an object with attached
 /// files whose secrets PHP scrambles goes to PHP.
 #[tokio::test]
 async fn project_policies_are_set_from_the_web() {
@@ -1990,13 +1990,9 @@ async fn project_policies_are_set_from_the_web() {
                'aaaa', '[]', 'default'), \
              (2, 'Docs', 'PHID-PROJ-docs', 'PHID-USER-bob', 5, 5, '0', 'users', 'users', \
                'users', 0, 'project', 'blue', 'k', 'docs', NULL, NULL, 0, 0, 0, 'aaab', 0, \
-               'aaab', '[]', 'default'), \
-             (3, 'Secret', 'PHID-PROJ-secret', 'PHID-USER-bob', 5, 5, '0', 'no-one', 'users', \
-               'users', 0, 'project', 'blue', 'k', 'secret', NULL, NULL, 0, 0, 0, 'aaac', 0, \
-               'aaac', '[]', 'default'); \
+               'aaab', '[]', 'default'); \
              INSERT INTO `{ns}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
-             ('PHID-PROJ-build', 60, 'PHID-USER-bob', 1, 0), \
-             ('PHID-PROJ-secret', 60, 'PHID-USER-bob', 1, 0)",
+             ('PHID-PROJ-build', 60, 'PHID-USER-bob', 1, 0)",
         )
         .await;
     let form = |view: &'static str, edit: &'static str| {
@@ -2012,7 +2008,6 @@ async fn project_policies_are_set_from_the_web() {
     for (view, edit) in [
         ("PHID-PROJ-docs", "users"),
         ("users", "PHID-PROJ-docs"),
-        ("PHID-PROJ-secret", "users"),
     ] {
         let response = post(&test_db, "/dashboard/edit/1/", &form(view, edit)).await;
         assert_eq!(
@@ -2034,6 +2029,11 @@ async fn project_policies_are_set_from_the_web() {
     assert_eq!(
         transactions(&test_db, "dashboard_transaction").await,
         [
+            // The layout mode the dashboard didn't store yet.
+            format!(
+                "PHID-DSHB-1 dashboard:layoutmode null \"layout-mode-full\" PHID-USER-bob \
+                 {WEB_SOURCE}"
+            ),
             format!(
                 "PHID-DSHB-1 core:view-policy \"users\" \"PHID-PROJ-build\" PHID-USER-bob \
                  {WEB_SOURCE}"

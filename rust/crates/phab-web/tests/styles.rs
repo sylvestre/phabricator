@@ -12406,6 +12406,7 @@ async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
              UPDATE `{ns}_dashboard`.dashboard SET viewPolicy = 'admin' WHERE id = 2",
         )
         .await;
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
     let page = ok_text(get(&test_db, "/dashboard/view/2/", Some(ALICE)).await).await;
     assert!(page.contains("fa-eye bluegrey"), "{page}");
     assert!(
@@ -12413,16 +12414,27 @@ async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
         "{page}"
     );
 
-    // A project the viewer can't see, though a member (who sees the
-    // dashboard all the same): PHP names it.
+    // A project the viewer can't see, named by an older policy
+    // transaction (members see their projects whatever their policy):
+    // PHP names it "Restricted Project".
     test_db
-        .execute("UPDATE `{ns}_project`.project SET viewPolicy = 'no-one'")
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (2, 'Hidden', 'PHID-PROJ-hidden', 'x', 1, 1, '0', 'no-one', 'users', 'users', \
+               'project', 'red', 'k', 0, 0, 0, 'b', 0, 'k002', '{{}}', 'default', 'hidden'); \
+             INSERT INTO `{{ns}}_dashboard`.dashboard_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-DSHB-2', '{ALICE_PHID}', 'PHID-DSHB-old', 'users', 'users', NULL, 0, \
+               'core:view-policy', '\"PHID-PROJ-hidden\"', '\"admin\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 10, 10)"
+        ))
         .await;
-    let response = get(&test_db, "/dashboard/view/1/", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "policies other than global, custom and user ones"
-    );
+    let response = get(&test_db, "/dashboard/view/2/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "policies of other objects");
     test_db.drop_databases().await;
 }
 
