@@ -633,7 +633,14 @@ def dashboard_writes(users, minted, tokens):
                 status, reason = post(user, path, replaced(fields, key, value))
                 rows.append((user, f"edit form: {what}", f"POST {path} ({what})",
                              status, reason))
-                status, reason = post(user, path, replaced(fields, key, old))
+                # The tokenizer's `initial` values are what the edit form
+                # merges against (`projectPHIDs.initial[]`): the undo's are
+                # the replaced ones, else the post changes nothing.
+                undo = fields
+                if key == "projectPHIDs":
+                    undo = [(k, v) for k, v in fields if k != key + ".initial[]"]
+                    undo += [(key + ".initial[]", v) for v in value]
+                status, reason = post(user, path, replaced(undo, key, old))
                 rows.append((user, f"edit form: {what}, undone",
                              f"POST {path} ({what}, undone)", status, reason))
                 written.add(page)

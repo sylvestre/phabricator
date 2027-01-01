@@ -259,16 +259,20 @@ fn curtain(
     Ok(TagView::default().render(resources, "div", Attrs::new(), Some(&rendered)))
 }
 
-/// `renderValue()` of a title.
+/// `renderValue()` of a title: a string, or an empty value for `null`
+/// (the layout mode of a dashboard which stored none, which the first
+/// edit form post writes).
 fn value(value: &Value) -> Result<String, PageError> {
-    match value {
-        Value::String(text) => Ok(phutil_tag(
-            "span",
-            &Attrs::new().with("class", "phui-timeline-value"),
-            Some(&escape(text)),
-        )),
-        _ => Err(PageError::Fallback("a dashboard transaction not ported")),
-    }
+    let text = match value {
+        Value::String(text) => escape(text),
+        Value::Null => String::new(),
+        _ => return Err(PageError::Fallback("a dashboard transaction not ported")),
+    };
+    Ok(phutil_tag(
+        "span",
+        &Attrs::new().with("class", "phui-timeline-value"),
+        Some(&text),
+    ))
 }
 
 /// `getTitle()` of the transactions of dashboards, panels and portals,

@@ -12401,6 +12401,28 @@ async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
         "{page}"
     );
 
+    // The first edit form post of a dashboard without a stored layout
+    // mode writes one from `null`: PHP renders the empty value.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_dashboard`.dashboard_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-DSHB-3', '{ALICE_PHID}', 'PHID-DSHB-team', 'users', 'users', NULL, 0, \
+               'dashboard:layoutmode', 'null', '\"layout-mode-full\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 11, 11)"
+        ))
+        .await;
+    let page = ok_text(get(&test_db, "/dashboard/view/1/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            " changed the layout mode for this dashboard from \
+             <span class=\"phui-timeline-value\"></span> to \
+             <span class=\"phui-timeline-value\">layout-mode-full</span>."
+        ),
+        "{page}"
+    );
+
     // Administrators' dashboards: others get the policy exception, whose
     // crumbs have the profile controller's border (the panels' don't);
     // administrators see "Administrators" with its eye.
