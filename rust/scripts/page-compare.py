@@ -3534,46 +3534,56 @@ def markup_cache_rows(since, delete=False):
     return 0 if delete else int(done.stdout.split()[0])
 
 
-def compare_uncached(path, phsid, rust_status, rust, since):
+def same_state_verdict(cold, warm):
+    """The verdict of a page compared at two cache states, each pair
+    fetched at the same state on both sides: `cold` (PHP and Rust without
+    the page's markup cache rows) and `warm` (both with the rows PHP
+    filled), each `(php_status, php, rust_status, rust, served)`. "same"
+    only if both pairs are the same; DIFFERENT if either differs (the pair
+    which differs is the one shown); a fallback of Rust at either state is
+    PHP's page. Returns the verdict and the pair to show."""
+    for name, (php_status, php, rust_status, rust, served) in (("uncached", cold),
+                                                               ("cached", warm)):
+        pair = (php_status, php, rust_status, rust)
+        if served is None:
+            return f"(PHP serves it {name})", pair
+        if isinstance(served, str):
+            return f"(PHP serves it {name}: {served})", pair
+        if php != rust or php_status != rust_status:
+            return "DIFFERENT", pair
+    return "same", warm[:4]
+
+
+def compare_uncached(path, phsid, since):
     """`wip/cold-markup-1`: PHP rendered `path` without a markup cache row
     and filled it (`loadPreprocessorCaches()`: the block views its
     `preprocessText()` rendered took new metadata IDs), then Rust read the
-    row. Compares both ways instead: PHP with the row it filled against
-    Rust's page, then both without it (the rows PHP wrote since `since`
-    removed, Rust first, PHP filling them again). The verdict, and whether
-    both renders agree."""
+    row, so the two pages were fetched at different cache states. Compares
+    again at the same state each time: with the rows PHP filled (PHP, then
+    Rust), then without them (the rows written since `since` removed; Rust
+    first, then PHP, which fills them again). `same_state_verdict()`."""
     php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
-    warm = php == rust and php_status == rust_status
+    rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+    warm = (php_status, php, rust_status, rust, served)
     markup_cache_rows(since, delete=True)
-    cold_rust_status, cold_rust, served = fetch_phabricator(path, phsid, rust=True)
-    cold_php_status, cold_php, _ = fetch_phabricator(path, phsid, rust=False)
-    if served is not True:
-        # Rust leaves the uncached page to PHP.
-        return warm, (php_status, php, rust_status, rust)
-    cold = cold_php == cold_rust and cold_php_status == cold_rust_status
-    if not warm:
-        return False, (php_status, php, rust_status, rust)
-    return cold, (cold_php_status, cold_php, cold_rust_status, cold_rust)
+    rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+    php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+    cold = (php_status, php, rust_status, rust, served)
+    return same_state_verdict(cold, warm)
 
 
 def compare_cold_and_warm(path, phsid):
     """The lists of `COLD_MARKUP_LISTS`: `path` with an empty markup
     cache (Rust first, then PHP, which fills it), then with the rows PHP
-    filled (PHP, then Rust). Returns the fetches the verdict reports (the
-    first pair which differs, or the warm one) and Rust's `served`, which
-    is a fallback reason if Rust leaves either render to PHP."""
+    filled (PHP, then Rust). `same_state_verdict()`."""
     markup_cache_rows(0, delete=True)
     rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
     php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
-    cold = (php_status, php, rust_status, rust)
+    cold = (php_status, php, rust_status, rust, served)
     php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
-    rust_status, rust, warm_served = fetch_phabricator(path, phsid, rust=True)
-    warm = (php_status, php, rust_status, rust)
-    if served is not True:
-        return warm, served
-    if warm_served is not True:
-        return warm, warm_served
-    return (cold if cold[1] != cold[3] or cold[0] != cold[2] else warm), True
+    rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+    warm = (php_status, php, rust_status, rust, served)
+    return same_state_verdict(cold, warm)
 
 
 def compare_phabricator(phsid, pages, cold_lists=False):
@@ -3584,8 +3594,10 @@ def compare_phabricator(phsid, pages, cold_lists=False):
     for path in pages:
         since = time.time()
         if cold_lists:
-            (php_status, php, rust_status, rust), served = compare_cold_and_warm(path, phsid)
-        elif RUST_FIRST:
+            verdict, (php_status, php, rust_status, rust) = compare_cold_and_warm(path, phsid)
+            report(path, verdict, php_status, php, rust_status, rust)
+            continue
+        if RUST_FIRST:
             rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
             php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
         else:
@@ -3595,23 +3607,26 @@ def compare_phabricator(phsid, pages, cold_lists=False):
             verdict = "(PHP serves it)"
         elif isinstance(served, str):
             verdict = f"(PHP serves it: {served})"
+        elif not RUST_FIRST and markup_cache_rows(since):
+            # PHP's page was its first render of texts it hadn't cached,
+            # Rust's read the cache PHP filled: two cache states. Both are
+            # compared again, each at one state on both sides, so the
+            # page gives the same verdict whatever ran before it.
+            verdict, (php_status, php, rust_status, rust) = compare_uncached(path, phsid, since)
         elif php == rust and php_status == rust_status:
             verdict = "same"
-        elif not RUST_FIRST and not cold_lists and markup_cache_rows(since):
-            # PHP's page was its first render of texts it hadn't cached,
-            # Rust's read the cache PHP filled: the same page gives the
-            # same verdict whatever ran before it.
-            same, (php_status, php, rust_status, rust) = compare_uncached(
-                path, phsid, rust_status, rust, since)
-            verdict = "same" if same else "DIFFERENT"
         else:
             verdict = "DIFFERENT"
-        print(f"{path:48} {php_status:>4} {rust_status:>4}  {verdict}")
-        if verdict == "DIFFERENT":
-            at = next((i for i, (a, b) in enumerate(zip(php, rust)) if a != b),
-                      min(len(php), len(rust)))
-            print(f"    PHP:  {php[max(at - 80, 0):at + 120]!r}")
-            print(f"    Rust: {rust[max(at - 80, 0):at + 120]!r}")
+        report(path, verdict, php_status, php, rust_status, rust)
+
+
+def report(path, verdict, php_status, php, rust_status, rust):
+    print(f"{path:48} {php_status:>4} {rust_status:>4}  {verdict}")
+    if verdict == "DIFFERENT":
+        at = next((i for i, (a, b) in enumerate(zip(php, rust)) if a != b),
+                  min(len(php), len(rust)))
+        print(f"    PHP:  {php[max(at - 80, 0):at + 120]!r}")
+        print(f"    Rust: {rust[max(at - 80, 0):at + 120]!r}")
 
 
 def words(page):

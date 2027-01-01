@@ -47,6 +47,36 @@ class ColdMarkupListsTest(unittest.TestCase):
                 os.environ["PHAB_COMPARE_DB"] = saved
 
 
+class SameStateVerdictTest(unittest.TestCase):
+    SAME = (200, "page", 200, "page", True)
+
+    def test_a_page_is_the_same_only_if_both_states_are(self):
+        verdict, pair = page_compare.same_state_verdict(self.SAME, self.SAME)
+        self.assertEqual(verdict, "same")
+        self.assertEqual(pair, (200, "page", 200, "page"))
+
+    def test_a_page_differing_only_without_its_cache_is_different(self):
+        cold = (200, "php 0_1", 200, "rust 0_0", True)
+        verdict, pair = page_compare.same_state_verdict(cold, self.SAME)
+        self.assertEqual(verdict, "DIFFERENT")
+        self.assertEqual(pair, (200, "php 0_1", 200, "rust 0_0"))
+
+    def test_a_page_differing_only_with_its_cache_is_different(self):
+        warm = (200, "php 0_0", 200, "rust 0_1", True)
+        verdict, pair = page_compare.same_state_verdict(self.SAME, warm)
+        self.assertEqual(verdict, "DIFFERENT")
+        self.assertEqual(pair, (200, "php 0_0", 200, "rust 0_1"))
+        verdict, _ = page_compare.same_state_verdict(self.SAME, (200, "p", 404, "p", True))
+        self.assertEqual(verdict, "DIFFERENT")
+
+    def test_a_fallback_at_either_state_is_phps_page(self):
+        cold = (200, "page", 200, "page", "one-off markup PHP hasn't cached")
+        verdict, _ = page_compare.same_state_verdict(cold, self.SAME)
+        self.assertEqual(verdict, "(PHP serves it uncached: one-off markup PHP hasn't cached)")
+        verdict, _ = page_compare.same_state_verdict(self.SAME, (200, "page", 200, "page", None))
+        self.assertEqual(verdict, "(PHP serves it cached)")
+
+
 class PhabricatorPagesTest(unittest.TestCase):
     def test_the_default_list_is_alices(self):
         session, pages = page_compare.phabricator_pages(["phsid"])
