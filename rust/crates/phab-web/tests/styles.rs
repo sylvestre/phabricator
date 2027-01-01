@@ -20364,7 +20364,7 @@ async fn calendar_event_form_previews_render_in_the_phabricator_style() {
         r#"<a class="jx-tokenizer-token blue "><span class="phui-icon-view phui-font-fa fa-user"></span>alice (Alice Liddell)<input type="hidden" name="inviteePHIDs[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
         r#"<input type="hidden" name="inviteePHIDs.initial[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
         r#"<input type="hidden" disabled="disabled" name="icon" value="fa-calendar" id="UQ0_"#,
-        r#"</span> Default</span></td>"#,
+        r"</span> Default</span></td>",
         // Recurring: hidden, always true.
         r#"<div class="aphront-form-control grouped aphront-form-control-select aphront-form-preview-hidden"><label class="aphront-form-label" for="UQ0_14">Recurring<span class="aphront-form-error">Hidden</span></label><span class="aphront-form-error">Hidden</span><div class="aphront-form-input"><select name="isRecurring" disabled="disabled" id="UQ0_14"><option value="0">One-Time Event</option><option selected="selected" value="1">Recurring Event</option></select>"#,
         r#"<select name="frequency" disabled="disabled" id="UQ0_15"><option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option><option value="YEARLY">Yearly</option></select>"#,
@@ -20373,8 +20373,8 @@ async fn calendar_event_form_previews_render_in_the_phabricator_style() {
         r#"<input type="checkbox" name="until_e" class="aphront-form-date-enabled-input" value="1" data-sigil="calendar-enable" />"#,
         r#"<input type="hidden" id="UQ0_20" name="policy.view" value="users" />"#,
         r#"<input type="hidden" id="UQ0_23" name="policy.edit" value="users" />"#,
-        r#"&quot;object&quot;:[&quot;obj.calendar.event.host&quot;,&quot;obj.calendar.event.invitees&quot;,&quot;obj.subscriptions.subscribers&quot;]"#,
-        r#"&quot;editURI&quot;:&quot;\/policy\/edit\/type\/CEVT\/&quot;"#,
+        r"&quot;object&quot;:[&quot;obj.calendar.event.host&quot;,&quot;obj.calendar.event.invitees&quot;,&quot;obj.subscriptions.subscribers&quot;]",
+        r"&quot;editURI&quot;:&quot;\/policy\/edit\/type\/CEVT\/&quot;",
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
@@ -20398,7 +20398,7 @@ async fn calendar_event_form_previews_render_in_the_phabricator_style() {
     for expected in [
         r#"<a class="jx-tokenizer-token blue ">Unknown Object (????)<input type="hidden" name="inviteePHIDs[]" value="" /><span class="jx-tokenizer-x-placeholder"></span></a>"#,
         r#"<input type="hidden" name="inviteePHIDs.initial[]" /></div>"#,
-        r#"&quot;value&quot;:{&quot;&quot;:&quot;Unknown Object (????)&quot;}"#,
+        r"&quot;value&quot;:{&quot;&quot;:&quot;Unknown Object (????)&quot;}",
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }

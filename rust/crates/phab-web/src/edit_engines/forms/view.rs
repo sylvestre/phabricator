@@ -519,7 +519,9 @@ async fn field_controls<S: WebState>(
             (vec![token], String::new())
         } else {
             let phid = viewer.user.phid.as_str().to_owned();
-            let tokens = crate::revision_edit_page::tokens(state, viewer, &[phid.clone()]).await?;
+            let tokens =
+                crate::revision_edit_page::tokens(state, viewer, std::slice::from_ref(&phid))
+                    .await?;
             (tokens, phid)
         };
         Some(NewEvent {
