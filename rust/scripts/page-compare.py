@@ -2546,6 +2546,52 @@ def herald_tail_5_pages():
     return pages
 
 
+# The pages of `wip/projects-tail-6`, after `seed-projects-tail-6.py`, as
+# alice and admin (`projects-tail-6`) and as a logged-out visitor of a
+# public install (`projects-tail-6-anonymous`): the pages, menus and forms
+# of subprojects and milestones, their parents' lists, the policy
+# exceptions of subprojects and milestones the viewer can't see (their
+# own policy, their parent's), the builtin queries' advanced searches, and
+# for visitors the "No Create Permission" login page. The IDs are read
+# from the copy's database, so the lists don't depend on what ran before.
+def projects_tail_6_pages(anonymous=False):
+    out = subprocess.run(
+        ["docker", "exec", "-i", os.environ["PHAB_COMPARE_DB"], "mysql", "-uroot",
+         "-ppassword", "-N"],
+        input="SELECT name, id FROM phabricator_project.project WHERE name LIKE 'Tail6 %'",
+        capture_output=True, text=True, check=True).stdout
+    ids = dict(line.split("\t") for line in out.strip().splitlines() if line)
+    if "Tail6 Parent" not in ids:
+        raise SystemExit("projects-tail-6: run seed-projects-tail-6.py first")
+    pages = []
+    shown = ["Tail6 Parent", "Tail6 Sub", "Tail6 Sprint 1", "Tail6 Sub Sprint", "Tail6 Deep",
+             "Tail6 Archived Sub"]
+    for name in shown:
+        pid = ids[name]
+        pages += [f"/project/{page}/{pid}/" for page in (
+            "profile", "view", "members", "subprojects", "manage")]
+        if not anonymous:
+            pages += [f"/project/{pid}/item/configure/", f"/project/{pid}/item/configure/global/",
+                      f"/project/picture/{pid}/", f"/project/edit/{pid}/",
+                      f"/project/warning/{pid}/", f"/project/members/{pid}/add/",
+                      f"/project/edit/?parent={pid}", f"/project/edit/?milestone={pid}"]
+    pages.append("/tag/tail6_sub/")
+    for name in ("Tail6 Private Sub", "Tail6 Hidden Child"):
+        pid = ids[name]
+        pages += [f"/project/profile/{pid}/", f"/project/members/{pid}/",
+                  f"/project/manage/{pid}/"]
+    if anonymous:
+        pages += ["/project/query/advanced/?query=active", "/project/query/advanced/?query=all",
+                  "/project/edit/nocreate/"]
+    else:
+        pages += ["/project/query/advanced/?query=active", "/project/query/advanced/?query=all",
+                  "/project/query/advanced/?query=joined",
+                  "/project/query/advanced/?query=watching",
+                  # The policy control of a member of subprojects.
+                  "/project/edit/1/", f"/project/edit/{ids['Tail6 Parent']}/"]
+    return pages
+
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 # The pages of `wip/dashboards-tail`, after `seed-wide-dashboards.php` on a
@@ -3122,6 +3168,8 @@ VIEWER_PAGES = {
     # Not a viewer: the creation forms of `wip/projects-tail-5`, as alice
     # and admin.
     "projects-tail-5": PROJECTS_TAIL_5_PAGES,
+    # `wip/projects-tail-6`, after `seed-projects-tail-6.py`, as alice and admin.
+    "projects-tail-6": projects_tail_6_pages,
     # Not a viewer: moved and copied files, after
     # `seed-differential-tail-3.py`, as alice and admin.
     "differential-tail-3": DIFFERENTIAL_TAIL_3_PAGES,
@@ -3158,6 +3206,8 @@ VIEWER_PAGES = {
     "projects-tail-4-anonymous": PROJECTS_TAIL_4_VISITOR_PAGES,
     # The creation forms of `wip/projects-tail-5` for a visitor.
     "projects-tail-5-anonymous": PROJECTS_TAIL_5_VISITOR_PAGES,
+    # `wip/projects-tail-6` for a visitor, after `seed-projects-tail-6.py`.
+    "projects-tail-6-anonymous": lambda: projects_tail_6_pages(anonymous=True),
     # Not a viewer: the pages of `wip/diffusion-tail-3`, as alice and admin.
     "diffusion-tail-3": DIFFUSION_TAIL_3_PAGES,
     # The Diffusion pages of `wip/diffusion-tail-3` for a logged-out visitor.
@@ -3436,6 +3486,7 @@ def listed_pages(args):
                                                       ["projects-tail-2-anonymous"],
                                                       ["projects-tail-4-anonymous"],
                                                       ["projects-tail-5-anonymous"],
+                                                      ["projects-tail-6-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],
                                                       ["diffusion-tail-4-anonymous"],
                                                       ["diffusion-tail-5-anonymous"],

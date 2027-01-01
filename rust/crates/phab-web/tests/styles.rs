@@ -20404,3 +20404,134 @@ async fn calendar_event_form_previews_render_in_the_phabricator_style() {
     }
     test_db.drop_databases().await;
 }
+
+/// `wip/projects-tail-6`: Alpha's subproject Gamma (alice a member), its
+/// milestone "Sprint 1", and a subproject whose parent nobody sees.
+async fn insert_project_hierarchy(test_db: &TestDatabase) {
+    insert_people_and_projects(test_db).await;
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_project`.project SET hasSubprojects = 1, hasMilestones = 1 \
+               WHERE id = 1; \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug, parentProjectPHID, \
+               milestoneNumber) VALUES \
+             (5, 'Gamma', 'PHID-PROJ-gamma', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'ae', 1, 'k005', '{{}}', 'default', 'gamma', \
+               'PHID-PROJ-alpha', NULL), \
+             (6, 'Sprint 1', 'PHID-PROJ-sprint1', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'af', 1, 'k006', '{{}}', 'default', NULL, \
+               'PHID-PROJ-alpha', 1), \
+             (7, 'Hidden', 'PHID-PROJ-hidden', 'x', 1, 1, '0', 'no-one', 'no-one', 'no-one', \
+               'project', 'blue', 'k', 0, 0, 1, 'ag', 0, 'k007', '{{}}', 'default', 'hidden', \
+               NULL, NULL), \
+             (8, 'Child', 'PHID-PROJ-child', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'agah', 1, 'k008', '{{}}', 'default', 'child', \
+               'PHID-PROJ-hidden', NULL); \
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-gamma', 13, '{ALICE_PHID}', 1, 0), \
+             ('PHID-PROJ-gamma', 60, '{ALICE_PHID}', 1, 0)"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn project_hierarchies_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_project_hierarchy(&test_db).await;
+    // The parent's profile lists its milestone and subproject.
+    assert_page_contains(
+        &test_db,
+        "/project/profile/1/",
+        &[
+            r#"<span class="phui-header-header">Milestones</span>"#,
+            r#"<a href="/project/view/6/" class="phui-oi-link" title="Sprint 1">Sprint 1</a>"#,
+            r#"<span class="phui-header-header">Subprojects</span>"#,
+            r#"<a href="/project/view/5/" class="phui-oi-link" title="Gamma">Gamma</a>"#,
+            r#"href="/project/subprojects/1/" role="button">"#,
+        ],
+    )
+    .await;
+    // A subproject's crumbs name its parent.
+    assert_page_contains(
+        &test_db,
+        "/project/profile/5/",
+        &[
+            r#"<a href="/project/profile/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Alpha &lt;i&gt;</span> </a>"#,
+            r#"<span class="phui-crumb-name"> Gamma</span>"#,
+        ],
+    )
+    .await;
+    // A milestone shows as "Parent (Milestone)", with the parent's members.
+    assert_page_contains(
+        &test_db,
+        "/project/profile/6/",
+        &[
+            "<title>Alpha &lt;i&gt; (Sprint 1)</title>",
+            r#"<span class="phui-header-header">Alpha &lt;i&gt; (Sprint 1)<span"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/project/members/6/",
+        &["Members of the parent project are members of this project."],
+    )
+    .await;
+    // The subprojects page lists both; a milestone's says it has neither.
+    assert_page_contains(
+        &test_db,
+        "/project/subprojects/1/",
+        &[
+            "Create Next Milestone",
+            "This project has subprojects.",
+            r#"<a href="/project/view/5/" class="phui-oi-link" title="Gamma">Gamma</a>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/project/subprojects/6/",
+        &["Milestone projects do not support subprojects or milestones."],
+    )
+    .await;
+    assert_page_contains(&test_db, "/project/manage/5/", &["Project History"]).await;
+    assert_page_contains(&test_db, "/project/5/item/configure/", &["Alpha &lt;i&gt;"]).await;
+    // Alice is a member of a subproject: her policy controls list it.
+    assert_page_contains(&test_db, "/project/edit/1/", &["PHID-PROJ-gamma"]).await;
+    // A milestone's edit form has no icon, color nor policies.
+    let response = get(&test_db, "/project/edit/6/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("Edit Project: Sprint 1"), "{page}");
+    assert!(!page.contains("Choose Icon..."), "{page}");
+    assert!(!page.contains("policy.view"), "{page}");
+    // The creation form of a subproject's subproject.
+    assert_page_contains(
+        &test_db,
+        "/project/edit/?parent=5",
+        &[r#"<a href="/project/subprojects/5/" class="phui-crumb-view"><span class="phui-crumb-name"> Subprojects</span> </a>"#],
+    )
+    .await;
+    // A subproject whose parent alice can't see: the exception of the
+    // parent's policy, not PHP's.
+    let response = get(&test_db, "/project/profile/8/", Some(ALICE)).await;
+    assert!(response.headers().get(FALLBACK_HEADER).is_none());
+    let page = text(response).await;
+    assert!(page.contains("Restricted Project"), "{page}");
+    // The advanced search of a builtin query.
+    assert_page_contains(
+        &test_db,
+        "/project/query/advanced/?query=active",
+        &["Advanced Search"],
+    )
+    .await;
+    // The no-create dialog is PHP's for users.
+    let response = get(&test_db, "/project/edit/nocreate/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the no-create dialog");
+    test_db.drop_databases().await;
+}
