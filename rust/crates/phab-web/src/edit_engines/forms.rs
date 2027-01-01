@@ -379,6 +379,7 @@ fn controller(engine: &Engine) -> crate::error_pages::Controller {
         crumbs: crumbs(engine),
         required: &[],
         crumb_actions: Vec::new(),
+        crumbs_border: false,
     }
 }
 

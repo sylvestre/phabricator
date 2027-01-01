@@ -47,6 +47,7 @@ pub(crate) fn auth_controller() -> crate::error_pages::Controller {
         crumbs: crumbs(),
         required: &[],
         crumb_actions: Vec::new(),
+        crumbs_border: false,
     }
 }
 

@@ -1255,6 +1255,7 @@ fn visitor_exception(
         crumbs,
         required: &[],
         crumb_actions: Vec::new(),
+        crumbs_border: false,
     };
     // Raised by the page, whatever the token
     // ([`crate::error_pages::RaisedOnPage`]).

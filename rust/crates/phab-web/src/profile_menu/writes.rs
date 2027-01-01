@@ -255,6 +255,7 @@ pub(super) async fn in_menu_controller<S: WebState, T>(
             crumbs,
             required,
             crumb_actions: Vec::new(),
+            crumbs_border: false,
         },
     ))))
 }

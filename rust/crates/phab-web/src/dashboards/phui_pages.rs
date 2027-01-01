@@ -775,14 +775,15 @@ async fn visible_panel<S: WebState>(
 /// The policy exception of a panel or dashboard the viewer can't see, as
 /// the dashboard controllers raise it (`executeOne()`).
 async fn view_rejection<S: WebState>(state: &S, type_name: &str, view_policy: &str) -> PageError {
-    crate::error_pages::view_rejection(
-        state,
-        type_name,
-        view_policy,
-        &[],
-        crate::error_pages::Controller::new(&super::phabricator::DASHBOARDS_DIALOG, "/dashboard/"),
-    )
-    .await
+    let controller =
+        crate::error_pages::Controller::new(&super::phabricator::DASHBOARDS_DIALOG, "/dashboard/");
+    // `PhabricatorDashboardProfileController`'s crumbs have a border,
+    // the panels' controllers' don't.
+    let controller = match type_name {
+        "Dashboard" => controller.with_border(),
+        _ => controller,
+    };
+    crate::error_pages::view_rejection(state, type_name, view_policy, &[], controller).await
 }
 
 /// `GET /W<id>` in the Phabricator style

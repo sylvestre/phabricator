@@ -12399,12 +12399,30 @@ async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
         "{page}"
     );
 
-    // Administrators' dashboards: "Administrators" with its eye.
+    // Administrators' dashboards: others get the policy exception, whose
+    // crumbs have the profile controller's border (the panels' don't);
+    // administrators see "Administrators" with its eye.
     test_db
         .execute(
-            "UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'; \
-             UPDATE `{ns}_dashboard`.dashboard SET viewPolicy = 'admin' WHERE id = 2",
+            "UPDATE `{ns}_dashboard`.dashboard SET viewPolicy = 'admin' WHERE id = 2; \
+             UPDATE `{ns}_dashboard`.dashboard_panel SET viewPolicy = 'admin' WHERE id = 2",
         )
+        .await;
+    let page = text(get(&test_db, "/dashboard/view/2/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            r#"<div class="phui-crumbs-view phui-crumbs-border"><a href="/dashboard/""#
+        ),
+        "{page}"
+    );
+    assert!(page.contains("You Shall Not Pass: Restricted Dashboard"), "{page}");
+    let page = text(get(&test_db, "/W2", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"<div class="phui-crumbs-view"><a href="/dashboard/""#),
+        "{page}"
+    );
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
         .await;
     record_setup_issues(&test_db, "[]", NOW - 10).await;
     let page = ok_text(get(&test_db, "/dashboard/view/2/", Some(ALICE)).await).await;
