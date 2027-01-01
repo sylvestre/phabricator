@@ -508,7 +508,7 @@ async fn what_rust_does_not_write_goes_to_php() {
         ),
         (&[("summary", "<none>")], "form posts without every field"),
         (&[("title", "")], MODERN_ERRORS),
-        (&[("testPlan", "")], "empty test plans"),
+        (&[("testPlan", "")], MODERN_ERRORS),
         (
             &[(
                 "summary_metadata",

@@ -876,6 +876,46 @@ async fn revision_form_errors_render_in_the_phabricator_style() {
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
+    // An empty test plan, required, after the summary's error and before
+    // the title's (`wip/differential-tail-9`).
+    let form = revision_form(
+        &token,
+        &[
+            ("title", ""),
+            ("summary", "Reviewers: bob"),
+            ("testPlan", ""),
+        ],
+    );
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let page = text(response).await;
+    let summary = page
+        .find("The value you have entered in &quot;Summary&quot; can not be parsed")
+        .expect(&page);
+    let test_plan = page
+        .find(
+            "You must provide a test plan. Describe the actions you performed to verify the \
+             behavior of this change.",
+        )
+        .expect(&page);
+    let title = page.find("Revisions must have a title.").unwrap();
+    assert!(summary < test_plan && test_plan < title, "{page}");
+    // Stored without one, the form posted unchanged: the same error.
+    test_db
+        .execute("UPDATE `{ns}_differential`.differential_revision SET testPlan = '' WHERE id = 1")
+        .await;
+    let form = revision_form(&token, &[("testPlan", "")]);
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let page = text(response).await;
+    assert!(page.contains("You must provide a test plan."), "{page}");
+    assert!(!page.contains("Revisions must have a title."), "{page}");
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET testPlan = 'Ran it.' \
+             WHERE id = 1",
+        )
+        .await;
     // A policy which doesn't exist excludes Alice: no one could see the
     // revision but its author, and she is it, so PHP explains.
     let form = revision_form(&token, &[("policy.edit", "PHID-PLCY-nope")]);

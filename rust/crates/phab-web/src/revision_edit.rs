@@ -549,9 +549,7 @@ fn transactions(
     let required = config
         .value("differential.require-test-plan-field")
         .is_none_or(php::is_truthy);
-    if required && test_plan.is_empty() {
-        return Err(fallback("empty test plans"));
-    }
+    let test_plan_required = required && test_plan.is_empty();
     for (index, (field, name, text)) in [
         ("summary", "Summary", summary),
         ("testPlan", "Test Plan", test_plan),
@@ -570,6 +568,21 @@ fn transactions(
                 short: "Invalid",
             });
         }
+    }
+    // `DifferentialRevisionTestPlanTransaction::validateTransactions()`:
+    // after the commit message fields' errors, the required field's
+    // (`wip/differential-tail-9`; a revision stored without a test plan
+    // whose form is posted unchanged gets it too).
+    if test_plan_required {
+        valid[1] = false;
+        errors.push(FormError {
+            order: 1,
+            field: "testPlan",
+            message: "You must provide a test plan. Describe the actions you performed to \
+                      verify the behavior of this change."
+                .to_owned(),
+            short: "Required",
+        });
     }
 
     let mut transactions = Vec::new();
