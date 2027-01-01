@@ -508,6 +508,21 @@ async fn refuses_list_values_which_are_not_lists_like_php() {
         .await,
         not_a_list("subscribers.add")
     );
+    // After a value still to read, whose exception PHP raises first when it
+    // has one: PHP's answer.
+    for first in [
+        json!({"type": "inline.done", "value": "bogus"}),
+        json!({"type": "ai-change.approve", "value": "nope"}),
+    ] {
+        let params = edit(json!([first, {"type": "subscribers.add", "value": "x"}]));
+        assert!(
+            matches!(
+                call_method(&context, method, params.clone()).await,
+                Response::Fallback("list values which aren't lists after values still to read")
+            ),
+            "{params}"
+        );
+    }
     // Every type is checked first.
     assert!(
         error(

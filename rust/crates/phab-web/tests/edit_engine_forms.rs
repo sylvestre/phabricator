@@ -662,9 +662,52 @@ async fn calendar_event_forms_list_their_fields() {
     for fixed in ["isAllDay", "start", "inviteePHIDs", "isRecurring", "until"] {
         assert!(!body.contains(&format!("locks[{fixed}]")), "{fixed} {body}");
     }
-    // Without prototypes, Calendar isn't installed: PHP's 404.
-    let response = send(&test_db, open(&format!("{base}/lock/default/"))).await;
-    assert_ne!(response.status(), StatusCode::OK);
+    // The defaults' post of a saved form is PHP's, and writes nothing.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (2, 'PHID-FORM-2', 'calendar.event', NULL, 'Team events', 'users', '[]', 0, 0, \
+               5, 5, 0, 0, 0, 'default')",
+        )
+        .await;
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("__form__", "1"),
+            ("__csrf__", token.as_str()),
+            ("title", "x"),
+        ])
+        .finish();
+    let request = Request::post(format!("{base}/defaults/2/"))
+        .header(header::COOKIE, BOB.1)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    let response = send_with(&test_db, config.clone(), request).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(transactions(&test_db, 2).await, Vec::<String>::new());
+    let all = lines(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line \
+         FROM `{ns}_search`.search_editengineconfigurationtransaction",
+    )
+    .await;
+    assert_eq!(all, ["0"]);
+    // Without prototypes, Calendar isn't installed: PHP's 404, the page's
+    // as Rust's, the workflow's dialog as PHP's (as for every engine of an
+    // application the viewer doesn't have).
+    for page in ["lock", "reorder"] {
+        let response = send(&test_db, open(&format!("{base}/{page}/default/"))).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "workflow requests PHP answers with an error",
+            "{page}"
+        );
+        let response = get(&test_db, BOB, &format!("{base}/{page}/default/")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{page}");
+    }
 
     test_db.drop_databases().await;
 }

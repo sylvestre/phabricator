@@ -630,6 +630,23 @@ enum ValueCheck {
     Refused { error: MethodError, of_inline: bool },
 }
 
+/// [`lists::refuse_non_list()`], raised at once: unless an earlier
+/// transaction's value is still to be read (`value_checks`), whose exception
+/// PHP, reading the values in order, might raise first; then PHP answers.
+fn refuse_non_list(
+    wanted: &Wanted,
+    kind: &str,
+    value: &Value,
+    typing: Option<bool>,
+) -> Result<(), MethodError> {
+    match lists::refuse_non_list(kind, value, typing) {
+        Err(_) if !wanted.value_checks.is_empty() => Err(MethodError::Unsupported(
+            "list values which aren't lists after values still to read",
+        )),
+        result => result,
+    }
+}
+
 /// Raises the first exception of `checks` on `revision`. Those of the
 /// inline comments are left to PHP unless the edit `explains` its refusals
 /// (a Conduit call of the actor's own).
@@ -1040,12 +1057,12 @@ fn wanted_list(
         }
         "subscribers" if wanted.subscribers.is_none() => {
             let types = &["PHID-USER-", "PHID-PROJ-"];
-            lists::refuse_non_list(kind, value, typing)?;
+            refuse_non_list(wanted, kind, value, typing)?;
             wanted.subscribers = Some(lists::parse(kind, value, types)?);
             wanted.order.push(Action::Subscribers);
         }
         "projects" if wanted.projects.is_none() => {
-            lists::refuse_non_list(kind, value, typing)?;
+            refuse_non_list(wanted, kind, value, typing)?;
             wanted.projects = Some(lists::parse(kind, value, &["PHID-PROJ-"])?);
             wanted.order.push(Action::Projects);
         }
