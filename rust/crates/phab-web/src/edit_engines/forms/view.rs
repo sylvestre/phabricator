@@ -455,10 +455,9 @@ fn event_control(field: &fields::Field, new: &NewObject) -> Result<Option<Contro
 /// of the viewer's zone (an hour later, minutes and seconds zeroed), and
 /// an hour after it. PHP adds the hour to the wall clock: around a change
 /// of the zone's offset, left to PHP.
-fn new_event_times(chrome: &Chrome) -> Result<(i64, i64), PageError> {
+fn new_event_times(zone: &jiff::tz::TimeZone, now: i64) -> Result<(i64, i64), PageError> {
     let near_change = || PageError::Fallback("new events near a change of the zone's offset");
-    let zone = chrome.zone();
-    let now = jiff::Timestamp::from_second(chrome.now()).map_err(|_| near_change())?;
+    let now = jiff::Timestamp::from_second(now).map_err(|_| near_change())?;
     let hours = |count: i64| {
         now.checked_add(jiff::Span::new().hours(count))
             .map_err(|_| near_change())
@@ -503,7 +502,7 @@ async fn field_controls<S: WebState>(
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
         .chunk_threshold();
     let event = if engine.key == "calendar.event" {
-        let (start, end) = new_event_times(chrome)?;
+        let (start, end) = new_event_times(chrome.zone(), chrome.now())?;
         let date = |label: &str, name: &str, epoch: i64| {
             chrome
                 .date_control_at(label, name, epoch)
@@ -1057,4 +1056,41 @@ async fn render<S: WebState>(
         state.now(),
         html,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zone(name: &str) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::get(name).unwrap()
+    }
+
+    fn at(text: &str) -> i64 {
+        text.parse::<jiff::Timestamp>().unwrap().as_second()
+    }
+
+    #[test]
+    fn new_events_start_at_the_next_hour_of_the_viewers_zone() {
+        // 1:25 AM: 2 AM to 3 AM.
+        assert_eq!(
+            new_event_times(&zone("UTC"), at("2027-01-01T01:25:00Z")).unwrap(),
+            (at("2027-01-01T02:00:00Z"), at("2027-01-01T03:00:00Z"))
+        );
+        // On the hour: the next one.
+        assert_eq!(
+            new_event_times(&zone("UTC"), at("2027-01-01T01:00:00Z")).unwrap(),
+            (at("2027-01-01T02:00:00Z"), at("2027-01-01T03:00:00Z"))
+        );
+        // The hour of the zone: 17:10 UTC is 10:40 PM in Kolkata (+05:30),
+        // so 11 PM there.
+        assert_eq!(
+            new_event_times(&zone("Asia/Kolkata"), at("2027-01-01T17:10:00Z")).unwrap(),
+            (at("2027-01-01T17:30:00Z"), at("2027-01-01T18:30:00Z"))
+        );
+        // Near a change of the offset (New York, 2027-03-14 at 2 AM), PHP
+        // adds the hour to the wall clock: PHP's.
+        assert!(new_event_times(&zone("America/New_York"), at("2027-03-14T05:30:00Z")).is_err());
+        assert!(new_event_times(&zone("America/New_York"), at("2027-03-14T09:30:00Z")).is_ok());
+    }
 }

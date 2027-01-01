@@ -1,0 +1,56 @@
+[
+ {
+  "name": "transactions tail 4: the lock dialog of the builtin calendar event form",
+  "path": "/transactions/editengine/calendar.event/lock/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 4: the reorder dialog of the builtin calendar event form",
+  "path": "/transactions/editengine/calendar.event/reorder/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 4: the disable dialog of the builtin calendar event form",
+  "path": "/transactions/editengine/calendar.event/disable/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 4: the defaultcreate dialog of the builtin calendar event form",
+  "path": "/transactions/editengine/calendar.event/defaultcreate/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 4: the defaultedit dialog of the builtin calendar event form",
+  "path": "/transactions/editengine/calendar.event/defaultedit/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 4: the save dialog of the builtin calendar event form",
+  "path": "/transactions/editengine/calendar.event/save/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

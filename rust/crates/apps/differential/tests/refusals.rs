@@ -449,3 +449,87 @@ async fn refuses_creations_like_php() {
     );
     assert_eq!(rows(&test_db).await, before);
 }
+
+/// `ConduitListParameterType`'s exception for list transactions whose
+/// value isn't a list, in the order PHP reads the call: the revision, every
+/// type, then each value.
+#[tokio::test]
+async fn refuses_list_values_which_are_not_lists_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let before = rows(&test_db).await;
+    let not_a_list = |kind: &str| {
+        format!(
+            "Exception when processing transaction of type \"{kind}\": Error while reading \
+             \"value\": Expected a list, but value is not a list."
+        )
+    };
+    let edit = |transactions: Value| edit_of(Some(1), transactions);
+    let method = "differential.revision.edit";
+    assert_eq!(
+        error(
+            &context,
+            method,
+            edit(json!([{"type": "subscribers.add", "value": "PHID-USER-nope"}]))
+        )
+        .await,
+        not_a_list("subscribers.add")
+    );
+    assert_eq!(
+        error(
+            &context,
+            method,
+            edit(json!([{"type": "projects.set", "value": null}]))
+        )
+        .await,
+        not_a_list("projects.set")
+    );
+    assert_eq!(
+        error(
+            &context,
+            method,
+            edit(json!([{"type": "subscribers.remove", "value": {"a": "PHID-USER-nope"}}]))
+        )
+        .await,
+        "Exception when processing transaction of type \"subscribers.remove\": Error while \
+         reading \"value\": Expected a list, but value is an object."
+    );
+    // After a comment, which reads fine.
+    assert_eq!(
+        error(
+            &context,
+            method,
+            edit(json!([
+                {"type": "comment", "value": "Never saved."},
+                {"type": "subscribers.add", "value": 7},
+            ]))
+        )
+        .await,
+        not_a_list("subscribers.add")
+    );
+    // Every type is checked first.
+    assert!(
+        error(
+            &context,
+            method,
+            edit(json!([
+                {"type": "subscribers.add", "value": "x"},
+                {"type": "nope", "value": "x"},
+            ]))
+        )
+        .await
+        .starts_with("Transaction with key \"1\" has invalid type \"nope\"."),
+    );
+    // The revision is loaded before.
+    assert_eq!(
+        error(
+            &context,
+            method,
+            edit_of(Some(99), json!([{"type": "subscribers.add", "value": "x"}]))
+        )
+        .await,
+        "Monogram \"D99\" does not identify a valid object."
+    );
+    assert_eq!(rows(&test_db).await, before);
+}

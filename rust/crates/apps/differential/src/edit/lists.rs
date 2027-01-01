@@ -239,15 +239,13 @@ mod tests {
     #[test]
     fn refuses_values_which_are_not_lists_as_php() {
         use serde_json::json;
-        let message = |value: serde_json::Value| match refuse_non_list(
-            "subscribers.add",
-            &value,
-            Some(true),
-        ) {
-            Err(MethodError::Conduit { code, info }) if code == "ERR-CONDUIT-CORE" => info,
-            Err(other) => panic!("{other:?}"),
-            Ok(()) => None,
-        };
+        let message =
+            |value: serde_json::Value| match refuse_non_list("subscribers.add", &value, Some(true))
+            {
+                Err(MethodError::Conduit { code, info }) if code == "ERR-CONDUIT-CORE" => info,
+                Err(other) => panic!("{other:?}"),
+                Ok(()) => None,
+            };
         let prefix = "Exception when processing transaction of type \"subscribers.add\": Error \
                       while reading \"value\": ";
         for value in [json!("PHID-USER-a"), json!(1), json!(true), json!(null)] {
@@ -266,7 +264,12 @@ mod tests {
         );
         // Lists, maps PHP decodes to lists, and the forms' values are the
         // caller's.
-        for value in [json!([]), json!(["x"]), json!({}), json!({"0": "x", "1": "y"})] {
+        for value in [
+            json!([]),
+            json!(["x"]),
+            json!({}),
+            json!({"0": "x", "1": "y"}),
+        ] {
             assert_eq!(message(value), None);
         }
         assert!(refuse_non_list("subscribers.add", &json!("x"), Some(false)).is_err());

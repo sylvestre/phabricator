@@ -591,6 +591,84 @@ async fn edit_engine_dialogs_answer_workflow_requests() {
     test_db.drop_databases().await;
 }
 
+/// The dialogs of the builtin form of calendar events (a prototype), as
+/// the workflow of its page opens them.
+#[tokio::test]
+async fn calendar_event_forms_list_their_fields() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let mut config = config();
+    let mut values = Map::new();
+    values.insert("phabricator.show-prototypes".to_owned(), json!(true));
+    config.push_layer("prototypes", values);
+    let token = csrf_token(&test_db, BOB.0).await;
+    let open = |path: &str| {
+        let body = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("__wflow__", "true"),
+                ("__ajax__", "true"),
+                ("__metablock__", "1"),
+                ("__csrf__", token.as_str()),
+            ])
+            .finish();
+        Request::post(path)
+            .header(header::COOKIE, BOB.1)
+            .header(header::HOST, "phabricator.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let base = "/transactions/editengine/calendar.event";
+    let response = send_with(
+        &test_db,
+        config.clone(),
+        open(&format!("{base}/reorder/default/")),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(body.contains("Reorder Fields"), "{body}");
+    // The space is fixed; the host and "Cancelled" aren't form fields.
+    assert!(
+        body.contains(
+            "value=\\\"name, isAllDay, start, end, inviteePHIDs, description, icon, isRecurring, \
+             frequency, until, policy.view, policy.edit, projectPHIDs, subscriberPHIDs\\\""
+        ),
+        "{body}"
+    );
+    let response = send_with(
+        &test_db,
+        config.clone(),
+        open(&format!("{base}/lock/default/")),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(body.contains("Lock \\/ Hide Fields"), "{body}");
+    // The lockable fields only.
+    for lockable in [
+        "name",
+        "description",
+        "icon",
+        "policy.view",
+        "subscriberPHIDs",
+    ] {
+        assert!(
+            body.contains(&format!("locks[{lockable}]")),
+            "{lockable} {body}"
+        );
+    }
+    for fixed in ["isAllDay", "start", "inviteePHIDs", "isRecurring", "until"] {
+        assert!(!body.contains(&format!("locks[{fixed}]")), "{fixed} {body}");
+    }
+    // Without prototypes, Calendar isn't installed: PHP's 404.
+    let response = send(&test_db, open(&format!("{base}/lock/default/"))).await;
+    assert_ne!(response.status(), StatusCode::OK);
+
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn create_refusals_forms_of_forms_and_saved_searches_of_edit_engines() {
     let Some(test_db) = setup().await else {

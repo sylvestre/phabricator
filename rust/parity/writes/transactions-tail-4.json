@@ -1,0 +1,144 @@
+[
+  {
+    "name": "transactions tail 4: subscribers.add of a string",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": 1,
+      "transactions": [
+        {
+          "type": "subscribers.add",
+          "value": "PHID-USER-nope"
+        }
+      ]
+    }
+  },
+  {
+    "name": "transactions tail 4: subscribers.set of a number",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": 1,
+      "transactions": [
+        {
+          "type": "subscribers.set",
+          "value": 7
+        }
+      ]
+    }
+  },
+  {
+    "name": "transactions tail 4: subscribers.remove of null",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": 1,
+      "transactions": [
+        {
+          "type": "subscribers.remove",
+          "value": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "transactions tail 4: subscribers.add of a map",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": 1,
+      "transactions": [
+        {
+          "type": "subscribers.add",
+          "value": {
+            "a": "PHID-USER-nope"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "transactions tail 4: projects.add of true",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": 1,
+      "transactions": [
+        {
+          "type": "projects.add",
+          "value": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "transactions tail 4: projects.remove of a map with a key 1",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": 1,
+      "transactions": [
+        {
+          "type": "projects.remove",
+          "value": {
+            "1": "PHID-PROJ-nope"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "transactions tail 4: a comment, then subscribers which aren't a list",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": 1,
+      "transactions": [
+        {
+          "type": "comment",
+          "value": "Parity comment, never saved."
+        },
+        {
+          "type": "subscribers.add",
+          "value": "x"
+        }
+      ]
+    }
+  },
+  {
+    "name": "transactions tail 4: subscribers which aren't a list, then an unknown type",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": 1,
+      "transactions": [
+        {
+          "type": "subscribers.add",
+          "value": "x"
+        },
+        {
+          "type": "nope",
+          "value": "x"
+        }
+      ]
+    }
+  },
+  {
+    "name": "transactions tail 4: subscribers which aren't a list on a revision which doesn't exist",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": 999999,
+      "transactions": [
+        {
+          "type": "subscribers.add",
+          "value": "x"
+        }
+      ]
+    }
+  },
+  {
+    "name": "transactions tail 4: subscribers which aren't a list on a revision by PHID",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "PHID-DREV-edjtusnk22iepdwjfktk",
+      "transactions": [
+        {
+          "type": "subscribers.add",
+          "value": "x"
+        }
+      ]
+    }
+  }
+]
