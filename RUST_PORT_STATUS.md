@@ -10555,3 +10555,13 @@ Branch `wip/transactions-tail-4`, from `fabrique-20270101.1` (865f4efd7a). Detai
   518 / 31 / 4; public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous
   786 / 12 / 5, `transactions-tail-4-anonymous` 8 / 0 / 0, `transactions-tail-3-anonymous`
   28 / 0 / 0; every DIFFERENT is D9115's: the tag's numbers.
+- **Parity-all** (release build of 4ed7f114ef, fresh fab70 and fab71): writes 1836 / 60 / 0
+  (1896), web-writes 3229 / 159 / 0 (3388), verdicts == scenarios: the tag's 1816 / 60 / 0 and
+  3221 / 158 / 0 plus the new corpora exactly (writes +20 same; web-writes +8 same, +1 left to
+  PHP: the calendar defaults' post).
+- **Review** (read-only, another agent; no high or medium): a list value which isn't a list after
+  an earlier value still to read (`inline`, `inline.done`, an unreadable `ai-change.approve`),
+  whose exception PHP raises first, is now PHP's ("list values which aren't lists after values
+  still to read"; test in `refusals.rs`, which fails without the fix; no corpus has such a call,
+  so parity stands); tests of the calendar form without prototypes (the page 404 as PHP, the
+  workflow dialogs PHP's) and of the defaults' post (421, no transaction written).
