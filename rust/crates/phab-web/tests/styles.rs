@@ -11664,7 +11664,7 @@ async fn the_authors_pages_render_in_the_phabricator_style() {
             r#"<a href="/differential/diff/30/" class="phui-crumb-view"><span class="phui-crumb-name"> Diff 30</span> </a>"#,
             r#"<form class="" action="/differential/diff/30/changesets/query/advanced/" method="POST">"#,
             r#"<select name="order" id="UQ0_0"><option value="newest">Creation (Newest First)</option><option value="oldest">Creation (Oldest First)</option></select>"#,
-            r#"\u003ca href=\&quot;\/differential\/query\/active\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eActive Revisions"#,
+            r"\u003ca href=\&quot;\/differential\/query\/active\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eActive Revisions",
         ],
     )
     .await;
