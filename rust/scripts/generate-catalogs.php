@@ -143,10 +143,6 @@ function catalog_config() {
 function catalog_conduit() {
   $out = array();
   $user = new PhabricatorUser();
-  // Logged-out visitors exist only on public installs: their pages are
-  // rendered as `policy.allow-public` lets them see them (on a private
-  // install every page fails for them), and the catalog records it.
-  $anonymous_config = array('policy.allow-public' => true);
   $methods = id(new PhutilClassMapQuery())
     ->setAncestorClass('ConduitAPIMethod')
     ->setSortMethod('getSortOrder')
@@ -438,6 +434,10 @@ function catalog_conduitdocs() {
     'anonymous' => id(new PhabricatorUser())
       ->attachRawCacheData($settings),
   );
+  // Logged-out visitors exist only on public installs: their pages are
+  // rendered as `policy.allow-public` lets them see them (on a private
+  // install every page fails for them), and the catalog records it.
+  $anonymous_config = array('policy.allow-public' => true);
   $methods = id(new PhutilClassMapQuery())
     ->setAncestorClass('ConduitAPIMethod')
     ->setSortMethod('getSortOrder')

@@ -19836,7 +19836,7 @@ async fn visitors_get_the_documentation_pages_of_edit_methods() {
         );
         assert!(!page.contains(r#"name="output""#), "{path}: {page}");
     }
-    // A private install: the login page, before the catalog.
+    // A private install: PHP's login page, before the catalog is read.
     let response = get_logged_out_configured(
         &test_db,
         "/conduit/method/user.edit/",
@@ -19844,10 +19844,7 @@ async fn visitors_get_the_documentation_pages_of_edit_methods() {
         &[("policy.allow-public", serde_json::json!(false))],
     )
     .await;
-    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
-    let page = text(response).await;
-    assert!(page.contains("<title>Login</title>"), "{page}");
-    assert!(!page.contains("user.edit"), "{page}");
+    assert_eq!(fallback_reason(&response), "logged out");
     test_db.drop_databases().await;
 }
 

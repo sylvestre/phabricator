@@ -10447,3 +10447,20 @@ Branch `wip/system-tail-4`, from `fabrique-20261231.3` (2a0176ba45). rust/FALLBA
   `the_daemon_list_renders_in_the_phabricator_style`, the Search panel, visitors' `/S7` and bulk
   query), `admin_pages.rs` (mail from Harbormaster), `fulltext.rs` (Query Errors, PHID searches),
   `application_page.rs`'s unit test of the listed services; no seed script, no new route.
+- **Review** (read-only, another agent, at 501d61455d): no high or medium; fixed on the branch:
+  space IDs Rust doesn't read (`/S99999999999999999999`, `/S07`) go to PHP instead of falling to
+  the revision page; the Conduit catalog records the visitors' configuration (`anonymous_config`)
+  and the script ends its scoped configuration in a `finally` block (the catalog regenerated on a
+  fresh copy is identical to the committed one); stronger tests (visitors' "Login Required" and no
+  call form, a private install's login page, a non-admin's daemon list refusal).
+  `rust/SECURITY_REVIEW.md` has the details.
+- **Checks** (release build of 501d61455d): full `parity-all.sh` on fresh fab72 and fab73: writes
+  1816 / 60 / 0 (1876, as at the tag), web-writes 3221 / 158 / 0 (3379; the tag's 3220 / 159 / 0
+  with one scenario from left to PHP to same: search-tail-3-alice's "alice searches from the URI
+  with a query PHP's compiler rejects", now Rust's Query Errors page, which saves the same
+  `search_savedquery` row), verdicts == scenarios. Page-compare on fresh fab72 / fab73: alice
+  866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata
+  518 / 31 / 4, system-tail-4 11 / 0 / 0 (alice and admin); public: anonymous 61 / 0 / 0,
+  realdata-anonymous 786 / 12 / 5, system-tail-4-anonymous 31 / 0 / 0; every DIFFERENT is D9115's.
+  Workspace tests with MySQL 2391 / 2391 (at 501d61455d), nginx routing 577 ok / 0 non-ok, fmt and
+  clippy clean.
