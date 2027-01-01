@@ -10457,3 +10457,12 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 7").
   `seed-herald-tail.py` realdata 518 / 31 / 4; public copy (session `none`): anonymous 61 / 0 / 0,
   realdata-anonymous 786 / 12 / 5, diffusion-tail-7-anonymous 8 / 0 / 0; every DIFFERENT is
   D9115's.
+- **Review** (read-only, another agent; no high or medium): `?before=` with an abbreviated commit
+  now falls back (it drew PHP's 500 where PHP redirects); the Policies page checks Spaces itself
+  (it already fell back through `policy_control.rs`); tests for the picture, configured form and
+  partly read commit fallbacks; `info_view_icon_html_title()` documents its unescaped input
+  (306cad67d3). Admin's list moved 929 / 5 to 930 / 4: `/diffusion/edit/2/page/policies/`.
+- **Parity-all** (release build of 306cad67d3, fresh fab66 and fab67): writes 1816 / 60 / 0,
+  web-writes 3220 / 159 / 0, verdicts == scenarios: the tag's totals exactly (no corpus added or
+  changed). diffusion-tail-7 22 / 0 / 0 (alice, admin) and -anonymous 8 / 0 / 0 again on those
+  copies.
