@@ -3531,7 +3531,23 @@ Evidence: `parity/web-writes/differential-tail-9-alice.json` (11: the edit form 
 
 From `fabrique-20270101.2` (2149a6ac51), on fresh copies of the dump (`cebu-20261216.sql`), release builds: each side on its own fresh copy, the tag's binary then the branch's, `fallback-sweep.py --viewers alice,admin,emilio,valentin --remarkup --cold-caches` then `--differential --cold-caches` (the markup cache, inline line maps and contexts deleted first, as `cold_caches()` does).
 
-CENSUS_TBD
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| users `--remarkup --cold-caches` | 52 of 5,244 | 52 of 5,244 |
+| users `--differential --cold-caches` | 153 of 45,243 | 156 of 45,243 |
+
+| Reason (users `--remarkup --cold-caches`) | before | after |
+|---|---|---|
+| remarkup Rust can't render like PHP (construct probes: builds, handles, images...) | 44 | 44 |
+| references the pages don't resolve | 8 | 8 |
+
+| Reason (users `--differential --cold-caches`) | before | after |
+|---|---|---|
+| Bugzilla bug IDs of users without a BMO account | 102 | 102 |
+| Bugzilla bug IDs BMO doesn't confirm | 50 | 50 |
+| internal error (MySQL deadlocks between the census's own concurrent `differential.revision.edit` calls, in the Rust logs) | 1 | 4 |
+
+Neither census asks the typeahead's help, which is the one page the branch ports. Their revision pages, changesets and previews already rendered without a cache row, as PHP does. The page lists measure the change (RUST_PORT_STATUS.md): alice 839 / 0 / 31 → 870 / 0 / 0 on a fresh copy, realdata-anonymous 761 / 12 / 30 → 791 / 12 / 0, and the same again after emptying the caches.
 
 Ported:
 
