@@ -246,6 +246,6 @@ mod tests {
                 "{properties}"
             );
         }
-        assert!(for_form(&config, &form("calendar.event", json!([]))).is_err());
+        assert!(for_form(&config, &form("calendar.export", json!([]))).is_err());
     }
 }

@@ -45,6 +45,40 @@ pub(super) fn is_phid_of(text: &str, types: &[&str]) -> bool {
     })
 }
 
+/// `ConduitListParameterType::getParameterValue()`'s exception for the
+/// value of a Conduit call's list transaction (`typing`, whatever its
+/// strictness) which isn't a list: a string, a number, a boolean or null,
+/// or an object whose keys aren't `0`, `1`... in order (PHP decodes those
+/// to a list). PHP raises it before it reads the items, as it reads the
+/// transactions in order.
+pub(super) fn refuse_non_list(
+    kind: &str,
+    value: &Value,
+    typing: Option<bool>,
+) -> Result<(), MethodError> {
+    if typing.is_none() {
+        return Ok(());
+    }
+    let message = match value {
+        Value::Array(_) => return Ok(()),
+        Value::Object(map) => {
+            let natural = map
+                .keys()
+                .enumerate()
+                .all(|(index, key)| *key == index.to_string());
+            if natural {
+                return Ok(());
+            }
+            "Expected a list, but value is an object."
+        }
+        _ => "Expected a list, but value is not a list.",
+    };
+    Err(phab_conduit::pager::core_error(format!(
+        "Exception when processing transaction of type \"{kind}\": Error while reading \"value\": \
+         {message}"
+    )))
+}
+
 /// A transaction of type `kind` whose value lists PHIDs of `types`; names
 /// and datasource functions are left to PHP.
 pub(super) fn parse(kind: &str, value: &Value, types: &[&str]) -> Result<Wanted, MethodError> {
@@ -200,5 +234,45 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn refuses_values_which_are_not_lists_as_php() {
+        use serde_json::json;
+        let message =
+            |value: serde_json::Value| match refuse_non_list("subscribers.add", &value, Some(true))
+            {
+                Err(MethodError::Conduit { code, info }) if code == "ERR-CONDUIT-CORE" => info,
+                Err(other) => panic!("{other:?}"),
+                Ok(()) => None,
+            };
+        let prefix = "Exception when processing transaction of type \"subscribers.add\": Error \
+                      while reading \"value\": ";
+        for value in [json!("PHID-USER-a"), json!(1), json!(true), json!(null)] {
+            assert_eq!(
+                message(value),
+                Some(format!("{prefix}Expected a list, but value is not a list."))
+            );
+        }
+        assert_eq!(
+            message(json!({"a": "PHID-USER-a"})),
+            Some(format!("{prefix}Expected a list, but value is an object."))
+        );
+        assert_eq!(
+            message(json!({"1": "PHID-USER-a"})),
+            Some(format!("{prefix}Expected a list, but value is an object."))
+        );
+        // Lists, maps PHP decodes to lists, and the forms' values are the
+        // caller's.
+        for value in [
+            json!([]),
+            json!(["x"]),
+            json!({}),
+            json!({"0": "x", "1": "y"}),
+        ] {
+            assert_eq!(message(value), None);
+        }
+        assert!(refuse_non_list("subscribers.add", &json!("x"), Some(false)).is_err());
+        assert!(refuse_non_list("subscribers.add", &json!("x"), None).is_ok());
     }
 }

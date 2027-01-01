@@ -10515,3 +10515,55 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 7").
   web-writes 3220 / 159 / 0, verdicts == scenarios: the tag's totals exactly (no corpus added or
   changed). diffusion-tail-7 22 / 0 / 0 (alice, admin) and -anonymous 8 / 0 / 0 again on those
   copies.
+
+## 2027-01-01 (Transactions, edit engines and Conduit core, fourth pass)
+
+Branch `wip/transactions-tail-4`, from `fabrique-20270101.1` (865f4efd7a). Details in
+`rust/FALLBACK_AUDIT.md` ("Transactions' tail 4").
+
+- **Census** (`fallback-sweep.py --transactions`, fresh fab72 private and fab73 public, the tag's
+  release build then the branch's): users 53 → 44 of 2,467 requests left to PHP; visitors 2 → 0
+  of 1,004. `--ajax`: 0 before and after (12,429 and 6,402 requests).
+- **Ported**: the calendar event form (a prototype: on with `phabricator.show-prototypes`) in the
+  edit engine pages: its preview (a new event at the next hour of the viewer's zone, the viewer as
+  invitee), defaults form, lock and reorder dialogs and their posts, through the `calendar.event`
+  fields `generate-catalogs.php` now writes to `editengine.json`; `differential.revision.edit`'s
+  refusal of subscriber and project values which aren't lists, with PHP's exception and order.
+- **Applications affected**: Transactions (the edit engine form pages, all engines share
+  `forms/view.rs`: their pages unchanged in every list), Calendar (its form's pages only),
+  Differential (`differential.revision.edit` only). Shared code: `phui/form.rs` (`Control::Date`
+  gains a value, `Control::BoolCheckbox`) and `phui/page.rs` (`date_control_at()`); the only other
+  date controls, Feed's advanced search, are unchanged (page-compare same).
+- **Left to PHP**: Conduit's console and human-readable output (by rule), unknown methods and
+  methods of removed applications (not routed), calendar forms near a change of the viewer's zone
+  offset, calendar events themselves, the field defaults' post.
+- New: `parity/writes/transactions-tail-4.json` and `-alice.json` (10 each), `parity/web-writes/
+  transactions-tail-4.json` (6: 5 same, the defaults' post PHP's) and `-alice.json` (3),
+  `parity/ajax/transactions-tail-4.json` (6, as admin and alice); page-compare's
+  `transactions-tail-4` and `transactions-tail-4-anonymous` (8 pages each, no seed); tests in
+  `styles.rs` (`calendar_event_form_previews_render_in_the_phabricator_style`, users and
+  visitors), `edit_engine_forms.rs` (`calendar_event_forms_list_their_fields`),
+  `apps/differential/tests/refusals.rs` (`refuses_list_values_which_are_not_lists_like_php`) and
+  unit tests (`new_events_start_at_the_next_hour_of_the_viewers_zone`,
+  `refuses_values_which_are_not_lists_as_php`). No seed script, no nginx route.
+- **Checks** (release build of 4ed7f114ef's code, later commits docs only): workspace tests with
+  MySQL 2398 passed, 0 failed (210 binaries; 2389 at the tag); `cargo +nightly fmt --check` and
+  clippy `--workspace --all-targets -D warnings` clean; nginx routing 577 ok, 0 other;
+  `test_page_compare.py` OK (34 tests). Page-compare on fresh fab72 (private) and fab73 (public):
+  alice 866 / 0 / 4, admin 930 / 4 / 4, common 65 / 14 / 0, `transactions-tail-4` 8 / 0 / 0 and
+  `transactions-tail-3` 28 / 0 / 0 (alice and admin), after `seed-herald-tail.py` realdata
+  518 / 31 / 4; public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous
+  786 / 12 / 5, `transactions-tail-4-anonymous` 8 / 0 / 0, `transactions-tail-3-anonymous`
+  28 / 0 / 0; every DIFFERENT is D9115's: the tag's numbers.
+- **Parity-all** (release build of 4ed7f114ef, fresh fab70 and fab71): writes 1836 / 60 / 0
+  (1896), web-writes 3229 / 159 / 0 (3388), verdicts == scenarios: the tag's 1816 / 60 / 0 and
+  3221 / 158 / 0 plus the new corpora exactly (writes +20 same; web-writes +8 same, +1 left to
+  PHP: the calendar defaults' post).
+- **Review** (read-only, another agent; no high or medium): a list value which isn't a list after
+  an earlier value still to read (`inline`, `inline.done`, an unreadable `ai-change.approve`),
+  whose exception PHP raises first, is now PHP's ("list values which aren't lists after values
+  still to read"; test in `refusals.rs`, which fails without the fix; no corpus has such a call,
+  so parity stands); tests of the calendar form without prototypes (the page 404 as PHP, the
+  workflow dialogs PHP's) and of the defaults' post (421, no transaction written).
+  After the fixes (4dbc2caf32): workspace tests with MySQL 2398 passed, 0 failed (210
+  binaries), clippy and `cargo +nightly fmt --check` clean.

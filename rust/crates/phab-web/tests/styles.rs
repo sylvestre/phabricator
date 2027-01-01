@@ -20328,3 +20328,79 @@ async fn the_daemon_list_renders_in_the_phabricator_style() {
     assert!(!page.contains("PhabricatorTriggerDaemon"), "{page}");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn calendar_event_form_previews_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let path = "/transactions/editengine/calendar.event/view/default/";
+    let prototypes = [("phabricator.show-prototypes", serde_json::json!(true))];
+    // Calendar is a prototype: without prototypes, PHP's 404.
+    let response = get(&test_db, path, Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get_configured(&test_db, path, Some(ALICE), &prototypes).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let page = text(response).await;
+    for expected in [
+        r#"<span class="phui-header-header">Form Preview</span>"#,
+        // The name, required; the all-day box with its ID set first (the
+        // curtain's is `UQ0_0`), its `.exists` input in its table.
+        r#"<label class="aphront-form-label" for="UQ0_2">Name<span class="aphront-form-error aphront-form-required">Required</span></label>"#,
+        r#"<div class="aphront-form-control grouped aphront-form-control-checkbox aphront-form-control-nolabel"><div class="aphront-form-input"><table class="aphront-form-control-checkbox-layout"><tr><td><input id="UQ0_1" type="checkbox" name="isAllDay" value="1" disabled="disabled" /></td><th><label for="UQ0_1">All Day Event</label></th></tr><input type="hidden" name="isAllDay.exists" value="1" /></table></div></div>"#,
+        // NOW is 10:13 PM (UTC): the event starts at 11 PM, for an hour;
+        // the date controls aren't disabled, and have no checkbox.
+        r#"<div class="aphront-form-date-container" id="UQ0_3" data-sigil="phabricator-date-control" data-meta="0_"#,
+        r#"<input autocomplete="off" name="start_d" value="2023-11-14" type="text" class="aphront-form-date-input" data-sigil="date-input"></input>"#,
+        r#"<input autocomplete="off" name="start_t" value="11:00 PM" type="text" class="aphront-form-time-input" data-sigil="time-input"></input>"#,
+        r#"<input autocomplete="off" name="end_d" value="2023-11-15" type="text""#,
+        r#"<input autocomplete="off" name="end_t" value="12:00 AM" type="text""#,
+        // The viewer is the only invitee.
+        r#"<a class="jx-tokenizer-token blue "><span class="phui-icon-view phui-font-fa fa-user"></span>alice (Alice Liddell)<input type="hidden" name="inviteePHIDs[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+        r#"<input type="hidden" name="inviteePHIDs.initial[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+        r#"<input type="hidden" disabled="disabled" name="icon" value="fa-calendar" id="UQ0_"#,
+        r"</span> Default</span></td>",
+        // Recurring: hidden, always true.
+        r#"<div class="aphront-form-control grouped aphront-form-control-select aphront-form-preview-hidden"><label class="aphront-form-label" for="UQ0_14">Recurring<span class="aphront-form-error">Hidden</span></label><span class="aphront-form-error">Hidden</span><div class="aphront-form-input"><select name="isRecurring" disabled="disabled" id="UQ0_14"><option value="0">One-Time Event</option><option selected="selected" value="1">Recurring Event</option></select>"#,
+        r#"<select name="frequency" disabled="disabled" id="UQ0_15"><option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option><option value="YEARLY">Yearly</option></select>"#,
+        // Repeat Until: optional, off.
+        r#"<div class="aphront-form-date-container datepicker-disabled" id="UQ0_16" data-sigil="phabricator-date-control" data-meta="0_"#,
+        r#"<input type="checkbox" name="until_e" class="aphront-form-date-enabled-input" value="1" data-sigil="calendar-enable" />"#,
+        r#"<input type="hidden" id="UQ0_20" name="policy.view" value="users" />"#,
+        r#"<input type="hidden" id="UQ0_23" name="policy.edit" value="users" />"#,
+        r"&quot;object&quot;:[&quot;obj.calendar.event.host&quot;,&quot;obj.calendar.event.invitees&quot;,&quot;obj.subscriptions.subscribers&quot;]",
+        r"&quot;editURI&quot;:&quot;\/policy\/edit\/type\/CEVT\/&quot;",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+
+    // A logged-out visitor of a public install: its null PHID is the
+    // invitee, "Unknown Object (????)", its initial value without a value.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out_configured(&test_db, path, (None, false), &prototypes).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let page = text(response).await;
+    for expected in [
+        r#"<a class="jx-tokenizer-token blue ">Unknown Object (????)<input type="hidden" name="inviteePHIDs[]" value="" /><span class="jx-tokenizer-x-placeholder"></span></a>"#,
+        r#"<input type="hidden" name="inviteePHIDs.initial[]" /></div>"#,
+        r"&quot;value&quot;:{&quot;&quot;:&quot;Unknown Object (????)&quot;}",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    test_db.drop_databases().await;
+}

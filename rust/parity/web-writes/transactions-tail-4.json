@@ -1,0 +1,63 @@
+[
+ {
+  "name": "transactions tail 4: admin makes the builtin calendar event form editable",
+  "path": "/transactions/editengine/calendar.event/save/default/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 4: admin previews a calendar event form with locked, hidden and reordered fields",
+  "path": "/transactions/editengine/calendar.event/view/950/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999",
+   "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (950, 'PHID-FORM-tt4calendarevnt', 'calendar.event', NULL, 'Team events', 'users', '{\"locks\":{\"name\":\"locked\",\"description\":\"hidden\",\"icon\":\"locked\",\"policy.view\":\"hidden\"},\"order\":[\"description\",\"until\",\"name\"]}', 0, 0, 1, 1, 0, 0, 0, 'default')"
+  ],
+  "method": "GET"
+ },
+ {
+  "name": "transactions tail 4: admin opens the defaults form of a calendar event form",
+  "path": "/transactions/editengine/calendar.event/defaults/950/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999",
+   "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (950, 'PHID-FORM-tt4calendarevnt', 'calendar.event', NULL, 'Team events', 'users', '{\"locks\":{\"name\":\"locked\",\"description\":\"hidden\",\"icon\":\"locked\",\"policy.view\":\"hidden\"},\"order\":[\"description\",\"until\",\"name\"]}', 0, 0, 1, 1, 0, 0, 0, 'default')"
+  ],
+  "method": "GET"
+ },
+ {
+  "name": "transactions tail 4: admin reorders the fields of a calendar event form",
+  "path": "/transactions/editengine/calendar.event/reorder/950/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999",
+   "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (950, 'PHID-FORM-tt4calendarevnt', 'calendar.event', NULL, 'Team events', 'users', '{\"locks\":{\"name\":\"locked\",\"description\":\"hidden\",\"icon\":\"locked\",\"policy.view\":\"hidden\"},\"order\":[\"description\",\"until\",\"name\"]}', 0, 0, 1, 1, 0, 0, 0, 'default')"
+  ],
+  "fields": {
+   "keyOrder": "until, name, description, frequency"
+  }
+ },
+ {
+  "name": "transactions tail 4: admin locks and hides fields of a calendar event form",
+  "path": "/transactions/editengine/calendar.event/lock/950/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999",
+   "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (950, 'PHID-FORM-tt4calendarevnt', 'calendar.event', NULL, 'Team events', 'users', '{\"locks\":{\"name\":\"locked\",\"description\":\"hidden\",\"icon\":\"locked\",\"policy.view\":\"hidden\"},\"order\":[\"description\",\"until\",\"name\"]}', 0, 0, 1, 1, 0, 0, 0, 'default')"
+  ],
+  "fields": {
+   "locks[name]": "visible",
+   "locks[description]": "locked",
+   "locks[subscriberPHIDs]": "hidden"
+  }
+ },
+ {
+  "name": "transactions tail 4: admin saves the defaults of a calendar event form (PHP's: its fields)",
+  "path": "/transactions/editengine/calendar.event/defaults/950/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999",
+   "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (950, 'PHID-FORM-tt4calendarevnt', 'calendar.event', NULL, 'Team events', 'users', '{\"locks\":{\"name\":\"locked\",\"description\":\"hidden\",\"icon\":\"locked\",\"policy.view\":\"hidden\"},\"order\":[\"description\",\"until\",\"name\"]}', 0, 0, 1, 1, 0, 0, 0, 'default')"
+  ],
+  "fields": {
+   "name": "Standup"
+  }
+ }
+]

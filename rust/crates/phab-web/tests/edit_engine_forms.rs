@@ -591,6 +591,127 @@ async fn edit_engine_dialogs_answer_workflow_requests() {
     test_db.drop_databases().await;
 }
 
+/// The dialogs of the builtin form of calendar events (a prototype), as
+/// the workflow of its page opens them.
+#[tokio::test]
+async fn calendar_event_forms_list_their_fields() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let mut config = config();
+    let mut values = Map::new();
+    values.insert("phabricator.show-prototypes".to_owned(), json!(true));
+    config.push_layer("prototypes", values);
+    let token = csrf_token(&test_db, BOB.0).await;
+    let open = |path: &str| {
+        let body = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("__wflow__", "true"),
+                ("__ajax__", "true"),
+                ("__metablock__", "1"),
+                ("__csrf__", token.as_str()),
+            ])
+            .finish();
+        Request::post(path)
+            .header(header::COOKIE, BOB.1)
+            .header(header::HOST, "phabricator.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let base = "/transactions/editengine/calendar.event";
+    let response = send_with(
+        &test_db,
+        config.clone(),
+        open(&format!("{base}/reorder/default/")),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(body.contains("Reorder Fields"), "{body}");
+    // The space is fixed; the host and "Cancelled" aren't form fields.
+    assert!(
+        body.contains(
+            "value=\\\"name, isAllDay, start, end, inviteePHIDs, description, icon, isRecurring, \
+             frequency, until, policy.view, policy.edit, projectPHIDs, subscriberPHIDs\\\""
+        ),
+        "{body}"
+    );
+    let response = send_with(
+        &test_db,
+        config.clone(),
+        open(&format!("{base}/lock/default/")),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(body.contains("Lock \\/ Hide Fields"), "{body}");
+    // The lockable fields only.
+    for lockable in [
+        "name",
+        "description",
+        "icon",
+        "policy.view",
+        "subscriberPHIDs",
+    ] {
+        assert!(
+            body.contains(&format!("locks[{lockable}]")),
+            "{lockable} {body}"
+        );
+    }
+    for fixed in ["isAllDay", "start", "inviteePHIDs", "isRecurring", "until"] {
+        assert!(!body.contains(&format!("locks[{fixed}]")), "{fixed} {body}");
+    }
+    // The defaults' post of a saved form is PHP's, and writes nothing.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (2, 'PHID-FORM-2', 'calendar.event', NULL, 'Team events', 'users', '[]', 0, 0, \
+               5, 5, 0, 0, 0, 'default')",
+        )
+        .await;
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("__form__", "1"),
+            ("__csrf__", token.as_str()),
+            ("title", "x"),
+        ])
+        .finish();
+    let request = Request::post(format!("{base}/defaults/2/"))
+        .header(header::COOKIE, BOB.1)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    let response = send_with(&test_db, config.clone(), request).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(transactions(&test_db, 2).await, Vec::<String>::new());
+    let all = lines(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line \
+         FROM `{ns}_search`.search_editengineconfigurationtransaction",
+    )
+    .await;
+    assert_eq!(all, ["0"]);
+    // Without prototypes, Calendar isn't installed: PHP's 404, the page's
+    // as Rust's, the workflow's dialog as PHP's (as for every engine of an
+    // application the viewer doesn't have).
+    for page in ["lock", "reorder"] {
+        let response = send(&test_db, open(&format!("{base}/{page}/default/"))).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "workflow requests PHP answers with an error",
+            "{page}"
+        );
+        let response = get(&test_db, BOB, &format!("{base}/{page}/default/")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{page}");
+    }
+
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn create_refusals_forms_of_forms_and_saved_searches_of_edit_engines() {
     let Some(test_db) = setup().await else {

@@ -660,6 +660,206 @@
         "defaultable": true,
         "class": "PhabricatorSelectEditField"
       }
+    ],
+    "calendar.event": [
+      {
+        "key": "spacePHID",
+        "label": "Space",
+        "form": true,
+        "reorderable": false,
+        "lockable": false,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorSpaceEditField"
+      },
+      {
+        "key": "name",
+        "label": "Name",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorTextEditField"
+      },
+      {
+        "key": "isAllDay",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": false,
+        "hidden": false,
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorBoolEditField"
+      },
+      {
+        "key": "start",
+        "label": "Start",
+        "form": true,
+        "reorderable": true,
+        "lockable": false,
+        "hidden": false,
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorEpochEditField"
+      },
+      {
+        "key": "end",
+        "label": "End",
+        "form": true,
+        "reorderable": true,
+        "lockable": false,
+        "hidden": false,
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorEpochEditField"
+      },
+      {
+        "key": "cancelled",
+        "label": "Cancelled",
+        "form": false,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorBoolEditField"
+      },
+      {
+        "key": "hostPHID",
+        "label": "Host",
+        "form": false,
+        "reorderable": true,
+        "lockable": false,
+        "hidden": false,
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorUsersEditField"
+      },
+      {
+        "key": "inviteePHIDs",
+        "label": "Invitees",
+        "form": true,
+        "reorderable": true,
+        "lockable": false,
+        "hidden": false,
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorDatasourceEditField"
+      },
+      {
+        "key": "description",
+        "label": "Description",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorRemarkupEditField"
+      },
+      {
+        "key": "icon",
+        "label": "Icon",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorIconSetEditField"
+      },
+      {
+        "key": "isRecurring",
+        "label": "Recurring",
+        "form": true,
+        "reorderable": true,
+        "lockable": false,
+        "hidden": true,
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorBoolEditField"
+      },
+      {
+        "key": "frequency",
+        "label": "Frequency",
+        "form": true,
+        "reorderable": true,
+        "lockable": false,
+        "hidden": false,
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorSelectEditField"
+      },
+      {
+        "key": "until",
+        "label": "Repeat Until",
+        "form": true,
+        "reorderable": true,
+        "lockable": false,
+        "hidden": false,
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorEpochEditField"
+      },
+      {
+        "key": "policy.view",
+        "label": "View Policy",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorPolicyEditField"
+      },
+      {
+        "key": "policy.edit",
+        "label": "Edit Policy",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorPolicyEditField"
+      },
+      {
+        "key": "projectPHIDs",
+        "label": "Tags",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorProjectsEditField"
+      },
+      {
+        "key": "subscriberPHIDs",
+        "label": "Subscribers",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorSubscribersEditField"
+      },
+      {
+        "key": "comment",
+        "label": "Comments",
+        "form": false,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorCommentEditField"
+      }
     ]
   }
 }

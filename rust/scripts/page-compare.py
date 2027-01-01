@@ -2316,6 +2316,19 @@ TRANSACTIONS_TAIL_3_PAGES = [
 # (`--viewer-pages transactions-tail-3-anonymous none`): the previews of
 # builtin forms, the login page of the others.
 TRANSACTIONS_TAIL_3_VISITOR_PAGES = TRANSACTIONS_TAIL_3_PAGES
+# `wip/transactions-tail-4`: the builtin form of calendar events (a
+# prototype, on in the development stack): its preview (a new event at the
+# next hour of the viewer's zone, its invitee the viewer), its defaults
+# form and its dialogs as pages: `--viewer-pages transactions-tail-4
+# <phsid>`, as alice and admin, on any copy (the pages read no seed).
+TRANSACTIONS_TAIL_4_PAGES = [
+    f"/transactions/editengine/calendar.event/{page}/default/"
+    for page in ("view", "defaults", "lock", "reorder", "disable", "defaultcreate",
+                 "defaultedit", "save")]
+# The same pages for a logged-out visitor of a public install
+# (`--viewer-pages transactions-tail-4-anonymous none`): the preview (its
+# invitee "Unknown Object (????)"), the login page of the others.
+TRANSACTIONS_TAIL_4_VISITOR_PAGES = TRANSACTIONS_TAIL_4_PAGES
 HARBORMASTER_TAIL_PAGES = [
     "/B1", "/B2", "/harbormaster/build/1/", "/harbormaster/build/1/0/",
     "/harbormaster/build/1/1/", "/harbormaster/build/2/", "/harbormaster/build/2/0/",
@@ -3245,6 +3258,9 @@ VIEWER_PAGES = {
     "transactions-tail-3": TRANSACTIONS_TAIL_3_PAGES,
     # The same pages for a logged-out visitor.
     "transactions-tail-3-anonymous": TRANSACTIONS_TAIL_3_VISITOR_PAGES,
+    # `wip/transactions-tail-4`: the builtin calendar event form's pages.
+    "transactions-tail-4": TRANSACTIONS_TAIL_4_PAGES,
+    "transactions-tail-4-anonymous": TRANSACTIONS_TAIL_4_VISITOR_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

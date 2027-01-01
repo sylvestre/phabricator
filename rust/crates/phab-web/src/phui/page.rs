@@ -1033,19 +1033,57 @@ impl Chrome {
         let today = jiff::Timestamp::from_second(self.now)
             .map(|now| now.to_zoned(self.zone.clone()))
             .ok();
-        let date = today.map_or_else(String::new, |today| {
+        let time = if self.time_24h { "00:00" } else { "12:00 AM" };
+        self.date_control_of(label, name, today.as_ref(), time.to_owned(), (true, true))
+    }
+
+    /// `AphrontFormDateControl` of a date which is set (`setValue()`):
+    /// the day and time of `epoch` in the viewer's zone and formats,
+    /// neither optional nor off.
+    pub(crate) fn date_control_at(
+        &self,
+        label: &str,
+        name: &str,
+        epoch: i64,
+    ) -> Option<super::form::Control> {
+        let zoned = jiff::Timestamp::from_second(epoch)
+            .ok()?
+            .to_zoned(self.zone.clone());
+        let time = self.time(epoch);
+        Some(self.date_control_of(label, name, Some(&zoned), time, (false, false)))
+    }
+
+    /// The viewer's time zone.
+    pub(crate) fn zone(&self) -> &jiff::tz::TimeZone {
+        &self.zone
+    }
+
+    /// The time of the request.
+    pub(crate) fn now(&self) -> i64 {
+        self.now
+    }
+
+    fn date_control_of(
+        &self,
+        label: &str,
+        name: &str,
+        day: Option<&jiff::Zoned>,
+        time: String,
+        (allow_null, off): (bool, bool),
+    ) -> super::form::Control {
+        let date = day.map_or_else(String::new, |day| {
             let format = match self.date_format {
                 "n/j/Y" => "%-m/%-d/%Y",
                 "d-m-Y" => "%d-%m-%Y",
                 _ => "%Y-%m-%d",
             };
-            today.strftime(format).to_string()
+            day.strftime(format).to_string()
         });
-        let (time_format, time, time_values) = if self.time_24h {
+        let (time_format, time_values) = if self.time_24h {
             let values = (0..24)
                 .flat_map(|hour| [format!("{hour:02}:00"), format!("{hour:02}:30")])
                 .collect();
-            ("H:i", "00:00", values)
+            ("H:i", values)
         } else {
             let values = ["AM", "PM"]
                 .into_iter()
@@ -1056,17 +1094,19 @@ impl Chrome {
                     })
                 })
                 .collect();
-            ("g:i A", "12:00 AM", values)
+            ("g:i A", values)
         };
         super::form::Control::Date {
             label: label.to_owned(),
             name: name.to_owned(),
             date,
-            time: time.to_owned(),
+            time,
             time_values,
             time_format: time_format.to_owned(),
             date_format: self.date_format.to_owned(),
             week_start: self.week_start.clone(),
+            allow_null,
+            off,
         }
     }
 

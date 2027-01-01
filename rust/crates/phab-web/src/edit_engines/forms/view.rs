@@ -7,10 +7,11 @@
 //!
 //! The fields come from the catalog of the engine's fields
 //! ([`super::fields`]), and their values are those of a new object, which
-//! each engine's fields read here. Left to PHP (`421`): the modern style,
-//! query strings, engines without such fields (calendar events), forms
-//! with default values or a preamble, the fields of a new revision for
-//! logged-out visitors, forms with referenced files or flags, and the
+//! each engine's fields read here (a new calendar event starts at the next
+//! hour of the viewer's zone). Left to PHP (`421`): the modern style,
+//! query strings, forms with default values or a preamble, the fields of a
+//! new revision for logged-out visitors, new events near a change of the
+//! zone's offset, forms with referenced files or flags, and the
 //! transactions of forms Rust doesn't title.
 //!
 //! The defaults form of a form (`/transactions/editengine/<engine>/
@@ -77,6 +78,11 @@ fn rules(engine: &Engine) -> &'static [(&'static str, &'static str, &'static str
         ],
         "files.file" => &[("subscriptions.subscribers", "Subscribers", "fa-cube")],
         "projects.project" => &[("project.members", "Project Members", "fa-users")],
+        "calendar.event" => &[
+            ("calendar.event.host", "Event Host", "fa-cube"),
+            ("calendar.event.invitees", "Event Invitees", "fa-cube"),
+            ("subscriptions.subscribers", "Subscribers", "fa-cube"),
+        ],
         _ => &[],
     }
 }
@@ -89,6 +95,7 @@ fn phid_type(engine: &Engine) -> Result<&'static str, PageError> {
         "files.file" => "FILE",
         "projects.project" => "PROJ",
         "transactions.editengine.config" => "FORM",
+        "calendar.event" => "CEVT",
         _ => return Err(PageError::Fallback("the fields of an engine not ported")),
     })
 }
@@ -114,6 +121,10 @@ fn new_policies(state: &impl WebState, engine: &Engine) -> Vec<(&'static str, St
             ("view", custom("project.default.view")),
             ("edit", custom("project.default.edit")),
             ("join", custom("project.default.join")),
+        ],
+        "calendar.event" => vec![
+            ("view", custom("calendar.event.default.view")),
+            ("edit", custom("calendar.event.default.edit")),
         ],
         _ => vec![(
             "view",
@@ -164,6 +175,20 @@ struct NewObject {
     edit_uri: String,
     author: Vec<Token>,
     chunk_threshold: Option<i64>,
+    /// A new calendar event's start and end, and the controls of its
+    /// dates, in the viewer's zone and formats.
+    event: Option<NewEvent>,
+}
+
+/// What the fields of a new calendar event show.
+struct NewEvent {
+    start: Control,
+    end: Control,
+    until: Control,
+    /// The viewer, its only invitee (`Unknown Object (????)` for a
+    /// logged-out visitor, whose PHID is null).
+    invitees: Vec<Token>,
+    invitee: String,
 }
 
 impl NewObject {
@@ -207,6 +232,9 @@ fn control(
     new: &NewObject,
     viewer: &WebUser,
 ) -> Result<Option<Control>, PageError> {
+    if engine.key == "calendar.event" {
+        return event_control(field, new);
+    }
     let not_ported = || PageError::Fallback("form preview fields not ported");
     let key = field.key.as_str();
     let policy_label = |capability: &str| match capability {
@@ -339,13 +367,124 @@ fn control(
     }))
 }
 
+/// The control of a field of a new calendar event
+/// (`PhabricatorCalendarEventEditEngine::buildCustomEditFields()` and the
+/// extensions' fields), `None` for the space (no spaces, as for projects).
+fn event_control(field: &fields::Field, new: &NewObject) -> Result<Option<Control>, PageError> {
+    let event = new
+        .event
+        .as_ref()
+        .ok_or(PageError::Fallback("form preview fields not ported"))?;
+    let key = field.key.as_str();
+    let select = |label: &str, value: Option<&str>, options: &[(&str, &str)]| Control::Select {
+        label: label.to_owned(),
+        name: key.to_owned(),
+        value: value.map(str::to_owned),
+        options: options
+            .iter()
+            .map(|(value, text)| ((*value).to_owned(), (*text).to_owned()))
+            .collect(),
+    };
+    Ok(Some(match key {
+        "spacePHID" => return Ok(None),
+        "name" => text("Name", key, None, true),
+        // `getControlID()`, drawn as the box's ID: set early, in the
+        // order the fields are appended ([`early_ids()`]).
+        "isAllDay" => Control::BoolCheckbox {
+            name: key.to_owned(),
+            text: "All Day Event".to_owned(),
+            checked: false,
+        },
+        "start" => event.start.clone(),
+        "end" => event.end.clone(),
+        "inviteePHIDs" => Control::EditTokenizer {
+            label: "Invitees".to_owned(),
+            name: key.to_owned(),
+            datasource: "PhabricatorMetaMTAMailableDatasource".to_owned(),
+            placeholder: "Type a user, project, package, or mailing list name...".to_owned(),
+            tokens: event.invitees.clone(),
+            limit: None,
+            initial: vec![event.invitee.clone()],
+        },
+        "description" => new.remarkup("Description", key, false),
+        "icon" => Control::IconSet {
+            label: "Icon".to_owned(),
+            name: key.to_owned(),
+            value: "fa-calendar".to_owned(),
+            display: Some(("fa-calendar".to_owned(), "Default".to_owned())),
+            select_uri: "/file/iconset/calendar.event/select/".to_owned(),
+            button_text: "Choose Icon...".to_owned(),
+        },
+        // Hidden, always true: it makes the event recurring.
+        "isRecurring" => select(
+            "Recurring",
+            Some("1"),
+            &[("0", "One-Time Event"), ("1", "Recurring Event")],
+        ),
+        "frequency" => select(
+            "Frequency",
+            None,
+            &[
+                ("DAILY", "Daily"),
+                ("WEEKLY", "Weekly"),
+                ("MONTHLY", "Monthly"),
+                ("YEARLY", "Yearly"),
+            ],
+        ),
+        "until" => event.until.clone(),
+        "policy.view" => new.policy("Visible To", key, "view")?,
+        "policy.edit" => new.policy("Editable By", key, "edit")?,
+        "projectPHIDs" => tokenizer(
+            ("Tags", key),
+            ("PhabricatorProjectDatasource", "Type a project name..."),
+            None,
+        ),
+        "subscriberPHIDs" => tokenizer(
+            ("Subscribers", key),
+            (
+                "PhabricatorMetaMTAMailableDatasource",
+                "Type a user, project, package, or mailing list name...",
+            ),
+            None,
+        ),
+        _ => return Err(PageError::Fallback("form preview fields not ported")),
+    }))
+}
+
+/// `PhabricatorCalendarEvent::newDefaultEventDateTimes()`: the next hour
+/// of the viewer's zone (an hour later, minutes and seconds zeroed), and
+/// an hour after it. PHP adds the hour to the wall clock: around a change
+/// of the zone's offset, left to PHP.
+fn new_event_times(zone: &jiff::tz::TimeZone, now: i64) -> Result<(i64, i64), PageError> {
+    let near_change = || PageError::Fallback("new events near a change of the zone's offset");
+    let now = jiff::Timestamp::from_second(now).map_err(|_| near_change())?;
+    let hours = |count: i64| {
+        now.checked_add(jiff::Span::new().hours(count))
+            .map_err(|_| near_change())
+    };
+    if zone.to_offset(now) != zone.to_offset(hours(3)?) {
+        return Err(near_change());
+    }
+    let start = hours(1)?
+        .to_zoned(zone.clone())
+        .with()
+        .minute(0)
+        .second(0)
+        .subsec_nanosecond(0)
+        .build()
+        .map_err(|_| near_change())?
+        .timestamp()
+        .as_second();
+    Ok((start, start + 3600))
+}
+
 /// The controls of the form's fields for a new object: the preview's
 /// (`appendToForm()` in preview mode: disabled, hidden fields marked,
 /// locked ones too), or with `defaults` those of the defaults form
 /// (`setIsEditDefaults(true)`: the defaultable fields, as they are).
 async fn field_controls<S: WebState>(
     state: &S,
-    viewer: &WebUser,
+    (viewer, chrome): (&WebUser, &Chrome),
     (engine, form): (&Engine, &Form),
     defaults: bool,
 ) -> Result<Vec<Control>, PageError> {
@@ -362,12 +501,46 @@ async fn field_controls<S: WebState>(
     let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
         .chunk_threshold();
+    let event = if engine.key == "calendar.event" {
+        let (start, end) = new_event_times(chrome.zone(), chrome.now())?;
+        let date = |label: &str, name: &str, epoch: i64| {
+            chrome
+                .date_control_at(label, name, epoch)
+                .ok_or(PageError::Fallback("unusual dates"))
+        };
+        let (invitees, invitee) = if viewer.is_anonymous() {
+            let token = Token {
+                key: String::new(),
+                value: "Unknown Object (????)".to_owned(),
+                icon: None,
+                color: Some("blue".to_owned()),
+                kind: "object",
+            };
+            (vec![token], String::new())
+        } else {
+            let phid = viewer.user.phid.as_str().to_owned();
+            let tokens =
+                crate::revision_edit_page::tokens(state, viewer, std::slice::from_ref(&phid))
+                    .await?;
+            (tokens, phid)
+        };
+        Some(NewEvent {
+            start: date("Start", "start", start)?,
+            end: date("End", "end", end)?,
+            until: chrome.date_control("Repeat Until", "until"),
+            invitees,
+            invitee,
+        })
+    } else {
+        None
+    };
     let new = NewObject {
         policies,
         options,
         edit_uri: format!("/policy/edit/type/{}/", phid_type(engine)?),
         author,
         chunk_threshold,
+        event,
     };
     let mut controls = Vec::new();
     for field in fields
@@ -396,6 +569,33 @@ async fn field_controls<S: WebState>(
     Ok(controls)
 }
 
+/// The IDs PHP's fields take as they are appended to the form, before
+/// it renders (`getControlID()` of the checkboxes of boolean fields):
+/// allocated in order, after the curtain's.
+fn early_ids(resources: &mut Resources, controls: Vec<Control>) -> Vec<Control> {
+    fn early(control: Control, resources: &mut Resources) -> Control {
+        match control {
+            Control::BoolCheckbox { .. } => {
+                let id = resources.unique_id();
+                Control::WithId(Box::new(control), id)
+            }
+            Control::Disabled(inner) => Control::Disabled(Box::new(early(*inner, resources))),
+            Control::Enabled(inner) => Control::Enabled(Box::new(early(*inner, resources))),
+            Control::PreviewHidden(inner) => {
+                Control::PreviewHidden(Box::new(early(*inner, resources)))
+            }
+            Control::Error(inner, message) => {
+                Control::Error(Box::new(early(*inner, resources)), message)
+            }
+            other => other,
+        }
+    }
+    controls
+        .into_iter()
+        .map(|control| early(control, resources))
+        .collect()
+}
+
 /// The defaults form of a form the viewer may edit
 /// (`PhabricatorEditEngineConfigurationDefaultsController`), `key` the
 /// form's key in the URI, which the cancel button and the crumb link to.
@@ -411,13 +611,13 @@ pub(super) async fn defaults_page<S: WebState>(
     {
         return Err(PageError::Fallback("forms with default values"));
     }
-    let mut controls = field_controls(state, viewer, (engine, form), true).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut controls = field_controls(state, (viewer, &chrome), (engine, form), true).await?;
     let cancel = super::view_uri(engine, key);
     controls.push(Control::SubmitCancel {
         value: "Save Defaults".to_owned(),
         cancel_uri: cancel.clone(),
     });
-    let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     let mut footer = crate::phui::layout::info_view_icon(
         &mut resources,
@@ -737,7 +937,8 @@ async fn render<S: WebState>(
         return Err(PageError::Fallback("forms with a preamble"));
     }
     let view_policy = crate::herald::webhook_page::policy_icon_name(&form.view_policy)?;
-    let controls = field_controls(state, viewer, (engine, form), false).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let controls = field_controls(state, (viewer, &chrome), (engine, form), false).await?;
     let can_edit = can_edit(state, viewer, engine).await?;
     let scope = Scope::new(state, viewer);
     let transactions = match &form.phid {
@@ -769,10 +970,10 @@ async fn render<S: WebState>(
     let timeline_authors: Vec<Phid> = timeline_authors.into_iter().collect();
     let page_handles = PageHandles::load(state, viewer, &timeline_authors).await?;
     let images = author_images(state, &timeline_authors).await?;
-    let chrome = Chrome::load(state, viewer, headers).await?;
 
     let mut resources = Resources::new(0);
     let action_list_id = resources.unique_id();
+    let controls = early_ids(&mut resources, controls);
     let mut main = crate::phui::layout::info_view_icon(
         &mut resources,
         "warning",
@@ -857,4 +1058,41 @@ async fn render<S: WebState>(
         state.now(),
         html,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zone(name: &str) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::get(name).unwrap()
+    }
+
+    fn at(text: &str) -> i64 {
+        text.parse::<jiff::Timestamp>().unwrap().as_second()
+    }
+
+    #[test]
+    fn new_events_start_at_the_next_hour_of_the_viewers_zone() {
+        // 1:25 AM: 2 AM to 3 AM.
+        assert_eq!(
+            new_event_times(&zone("UTC"), at("2027-01-01T01:25:00Z")).unwrap(),
+            (at("2027-01-01T02:00:00Z"), at("2027-01-01T03:00:00Z"))
+        );
+        // On the hour: the next one.
+        assert_eq!(
+            new_event_times(&zone("UTC"), at("2027-01-01T01:00:00Z")).unwrap(),
+            (at("2027-01-01T02:00:00Z"), at("2027-01-01T03:00:00Z"))
+        );
+        // The hour of the zone: 17:10 UTC is 10:40 PM in Kolkata (+05:30),
+        // so 11 PM there.
+        assert_eq!(
+            new_event_times(&zone("Asia/Kolkata"), at("2027-01-01T17:10:00Z")).unwrap(),
+            (at("2027-01-01T17:30:00Z"), at("2027-01-01T18:30:00Z"))
+        );
+        // Near a change of the offset (New York, 2027-03-14 at 2 AM), PHP
+        // adds the hour to the wall clock: PHP's.
+        assert!(new_event_times(&zone("America/New_York"), at("2027-03-14T05:30:00Z")).is_err());
+        assert!(new_event_times(&zone("America/New_York"), at("2027-03-14T09:30:00Z")).is_ok());
+    }
 }
