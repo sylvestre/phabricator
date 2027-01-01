@@ -109,7 +109,7 @@ pub(crate) async fn render<S: WebState>(
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let unread = key == "unread";
     if let Some(cursor) = cursor
-        && cursor_names_no_notification(state, viewer, cursor).await?
+        && cursor_names_no_notification(state, cursor).await?
     {
         let frame = search_page::Frame::load(state, viewer, headers).await?;
         let query = search_page::Query {
@@ -231,22 +231,24 @@ pub(crate) async fn render<S: WebState>(
     )
 }
 
-/// Whether the cursor names none of the viewer's notifications: the
-/// cursor's query (`withKeys()` for the viewer) loads nothing and PHP
-/// raises its invalid cursor exception. A notification whose story the
-/// viewer can't see is left to the pager (PHP's).
+/// Whether the cursor names no notification: the cursor's query
+/// (`withKeys()`, without `withUserPHIDs()`, so anyone's notification of
+/// the story) loads nothing and PHP raises its invalid cursor exception.
+/// A notification whose story the viewer can't see is left to the pager
+/// (PHP's).
 async fn cursor_names_no_notification<S: WebState>(
     state: &S,
-    viewer: &WebUser,
     cursor: search_page::PageCursor,
 ) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
-        "SELECT 1 FROM {} WHERE userPHID = ? AND chronologicalKey = ? LIMIT 1",
-        database.table("feed", "feed_storynotification")
+        "SELECT 1 FROM {} notification JOIN {} story \
+         ON notification.chronologicalKey = story.chronologicalKey \
+         WHERE notification.chronologicalKey = ? LIMIT 1",
+        database.table("feed", "feed_storynotification"),
+        database.table("feed", "feed_storydata")
     );
     Ok(phab_db::sqlx::query(&sql)
-        .bind(viewer.user.phid.as_str())
         .bind(cursor.id())
         .fetch_optional(database.pool())
         .await

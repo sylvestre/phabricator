@@ -452,7 +452,7 @@ async fn load_notifications<S: WebState>(
     let rows = story::load_notification_page(
         database,
         NotificationPage {
-            user: &viewer.user.phid,
+            user: Some(&viewer.user.phid),
             unread: false,
             after: None,
             order: Order::Newest,
@@ -631,7 +631,8 @@ impl<S: WebState> phab_conduit::pager::PolicyAwareQuery for Notifications<'_, S>
         direction: phab_conduit::pager::Direction,
         limit: Option<usize>,
     ) -> Result<Vec<Self::Row>, phab_conduit::MethodError> {
-        // The cursor (`withKeys()`): the viewer's notification of the key.
+        // The cursor (`withKeys()`): a notification of the key, anyone's:
+        // the cursor's query has no `withUserPHIDs()`.
         // Backwards, `loadPage()` still orders by `chronologicalKey DESC`:
         // the newest rows past the cursor, once (another round would load
         // them again).
@@ -655,7 +656,7 @@ impl<S: WebState> phab_conduit::pager::PolicyAwareQuery for Notifications<'_, S>
         let rows = story::load_notification_page(
             self.state.database(),
             NotificationPage {
-                user: &self.viewer.user.phid,
+                user: ids.is_none().then_some(&self.viewer.user.phid),
                 // The cursor's query has no `withUnread()`.
                 unread: self.unread && ids.is_none(),
                 after,
@@ -692,8 +693,8 @@ impl<S: WebState> phab_conduit::pager::PolicyAwareQuery for Notifications<'_, S>
 /// time: the shown ones (newest first) with whether they are unread,
 /// every story PHP loads, the chronological keys of the pager's next and
 /// previous links, and the key of the page's first result (the oldest one
-/// before a cursor). A cursor which isn't one of the viewer's notifications is left
-/// to PHP.
+/// before a cursor). A cursor whose story the viewer can't load is left to
+/// PHP.
 pub(crate) async fn load_paged<S: WebState>(
     state: &S,
     viewer: &WebUser,

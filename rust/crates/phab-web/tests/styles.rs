@@ -4232,6 +4232,59 @@ async fn the_settings_pages_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// `PhabricatorNotificationQuery`'s cursor query has no `withUserPHIDs()`:
+/// a story the viewer may see, which someone else was notified of, is a
+/// valid cursor for her list; a key nobody was notified of is not.
+#[tokio::test]
+async fn notification_cursors_are_anyones_notifications() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_revision_stories(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_feed`.feed_storynotification (userPHID, primaryObjectPHID, \
+               chronologicalKey, hasViewed) \
+             SELECT '{BOB_PHID}', 'PHID-DREV-one', chronologicalKey, 0 \
+             FROM `{{ns}}_feed`.feed_storydata"
+        ))
+        .await;
+    let sql = format!(
+        "SELECT MAX(chronologicalKey) FROM {}",
+        test_db.database().table("feed", "feed_storydata")
+    );
+    let key: u64 = phab_db::sqlx::query_scalar::<_, u64>(&sql)
+        .fetch_one(test_db.database().pool())
+        .await
+        .unwrap();
+    let error =
+        "does not identify a valid object in query &quot;PhabricatorNotificationQuery&quot;";
+    for path in [
+        format!("/notification/?after={key}"),
+        format!("/notification/query/all/?before={key}"),
+        format!("/notification/query/unread/?after={key}"),
+    ] {
+        let response = get(&test_db, &path, Some(ALICE)).await;
+        let status = response.status();
+        let page = text(response).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        assert!(!page.contains(error), "{path}: {page}");
+        assert!(page.contains("You have no"), "{path}: {page}");
+    }
+    let response = get(
+        &test_db,
+        &format!("/notification/?after={}", key + 1),
+        Some(ALICE),
+    )
+    .await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(error), "{page}");
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn notifications_and_flags_render_in_both_styles() {
     let Some(test_db) = setup().await else {
