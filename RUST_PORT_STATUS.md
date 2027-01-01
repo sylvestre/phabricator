@@ -10564,3 +10564,7 @@ tables ("Feed and notifications 4").
   `seed-herald-tail.py` realdata 518 / 31 / 4, after `seed-feed-tail-4.py` feed-tail-4 14 / 0 / 0
   (alice and admin); public copy: anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5,
   feed-tail-4-anonymous 7 / 0 / 0; every DIFFERENT is D9115's.
+  `parity-all.sh` on fresh fab68 and fab69 (120 min): writes 1853 / 60 / 0, web-writes
+  3267 / 158 / 0; against the tag (1816 / 60 / 0, 3221 / 158 / 0) the only changes are the new
+  corpora, `writes/feed-tail-4-text-alice` 37 same and `web-writes/feed-tail-4-alice` 46 same;
+  no other scenario changed verdict.
