@@ -11654,6 +11654,51 @@ async fn the_authors_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // A builtin query's "Edit Query": its page, the form hidden, no
+    // results (`wip/differential-tail-9`); disabled, PHP's.
+    assert_page_contains(
+        &test_db,
+        "/differential/query/advanced/?query=active",
+        &[
+            "<title>\u{2699} Query: Active Revisions</title>",
+            r#"<span class="phui-crumb-name"> Active Revisions</span>"#,
+            r#"<span class="phui-header-header">Active Revisions</span>"#,
+            r#"href="/differential/query/advanced/?query=active" role="button" id="UQ0_0" data-sigil="reveal-content""#,
+            r#"<div class="phui-object-box-hidden-content" id="UQ0_2" style="display: none;"><form class="" action="/differential/query/advanced/" method="POST">"#,
+        ],
+    )
+    .await;
+    let page = text(
+        get(
+            &test_db,
+            "/differential/query/advanced/?query=active",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        !page.contains("class=\"phui-oi-list-view phui-oi-list-flush \""),
+        "{page}"
+    );
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_namedquery (userPHID, engineClassName, queryName, \
+               queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES \
+             ('scope.global', 'DifferentialRevisionSearchEngine', 'Active', 'active', 1, 1, 1, \
+               1, 0)",
+        )
+        .await;
+    let response = get(
+        &test_db,
+        "/differential/query/advanced/?query=active",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the advanced search of a disabled builtin query"
+    );
     assert_page_contains(
         &test_db,
         "/differential/revision/attach/31/to/1/",
@@ -16019,6 +16064,19 @@ async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
         None,
     )
     .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // A visitor's builtin query, "All Revisions"; "Active Revisions" is
+    // a user's.
+    let response = get_logged_out(&test_db, "/differential/query/advanced/?query=all", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>\u{2699} Query: All Revisions</title>"),
+        "{page}"
+    );
+    let response =
+        get_logged_out(&test_db, "/differential/query/advanced/?query=active", None).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
 
     // Bob's "Manage" page: every action disabled, flags too, and no "Edit

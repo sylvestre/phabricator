@@ -650,7 +650,10 @@ fn check_visitor(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<(), PageError> {
-    let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
+    // The advanced search, empty or of the builtin query "all" (the list's
+    // "Edit Query": [`render_builtin_advanced()`]).
+    let plain_advanced =
+        key == Some("advanced") && (query.is_none_or(str::is_empty) || query == Some("query=all"));
     if viewer.is_anonymous()
         && key.is_some_and(|key| !matches!(key, "all" | "edit"))
         && !plain_advanced
@@ -1030,9 +1033,7 @@ async fn render_advanced<S: WebState>(
     ENGINE.check_saved(state, viewer, None).await?;
     let controls = match edited {
         Some(key) if ENGINE.builtin(Some(&key)).is_some() => {
-            return Err(PageError::Fallback(
-                "the advanced search of a builtin query",
-            ));
+            return render_builtin_advanced(state, viewer, headers, path, &key).await;
         }
         Some(key) => {
             let saved = RevisionQuery::load(state, viewer, &key).await?;
@@ -1055,6 +1056,56 @@ async fn render_advanced<S: WebState>(
             "advanced",
             "Advanced Search",
             Saved {
+                advanced: true,
+                ..Saved::default()
+            },
+        ),
+        controls,
+        (Results::List(Vec::new()), None),
+    )
+    .await
+}
+
+/// `/differential/query/advanced/?query=<builtin>`, the list's "Edit
+/// Query": the builtin query (`buildSavedQueryFromBuiltin()`, nothing
+/// saved) as the viewer's named query (`loadEnabledNamedQueries()`:
+/// titled with its name, renamed or not, its item selected), its form
+/// hidden behind "Edit Query" and no results (`$run_query` is false).
+/// Builtins a visitor doesn't have and builtins the viewer disabled (no
+/// named query: PHP's form alone, "Advanced Search" selected) are PHP's.
+async fn render_builtin_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: &str,
+) -> Result<Response, PageError> {
+    if !ENGINE
+        .builtins_of(viewer.is_anonymous())
+        .iter()
+        .any(|(builtin, _)| *builtin == key)
+    {
+        return Err(PageError::Fallback(
+            "the advanced search of a builtin query visitors don't have",
+        ));
+    }
+    let Some(name) = ENGINE.check_saved(state, viewer, Some(key)).await? else {
+        return Err(PageError::Fallback(
+            "the advanced search of a disabled builtin query",
+        ));
+    };
+    let controls = controls(viewer, key, bucket(key));
+    render_results(
+        state,
+        viewer,
+        headers,
+        (
+            path,
+            "advanced",
+            "Advanced Search",
+            Saved {
+                key: Some(key.to_owned()),
+                name: Some(name),
                 advanced: true,
                 ..Saved::default()
             },

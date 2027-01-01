@@ -199,6 +199,7 @@ import re
 import string
 import subprocess
 import sys
+import time
 import urllib.parse
 
 PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
@@ -3071,6 +3072,146 @@ def differential_source_queries():
     return listed
 
 
+def differential_commit_source_queries():
+    """What the "Edit Commits" dialog's object selector posts as a user
+    types (`/search/source/revision.has-commit/<phid>/`, since
+    `wip/differential-tail-9`): for the first 40 revisions, no query, a
+    commit's monogram, a word of its summary and its PHID, with the
+    filters the dialog offers ("Created By Me", "All Open Objects", "All
+    Objects"), the revision excluded; `(kind, path, fields)`."""
+    commits = query(
+        "SELECT c.phid, CONCAT('r', IFNULL(r.callsign, CONCAT('R', r.id)), "
+        "c.commitIdentifier), IFNULL(c.summary, '') "
+        "FROM phabricator_repository.repository_commit c "
+        "JOIN phabricator_repository.repository r ON r.id = c.repositoryID "
+        "ORDER BY c.id LIMIT 3")
+    texts = [""]
+    for phid, monogram, summary in commits:
+        texts += [monogram, phid] + re.findall(r"[A-Za-z]{4,}", summary)[:1]
+    texts = list(dict.fromkeys(texts))
+    listed = []
+    for _rev, phid in query(
+            "SELECT id, phid FROM phabricator_differential.differential_revision "
+            "ORDER BY id LIMIT 40"):
+        path = f"/search/source/revision.has-commit/{phid}/"
+        for text in texts:
+            for selected in ("created", "open", "all"):
+                listed.append(("commit relationship source query", path,
+                               {"query": text, "filter": selected, "exclude": phid}))
+    return listed
+
+
+# Run in the copy's nginx container for each page (`id cookie path`):
+# prints the id and each link of PHP's page (its anchors, and the
+# changesets' view options of `differential-populate`), for
+# `differential_links()` to keep the Differential ones.
+DIFFERENTIAL_LINKS = (
+    r"""curl -s --max-time 120 -H "Host: %s" -H "X-Phab-Skip-Rust: 1" -b "$2" "http://127.0.0.1$3" """
+    r"""| sed 's/&quot;/"/g; s/\\//g' """
+    r"""| grep -oE '<a [^>]*>|"(standaloneURI|leftURI|rightURI)":"[^"]*"' """
+    r"""| sort -u | sed "s/^/$1 /" > "$0/$1" """
+)
+
+# The links of PHP's Differential pages `differential_links()` follows:
+# revisions, diffs, changesets and the relationship dialogs (the other
+# applications' links are other modes' census: subscriptions, flags and
+# policies `--search-actions`, transactions `--transactions`, files
+# `--files`, people `--people`, projects `--projects`).
+DIFFERENTIAL_LINK = re.compile(r"/(D[1-9][0-9]*([/?#]|$)|differential/|search/rel/)")
+
+
+def differential_links(urls, phsid, jobs):
+    """The Differential links of PHP's pages of `urls` as the viewer
+    `phsid`: `{(link, workflow): pages}`, `workflow` when the anchor is a
+    workflow link (`JX.Workflow` posts it)."""
+    if not urls:
+        return {}
+    lines = "".join(f"{index} {'phsid=' + phsid if phsid else 'none=1'} {url.split('#')[0]}\n"
+                    for index, url in enumerate(urls))
+    folder = "/tmp/sweep-differential-links"
+    subprocess.run(["docker", "exec", NGINX, "sh", "-c", f"rm -rf {folder}; mkdir {folder}"],
+                   check=True)
+    subprocess.run(
+        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "3", "sh", "-c",
+         DIFFERENTIAL_LINKS % HOST, folder],
+        input=lines, capture_output=True, text=True, errors="replace", check=True)
+    done = subprocess.run(
+        ["docker", "exec", NGINX, "sh", "-c", f"cat {folder}/*; rm -rf {folder}"],
+        capture_output=True, text=True, errors="replace", check=True)
+    found = collections.defaultdict(set)
+    for line in done.stdout.splitlines():
+        index, _, tag = line.partition(" ")
+        if not index.isdigit():
+            continue
+        link = re.search(r'\bhref="([^"]*)"', tag) or re.search(r'URI":"([^"]*)"', tag)
+        if not link:
+            continue
+        link = html.unescape(link.group(1)).split("#")[0]
+        if not link.startswith("/") or not DIFFERENTIAL_LINK.match(link):
+            continue
+        workflow = bool(re.search(r'data-sigil="[^"]*\bworkflow\b', tag))
+        found[(link, workflow)].add(urls[int(index)])
+    return found
+
+
+def differential_linked(viewer, phsid, listed, jobs):
+    """What `viewer` reaches from the links of PHP's Differential pages of
+    `listed` (the census's `(kind, url)`), two rounds deep (each round's new
+    pages are the next round's), which `listed` doesn't have: `(kind, path,
+    workflow)`, the raw diff downloads last (they attach files to the
+    revision, which its pages show)."""
+    seen = {url.split("#")[0] for _, url in listed}
+    # PHP renders each page: a few hundred per viewer, four at a time, or
+    # its container runs out of local ports for its MySQL connections.
+    frontier = [url for kind, url in listed
+                if kind in ("revision", "revision new", "diff", "diff changesets")
+                or url in ("/differential/", "/differential/query/all/",
+                           "/differential/query/authored/", "/differential/query/active/")]
+    linked = []
+    for _ in range(2):
+        found = differential_links(frontier, phsid, min(jobs, 4))
+        frontier = []
+        for link, workflow in sorted(found):
+            if (link, workflow) in seen or (not workflow and link in seen):
+                continue
+            seen.add((link, workflow) if workflow else link)
+            kind = "linked " + ("workflow " if workflow else "") + (
+                "revision" if re.match(r"/D[0-9]", link) else
+                "/".join(link.split("?")[0].split("/")[1:3]))
+            linked.append((kind, link, workflow))
+            if not workflow and "download=" not in link and len(frontier) < 300:
+                frontier.append(link)
+    linked.sort(key=lambda entry: "download=" in entry[1])
+    print(f"{viewer}: {len(linked)} Differential links", file=sys.stderr)
+    return linked
+
+
+def differential_edit_posts(rows, users, minted, jobs):
+    """The revision edit form as a user posts it without changing anything
+    (`/differential/revision/edit/<id>/`, "Save Changes"), on every revision
+    each user can edit (a copy only: PHP saves and publishes the revision
+    all the same). Appends `(viewer, kind, url, status, reason)` to
+    `rows`."""
+    import concurrent.futures
+    revisions = [rev for (rev,) in query(
+        "SELECT id FROM phabricator_differential.differential_revision ORDER BY id")]
+
+    def one(job):
+        user, rev = job
+        path = f"/differential/revision/edit/{rev}/"
+        fields = form_fields(path, minted[user])
+        if not any(name == "editEngine" for name, _ in fields):
+            return None
+        token = csrf_token(minted[user])
+        body = urllib.parse.urlencode(fields + [("__csrf__", token)]).encode()
+        status, reason, _ = post_rust(path, body, cookie=minted[user])
+        return (user, "revision edit form posted unchanged", f"POST {path}", status, reason)
+
+    jobs_list = [(user, rev) for user in users for rev in revisions]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        rows += [row for row in pool.map(one, jobs_list) if row]
+
+
 def differential_writes(rows, jobs):
     """`differential.*` writes as moz-phab, Lando and reviewers make them
     on every real revision (a copy only): as a reviewer (a comment,
@@ -3262,8 +3403,43 @@ def ask_differential(viewers, minted, jobs, writes=True):
                 {"__ajax__": "true", "__metablock__": "1", **fields, "__csrf__": token}), token))
             shown.append((viewer, kind, f"POST {path} query={fields['query']}"
                           f"&filter={fields['filter']}"))
+    # The "Edit Commits" dialog's searches (`wip/differential-tail-9`).
+    commit_sources = differential_commit_source_queries()
+    for viewer in users:
+        token = csrf_token(minted[viewer])
+        for kind, path, fields in commit_sources:
+            asked.append((path, minted[viewer], urllib.parse.urlencode(
+                {"__ajax__": "true", "__metablock__": "1", **fields, "__csrf__": token}), token))
+            shown.append((viewer, kind, f"POST {path} query={fields['query']}"
+                          f"&filter={fields['filter']}"))
     print(f"{len(asked)} requests in all", file=sys.stderr)
     answers = ask_rust(asked, jobs)
+    # Then the links of PHP's pages (`wip/differential-tail-9`), as the
+    # browser follows them: pages, and workflow links as `JX.Workflow`
+    # posts them; the raw diff downloads last.
+    linked_asked, linked_shown = [], []
+    for number, viewer in enumerate(viewers):
+        if number:
+            # The sockets of PHP's MySQL connections in TIME_WAIT.
+            time.sleep(60)
+        token = csrf_token(minted[viewer]) if viewer in users else ""
+        for kind, link, workflow in differential_linked(viewer, minted[viewer], listed, jobs):
+            if workflow:
+                linked_asked.append((link, minted[viewer], urllib.parse.urlencode(
+                    {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1",
+                     "__csrf__": token}), token or None))
+                linked_shown.append((viewer, kind, f"POST {link}"))
+            else:
+                linked_asked.append((link, minted[viewer]))
+                linked_shown.append((viewer, kind, link))
+    downloads = [i for i, (_, _, url) in enumerate(linked_shown) if "download=" in url]
+    first = [i for i in range(len(linked_shown)) if i not in set(downloads)]
+    linked_answers = {}
+    for batch in (first, downloads):
+        for index, answer in zip(batch, ask_rust([linked_asked[i] for i in batch], jobs)):
+            linked_answers[index] = answer
+    shown += linked_shown
+    answers += [linked_answers[i] for i in range(len(linked_shown))]
     rows = []
     for (viewer, kind, url), (status, reason) in zip(shown, answers):
         path = "/api/" + url.split(" ")[0] if kind.startswith("conduit ") else url
@@ -3274,6 +3450,8 @@ def ask_differential(viewers, minted, jobs, writes=True):
     if writes and users:
         if DB == "phabricator-phabdb-1":
             raise SystemExit("--differential writes only run on a parity copy")
+        time.sleep(60)
+        differential_edit_posts(rows, users, minted, jobs)
         differential_writes(rows, jobs)
     return rows
 

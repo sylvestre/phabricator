@@ -615,14 +615,10 @@ fn transactions(
         }
     }
     let bug_id = format_bug_id(form.bug_id.as_deref().unwrap_or_default());
-    // An update always has an effect.
-    if errors.is_empty()
-        && transactions.is_empty()
-        && stored.bug_id.as_deref() == Some(bug_id.as_str())
-    {
-        // PHP still saves and publishes the revision.
-        return Err(fallback("edits without effect"));
-    }
+    // A form posted unchanged: the custom fields' transactions alone, which
+    // have no effect; the editor drops them, then saves and publishes the
+    // revision all the same, as PHP's editor does when it continues on no
+    // effect (`Source::EditForm`, `wip/differential-tail-9`).
     let order = custom_field_order(config).map_err(fallback)?;
     for key in order {
         transactions.push(if key == BUG_ID {

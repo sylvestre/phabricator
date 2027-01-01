@@ -622,6 +622,161 @@ async fn the_source_lists_revisions_like_php() {
     assert_eq!(fallback_reason(&response), "relationships which don't load");
 }
 
+/// Two repositories, Bob sees the first, and their commits with their
+/// documents: Alice's open one, Bob's closed one, a hidden one.
+async fn add_commits(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy) VALUES \
+             (1, 'PHID-REPO-vct', 'Tools', 'VCT', 'git', '{}', 1, 1, 'users', 'users', 'users'), \
+             (2, 'PHID-REPO-hidden', 'Hidden', 'HID', 'git', '{}', 1, 1, 'no-one', 'no-one', \
+               'no-one'); \
+             INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (1, 1, 'PHID-CMIT-1', 'abcdef0123456789abcdef0123456789abcdef01', 1, 'none', \
+               'Fix the crash', 15, 'PHID-USER-alice'), \
+             (2, 1, 'PHID-CMIT-2', 'bbbbbb0123456789abcdef0123456789abcdef01', 1, 'none', \
+               'Land it', 15, 'PHID-USER-bob'), \
+             (3, 2, 'PHID-CMIT-3', 'cccccc0123456789abcdef0123456789abcdef01', 1, 'none', \
+               'Secret', 15, 'PHID-USER-bob'); \
+             INSERT INTO `{ns}_repository`.repository_commit_fdocument (objectPHID, isClosed, \
+               authorPHID, ownerPHID, epochCreated, epochModified) VALUES \
+             ('PHID-CMIT-1', 0, 'PHID-USER-alice', NULL, 1, 1), \
+             ('PHID-CMIT-2', 1, 'PHID-USER-bob', NULL, 1, 2), \
+             ('PHID-CMIT-3', 0, 'PHID-USER-bob', NULL, 1, 3)",
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn the_commit_source_lists_commits_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    add_commits(&test_db).await;
+    let source = "/search/source/revision.has-commit/PHID-DREV-1/";
+    let found = |text: String| -> Vec<serde_json::Value> {
+        let json = text.strip_prefix("for (;;);").expect("the shield");
+        let answer: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert!(answer["error"].is_null(), "{answer}");
+        answer["payload"].as_array().unwrap().clone()
+    };
+    // Every commit document Bob sees, newest first, as the handles.
+    let response = source_post(&test_db, source, &[("query", ""), ("filter", "all")]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        found(body(response).await),
+        [
+            json!({"phid": "PHID-CMIT-2", "name": "rVCTbbbbbb012345: Land it",
+                   "uri": "/rVCTbbbbbb0123456789abcdef0123456789abcdef01"}),
+            json!({"phid": "PHID-CMIT-1", "name": "rVCTabcdef012345: Fix the crash",
+                   "uri": "/rVCTabcdef0123456789abcdef0123456789abcdef01"}),
+        ]
+    );
+    let names = |text: String| -> Vec<String> {
+        found(text)
+            .iter()
+            .map(|item| item["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for (query, filter, exclude, expected) in [
+        // "Created By Me" and "All Open Objects" select open documents.
+        ("", "created", "", vec![]),
+        ("", "open", "", vec!["rVCTabcdef012345: Fix the crash"]),
+        (
+            "",
+            "all",
+            "PHID-CMIT-2",
+            vec!["rVCTabcdef012345: Fix the crash"],
+        ),
+        // The commit the query names comes first, excluded or not.
+        (
+            "rVCTbbbbbb0",
+            "open",
+            "PHID-CMIT-2",
+            vec!["rVCTbbbbbb012345: Land it"],
+        ),
+        (
+            "PHID-CMIT-1",
+            "created",
+            "",
+            vec!["rVCTabcdef012345: Fix the crash"],
+        ),
+        // Hidden commits, and names of other objects, name nothing.
+        ("cccccc0", "created", "", vec![]),
+        ("PHID-CMIT-3", "created", "", vec![]),
+        ("PHID-DREV-2", "created", "", vec![]),
+    ] {
+        let response = source_post(
+            &test_db,
+            source,
+            &[("query", query), ("filter", filter), ("exclude", exclude)],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "{query}");
+        assert_eq!(names(body(response).await), expected, "{query} {filter}");
+    }
+    // What PHP's unanchored commit pattern accepts which isn't a name.
+    let response = source_post(&test_db, source, &[("query", "fix abcdef0")]).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "commit names Rust doesn't look up"
+    );
+    // The revisions a commit's dialog finds stay PHP's.
+    let response = source_post(
+        &test_db,
+        "/search/source/commit.has-revision/PHID-CMIT-1/",
+        &[],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "commit relationships");
+}
+
+#[tokio::test]
+async fn the_commit_dialog_is_phps() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    cache_chrome(&test_db).await;
+    add_commits(&test_db).await;
+    // D1 has Alice's commit and the hidden one.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-1', 31, 'PHID-CMIT-1', 1, 0), ('PHID-DREV-1', 31, 'PHID-CMIT-3', 1, 0)",
+        )
+        .await;
+    let path = "/search/rel/revision.has-commit/PHID-DREV-1/";
+    let request = Request::get(path)
+        .header(header::COOKIE, BOB)
+        .header(header::HOST, "phabricator.test")
+        .body(Body::empty())
+        .unwrap();
+    let response = send_in(&test_db, request, false).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers()
+    );
+    let page = body(response).await;
+    for expected in [
+        "<title>Edit Related Commits</title>",
+        r#"<select id="UQ0_0"><option value="created" selected="selected">Created By Me</option><option value="open">All Open Objects</option>"#,
+        "&quot;name&quot;:&quot;rVCTabcdef012345: Fix the crash&quot;",
+        "&quot;name&quot;:&quot;Restricted Diffusion Commit&quot;,&quot;uri&quot;:null",
+        "\\/search\\/source\\/revision.has-commit\\/PHID-DREV-1\\/",
+    ] {
+        assert!(page.contains(expected), "{expected} in {page}");
+    }
+    assert!(!page.contains("Assigned to Me"), "{page}");
+    // The modern style's dialog is for revisions only.
+    let response = get(&test_db, path).await;
+    assert_eq!(fallback_reason(&response), "commit relationships");
+}
+
 /// The selector's post in the Phabricator style, as the dialog's
 /// `JX.Request` sends it: `__ajax__`, the metadata block, the CSRF token.
 async fn source_post(test_db: &TestDatabase, path: &str, extra: &[(&str, &str)]) -> Response {

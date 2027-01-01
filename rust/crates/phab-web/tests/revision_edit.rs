@@ -431,6 +431,56 @@ async fn policies_change_to_custom_ones() {
 }
 
 #[tokio::test]
+async fn a_form_posted_unchanged_saves_the_revision_as_php_does() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The bug ID PHP's form shows, stored empty: the post changes nothing.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_customfieldstorage (objectPHID, \
+               fieldIndex, fieldValue) VALUES ('PHID-DREV-1', '{}', '')",
+            hash::digest_for_index(b"differential:bugzilla-bug-id")
+        ))
+        .await;
+    let before = lines(
+        &test_db,
+        "SELECT CAST(dateModified AS CHAR) AS line FROM `{ns}_differential`.differential_revision",
+    )
+    .await;
+    // PHP's editor continues on no effect: it drops every transaction, then
+    // saves the revision and queues its publishing all the same.
+    let response = edit(&test_db, &[]).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::FOUND,
+        "{:?}",
+        response.headers()
+    );
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/D1"
+    );
+    assert_eq!(transactions(&test_db).await, Vec::<String>::new());
+    let after = lines(
+        &test_db,
+        "SELECT CAST(dateModified AS CHAR) AS line FROM `{ns}_differential`.differential_revision",
+    )
+    .await;
+    assert_ne!(before, after);
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT taskClass AS line FROM `{ns}_worker`.worker_activetask \
+             WHERE taskClass = 'PhabricatorApplicationTransactionPublishWorker'"
+        )
+        .await
+        .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn what_rust_does_not_write_goes_to_php() {
     let Some(test_db) = setup().await else {
         return;
@@ -444,7 +494,6 @@ async fn what_rust_does_not_write_goes_to_php() {
         ))
         .await;
     let cases: &[(&[(&str, &str)], &str)] = &[
-        (&[], "edits without effect"),
         (&[("author[0]", "PHID-PROJ-1")], "authors PHP refuses"),
         (&[("policy.edit", "admin")], MODERN_ERRORS),
         // No one may see the revision with a policy which doesn't exist,

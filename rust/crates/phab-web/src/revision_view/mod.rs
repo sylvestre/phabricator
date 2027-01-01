@@ -2846,20 +2846,13 @@ async fn referenced_files<S: WebState>(
     .map_err(DbError::from)?;
     let mut files = Vec::new();
     for row in rows.iter().take(VISIBLE_FILES) {
-        // "D123.1692295858.diff": `FileTypeIcon` has no icon for `diff`.
-        let raw_diff = |name: &str| {
-            name.rsplit_once('.')
-                .is_some_and(|(_, extension)| extension == "diff")
-                && !name.contains('/')
-                && name.starts_with('D')
-        };
         match (
             rows::text(row, "attachmentMode")?.as_str(),
             rows::opt_int(row, "id")?,
             rows::opt_text(row, "name")?,
             rows::opt_int(row, "isDeleted")?,
         ) {
-            ("attach", Some(id), Some(name), Some(0)) if raw_diff(&name) => {
+            ("attach", Some(id), Some(name), Some(0)) if is_raw_diff(&name) => {
                 files.push(ReferencedFile {
                     id,
                     name,
@@ -2873,6 +2866,27 @@ async fn referenced_files<S: WebState>(
         visible: files,
         loaded: rows.len(),
     })
+}
+
+/// The name of a raw diff "Download Raw Diff" stores: "D123.1692295858.diff",
+/// or "D123/new/.1692295858.diff" from the new changes' page (the
+/// request's path), which `FileTypeIcon` gives no icon (`diff`, the
+/// extension `pathinfo()` reads from the base name).
+fn is_raw_diff(name: &str) -> bool {
+    let name = match name.split_once("/new/") {
+        Some((revision, rest))
+            if revision.strip_prefix('D').is_some_and(|id| {
+                !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+            }) =>
+        {
+            format!("{revision}{rest}")
+        }
+        _ => name.to_owned(),
+    };
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension == "diff")
+        && !name.contains('/')
+        && name.starts_with('D')
 }
 
 /// What the curtain shows.
@@ -3484,6 +3498,23 @@ pub(crate) fn tag_list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_diffs_are_named_like_phps() {
+        for name in ["D12.1692295858.diff", "D12/new/.1692295858.diff"] {
+            assert!(is_raw_diff(name), "{name}");
+        }
+        for name in [
+            "D12.1692295858.txt",
+            "a.diff",
+            "D12/old/.1.diff",
+            "Dx/new/.1.diff",
+            "D12/new/a/b.diff",
+            "/D12/new/.1.diff",
+        ] {
+            assert!(!is_raw_diff(name), "{name}");
+        }
+    }
 
     #[test]
     fn request_uris_are_encoded_like_phutil_uri() {
