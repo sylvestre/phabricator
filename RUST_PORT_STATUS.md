@@ -10740,7 +10740,7 @@ rust/FALLBACK_AUDIT.md has the tables ("Dashboards, panels, portals and menus, f
   first after-run had 57 fewer link requests, PHP's pages read for links timing out while the
   two censuses ran at once, and the rerun alone had 3,107 as before).
 - **Kept with PHP**: projects the actor can't see, milestones and policies which would exclude
-  the actor (PHP's errors), "public" as an edit policy, view policy changes of objects with
+  the actor (PHP's errors), "public" as an edit policy (by choice: PHP forces it to all users), view policy changes of objects with
   attached files PHP would scramble (`scrambleFileSecrets`), nonexistent projects in policy
   transactions, tags posted both as a list and as the tokenizer's text input (PHP keeps the
   last one; Rust read the list, so this is now PHP's), the edit form's policy exception for

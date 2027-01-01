@@ -286,10 +286,13 @@ pub struct Policies {
     pub view: String,
     /// `policy.edit`.
     pub edit: String,
-    /// Project policies among them which the caller checked the actor
-    /// keeps its capability with (`validatePolicyTransaction()`), so the
-    /// editor sets them too.
-    pub kept: Vec<String>,
+    /// Whether the caller checked the view policy, a project the actor
+    /// keeps seeing the object with (`validatePolicyTransaction()`) or
+    /// "public" on a public install, so the editor sets it too.
+    pub view_kept: bool,
+    /// Whether the caller checked the edit policy, a project the actor
+    /// keeps editing the object with.
+    pub edit_kept: bool,
 }
 
 impl Policies {
@@ -299,14 +302,20 @@ impl Policies {
         Self {
             view,
             edit,
-            kept: Vec::new(),
+            view_kept: false,
+            edit_kept: false,
         }
     }
 
-    /// Whether Rust sets `policy` of these: [`is_settable_policy()`], or
-    /// a project policy the caller checked.
-    fn sets(&self, policy: &str, actor: &phab_policy::Viewer) -> bool {
-        is_settable_policy(policy, actor) || self.kept.iter().any(|kept| kept == policy)
+    /// Whether Rust sets the view policy: [`is_settable_policy()`], or
+    /// one the caller checked.
+    fn sets_view(&self, actor: &phab_policy::Viewer) -> bool {
+        self.view_kept || is_settable_policy(&self.view, actor)
+    }
+
+    /// Whether Rust sets the edit policy, as [`Self::sets_view()`].
+    fn sets_edit(&self, actor: &phab_policy::Viewer) -> bool {
+        self.edit_kept || is_settable_policy(&self.edit, actor)
     }
 }
 
@@ -331,11 +340,19 @@ fn check_policies(
     policies: &Policies,
 ) -> Result<(), MethodError> {
     let changed = [
-        (object.view_policy.as_str(), policies.view.as_str()),
-        (object.edit_policy.as_str(), policies.edit.as_str()),
+        (
+            object.view_policy.as_str(),
+            policies.view.as_str(),
+            policies.sets_view(&request.viewer),
+        ),
+        (
+            object.edit_policy.as_str(),
+            policies.edit.as_str(),
+            policies.sets_edit(&request.viewer),
+        ),
     ];
-    for (old, new) in changed {
-        if old != new && !policies.sets(new, &request.viewer) {
+    for (old, new, sets) in changed {
+        if old != new && !sets {
             return Err(unsupported("policies Rust doesn't set"));
         }
     }
@@ -1172,10 +1189,8 @@ pub async fn create(
     if !errors.is_empty() {
         return Err(edit::validation_error(&errors));
     }
-    for policy in [&policies.view, &policies.edit] {
-        if !policies.sets(policy, &request.viewer) {
-            return Err(unsupported("policies Rust doesn't set"));
-        }
+    if !policies.sets_view(&request.viewer) || !policies.sets_edit(&request.viewer) {
+        return Err(unsupported("policies Rust doesn't set"));
     }
     let policy_transactions = |phid_type| {
         [

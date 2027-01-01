@@ -2147,6 +2147,50 @@ async fn project_policies_are_set_from_the_web() {
         ),
         "policies Rust doesn't set"
     );
+    // Both policies "public": the view policy's check doesn't set the
+    // edit policy (PHP forces it to all users).
+    let both_public = panel_form(&[("policy.view", "public"), ("policy.edit", "public")]);
+    assert_eq!(
+        fallback_reason(
+            &post_in(
+                &test_db,
+                "/dashboard/panel/edit/1/",
+                &both_public,
+                public_install.clone()
+            )
+            .await
+        ),
+        "policies Rust doesn't set"
+    );
+    let create_public = [
+        ("editEngine", "true"),
+        ("name", "Open"),
+        ("icon", "fa-dashboard"),
+        ("layout", "layout-mode-full"),
+        ("policy.view", "public"),
+        ("policy.edit", "public"),
+    ];
+    assert_eq!(
+        fallback_reason(
+            &post_in(
+                &test_db,
+                "/dashboard/edit/",
+                &create_public,
+                public_install.clone()
+            )
+            .await
+        ),
+        "policies Rust doesn't set"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', viewPolicy, editPolicy) AS line \
+             FROM `{ns}_dashboard`.dashboard_panel WHERE id = 1",
+        )
+        .await,
+        ["PHID-PROJ-build users"]
+    );
     let response = post_in(
         &test_db,
         "/dashboard/panel/edit/1/",

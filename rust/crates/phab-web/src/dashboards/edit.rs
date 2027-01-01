@@ -1311,17 +1311,19 @@ async fn keep_project_policies<S: WebState>(
     viewer: &WebUser,
     policies: &mut Policies,
 ) -> Result<(), PageError> {
-    let mut kept = Vec::new();
-    for (capability, policy) in [
+    let mut kept = [false, false];
+    for (index, (capability, policy)) in [
         (phab_policy::Capability::VIEW, &policies.view),
         (phab_policy::Capability::EDIT, &policies.edit),
-    ] {
-        // "Public" as a view policy where the install allows it (PHP
-        // refuses it for editing: `shouldAllowPublicPolicySetting()`).
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // "Public" as a view policy where the install allows it; as an
+        // edit policy (which PHP forces to all users) it stays PHP's.
         if policy == "public" {
-            if capability == phab_policy::Capability::VIEW && state.config().allow_public() {
-                kept.push(policy.clone());
-            }
+            kept[index] =
+                capability == phab_policy::Capability::VIEW && state.config().allow_public();
             continue;
         }
         if Phid::new(policy.as_str()).phid_type() != phab_core::PhidType::PROJECT
@@ -1331,11 +1333,9 @@ async fn keep_project_policies<S: WebState>(
         {
             continue;
         }
-        if !web_edit::forced_policy_excludes(state, viewer, capability, policy).await? {
-            kept.push(policy.clone());
-        }
+        kept[index] = !web_edit::forced_policy_excludes(state, viewer, capability, policy).await?;
     }
-    policies.kept = kept;
+    [policies.view_kept, policies.edit_kept] = kept;
     Ok(())
 }
 
