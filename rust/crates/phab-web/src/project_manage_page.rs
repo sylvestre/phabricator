@@ -941,7 +941,12 @@ pub(crate) async fn manage<S: WebState>(
         &side,
         &header,
     );
-    let page = menu.page("Manage", menu.crumbs("Manage"));
+    let mut page = menu.page("Manage", menu.crumbs("Manage"));
+    // `setTitle(array($project->getDisplayName(), ...))`.
+    page.title = format!(
+        "{} \u{b7} Manage",
+        menu.project().display_name(menu.parent())
+    );
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
 }

@@ -1935,12 +1935,9 @@ async fn the_people_and_project_lists_render_in_both_styles() {
     )
     .await;
     assert_eq!(saved.len(), 1, "{saved:?}");
-    // The forms of builtin queries are PHP's.
+    // The forms of builtin queries show their query, without saving it.
     let response = get(&test_db, "/project/query/advanced/?query=all", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "the advanced search of a builtin query"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
 
     // What the list can't draw like PHP goes to PHP.
     test_db
@@ -20500,7 +20497,7 @@ async fn project_hierarchies_render_in_the_phabricator_style() {
     )
     .await;
     assert_page_contains(&test_db, "/project/manage/5/", &["Project History"]).await;
-    assert_page_contains(&test_db, "/project/5/item/configure/", &["Alpha &lt;i&gt;"]).await;
+    assert_page_contains(&test_db, "/project/5/item/configure/global/", &["Alpha &lt;i&gt;"]).await;
     // Alice is a member of a subproject: her policy controls list it.
     assert_page_contains(&test_db, "/project/edit/1/", &["PHID-PROJ-gamma"]).await;
     // A milestone's edit form has no icon, color nor policies.
@@ -20533,5 +20530,35 @@ async fn project_hierarchies_render_in_the_phabricator_style() {
     // The no-create dialog is PHP's for users.
     let response = get(&test_db, "/project/edit/nocreate/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "the no-create dialog");
+    // A milestone's "Manage" page is titled with its display name.
+    assert_page_contains(
+        &test_db,
+        "/project/manage/6/",
+        &["<title>Alpha &lt;i&gt; (Sprint 1) \u{b7} Manage</title>"],
+    )
+    .await;
+    // Of more than five projects, the policy controls list the first five
+    // by name, as the column's collation sorts them: not Gamma.
+    for (id, name) in [(9, "a1"), (10, "a2"), (11, "a3"), (12, "a4")] {
+        test_db
+            .execute(&format!(
+                "INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+                   dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, \
+                   mailKey, hasWorkboard, hasMilestones, hasSubprojects, projectPath, \
+                   projectDepth, projectPathKey, properties, subtype, primarySlug) VALUES \
+                 ({id}, '{name}', 'PHID-PROJ-{name}', 'x', 1, 1, '0', 'users', 'users', \
+                   'users', 'project', 'blue', 'k', 0, 0, 0, 'z{id}', 0, 'k0{id}', '{{}}', \
+                   'default', '{name}'); \
+                 INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+                 ('PHID-PROJ-{name}', 60, '{ALICE_PHID}', 1, 0)"
+            ))
+            .await;
+    }
+    let response = get(&test_db, "/project/edit/1/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("PHID-PROJ-a4"), "{page}");
+    assert!(page.contains("PHID-PROJ-alpha&quot;:{&quot;name"), "{page}");
+    assert!(!page.contains("PHID-PROJ-gamma"), "{page}");
     test_db.drop_databases().await;
 }
