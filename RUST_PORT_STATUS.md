@@ -10549,8 +10549,8 @@ tables ("Feed and notifications 4").
   (46: 46 same), `parity/writes/feed-tail-4-text-alice.json` (37: 37 same); tests in `title.rs`,
   `feed_builder.rs`, `tests/notification_panel.rs` and `tests/styles.rs`; no new nginx route.
 - **Checks** (release build of b3ad1c5d46; later commits are clippy attributes, tests and docs):
-  `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean; nginx
-  routing 577 ok, 0 other; `test_page_compare.py` OK (34 tests). Page-compare on fresh fab69
+  workspace tests with MySQL 2399 passed, 0 failed (210 binaries); `cargo +nightly fmt --check`
+  and clippy `--workspace --all-targets -D warnings` clean; nginx routing 577 ok, 0 other; `test_page_compare.py` OK (34 tests). Page-compare on fresh fab69
   (private) and fab65 (public): alice 866 / 0 / 4, admin 930 / 4 / 4, common 65 / 14 / 0, after
   `seed-herald-tail.py` realdata 518 / 31 / 4, after `seed-feed-tail-4.py` feed-tail-4 14 / 0 / 0
   (alice and admin); public copy: anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5,
