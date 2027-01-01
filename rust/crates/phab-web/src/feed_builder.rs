@@ -357,6 +357,10 @@ impl TitlePlan {
     /// How PHP renders the title of a story about `object` whose primary
     /// transaction is `primary`, or `None` when Rust can't render it like
     /// PHP.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match per kind of object, as PHP's transaction classes"
+    )]
     pub(crate) fn new(
         config: &phab_core::Config,
         object: &Phid,
@@ -1706,6 +1710,7 @@ mod tests {
     /// `audit:commit`, revision author and repository changes, AI changes
     /// and project icons and colors.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one case per title")]
     fn commit_revision_and_project_titles_of_feed_tail_4() {
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-alice00000000001", "alice", "/p/alice/", true),
@@ -1775,7 +1780,7 @@ mod tests {
             Value::Null,
         ))
         .unwrap();
-        assert!(plan.discarded.is_empty());
+        assert_eq!(plan.discarded, Vec::<Phid>::new());
         // Auditor values PHP's `array_diff_key()` refuses are PHP's.
         auditors.old_value = Value::Null;
         assert!(render(&auditors).is_none());

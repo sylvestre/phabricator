@@ -2060,6 +2060,10 @@ async fn insert_revision_stories(test_db: &TestDatabase) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the feed, its pager and cursors, a story and the profiles"
+)]
 async fn the_feed_renders_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;
