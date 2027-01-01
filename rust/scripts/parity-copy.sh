@@ -31,6 +31,11 @@
 #   number by default: 1130 for `fab30`; when that port is taken by another
 #   program, 2100 + the number, then 3100 + …, the first one free).
 #
+# With `PARITY_COPY_ROOT` set (for example /home/you/parity-copies), the
+# copy's files (binaries, env.sh, a dump it takes) live in
+# `$PARITY_COPY_ROOT/parity-<prefix>` and `/tmp/parity-<prefix>` is a link
+# to it, so a full /tmp (a RAM tmpfs on some hosts) doesn't stop copies.
+#
 # It then writes `/tmp/parity-<prefix>/env.sh` and prints it: the
 # `PHAB_COMPARE_*` variables which point the parity scripts at the copy, and
 # admin's and alice's API tokens and fresh web sessions
@@ -214,7 +219,14 @@ create() {
   if docker ps -a --format '{{.Names}}' | grep -q "^$p-"; then
     die "containers $p-* exist: destroy the copy first"
   fi
-  mkdir -p "$dir"
+  if [ -n "${PARITY_COPY_ROOT-}" ]; then
+    # /tmp stays the copy's address (env.sh, scripts), its files live on
+    # another disk: cebu's /tmp is a RAM tmpfs other work can fill.
+    mkdir -p "$PARITY_COPY_ROOT/parity-$p"
+    ln -sfn "$PARITY_COPY_ROOT/parity-$p" "$dir"
+  else
+    mkdir -p "$dir"
+  fi
   echo "$port" > "$dir/port"
   [ $build = 0 ] || build
   install_binaries "$dir"
@@ -317,7 +329,12 @@ destroy() {
     "$p-fake-http" "$p-fake-bmo" >/dev/null 2>&1 || true
   docker volume rm "${p}_app" "${p}_repo" >/dev/null 2>&1 || true
   docker network rm "${p}_net" >/dev/null 2>&1 || true
-  rm -rf "/tmp/parity-$p"
+  if [ -L "/tmp/parity-$p" ]; then
+    rm -rf "$(readlink "/tmp/parity-$p")"
+    rm -f "/tmp/parity-$p"
+  else
+    rm -rf "/tmp/parity-$p"
+  fi
   log "destroyed $p"
 }
 
