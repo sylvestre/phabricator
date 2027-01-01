@@ -107,6 +107,16 @@ the results of the queries it saves), the encoding, highlighting and
 document engine choosers, and Conduit's core calls; requests nginx doesn't
 route to the service are marked `(not routed)`.
 
+`--dashboards` asks instead the pages of dashboards, panels, portals and
+profile menus (`dashboard_pages()`), the posts of their asynchronous
+panels and the links of their pages (dialogs as workflow requests); then,
+as each user, the edit forms of the dashboards and panels they authored
+and of the portals all users may edit, posted with the tags replaced and
+with the view and the edit policy given to a team of theirs, each undone
+after (`dashboard_writes()`, a copy only: PHP answers what Rust leaves it,
+as nginx replays it; `--no-writes` leaves them out), and the pages of
+what they changed again.
+
 `--differential` asks instead what Differential's users and clients ask
 (`differential_pages()`, `differential_conduit_calls()`,
 `differential_writes()`): the census's Differential pages, the history
@@ -555,6 +565,79 @@ def dashboard_links(urls, minted, viewers, jobs):
                 if link not in known:
                     result[viewer][(link, workflow)].add(url)
     return result
+
+
+def dashboard_writes(users, minted, tokens):
+    """What users change on the edit forms of their dashboards, panels and
+    portals (since `wip/dashboards-tail-4`), each posted to Rust as the
+    form sends it, and to PHP when Rust leaves it (as nginx replays it),
+    then undone the same way: the tags replaced by another project (a
+    change which adds and removes), the view and then the edit policy
+    given to a project the user is a member of. On the dashboards and
+    panels each user authored and the portals they may edit (a copy only).
+    `(viewer, kind, url, status, reason)` rows, and the pages written."""
+    rows, written = [], set()
+    public = [phid for (phid,) in query(
+        "SELECT phid FROM phabricator_project.project WHERE viewPolicy = 'users' "
+        "AND milestoneNumber IS NULL ORDER BY id")]
+
+    def post(user, path, fields):
+        body = urllib.parse.urlencode(fields + [("__csrf__", tokens[user])])
+        status, reason = ask_rust([(path, minted[user], body, tokens[user] or None)], 1)[0]
+        if status == "421":
+            subprocess.run(
+                ["curl", "-s", "-o", "/dev/null", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+                 "-b", f"phsid={minted[user]}", "--data", body, STACK + path],
+                check=False)
+        return status, reason
+
+    def replaced(fields, key, values):
+        out = [(k, v) for k, v in fields if k not in (key, key + "[]")]
+        if key == "projectPHIDs":
+            return out + [(key + "[]", value) for value in values] + [(key, "")]
+        return out + [(key, values)]
+
+    for user in users:
+        (phid,) = query("SELECT phid FROM phabricator_user.user "
+                        f"WHERE userName = '{user}'")[0]
+        teams = [team for (team,) in query(
+            "SELECT e.src FROM phabricator_project.edge e JOIN phabricator_project.project p "
+            f"ON p.phid = e.src WHERE e.type = 13 AND e.dst = '{phid}' "
+            "AND p.milestoneNumber IS NULL ORDER BY p.id")]
+        forms = [(f"/dashboard/edit/{did}/", f"/dashboard/view/{did}/") for (did,) in query(
+            "SELECT id FROM phabricator_dashboard.dashboard "
+            f"WHERE authorPHID = '{phid}' ORDER BY id")]
+        forms += [(f"/dashboard/panel/edit/{wid}/", f"/W{wid}") for (wid,) in query(
+            "SELECT id FROM phabricator_dashboard.dashboard_panel "
+            f"WHERE authorPHID = '{phid}' AND isArchived = 0 ORDER BY id")]
+        forms += [(f"/portal/edit/{oid}/", f"/portal/view/{oid}/view/manage/")
+                  for (oid,) in query(
+                      "SELECT id FROM phabricator_dashboard.dashboard_portal "
+                      "WHERE editPolicy = 'users' ORDER BY id")]
+        for path, page in forms:
+            fields = form_fields(path, minted[user])
+            if not any(name == "editEngine" for name, _ in fields):
+                continue
+            changes = []
+            tags = [v for k, v in fields if k == "projectPHIDs[]"]
+            if any(k == "projectPHIDs.initial[]" for k, _ in fields) or tags:
+                other = next((p for p in public if p not in tags), None)
+                if other:
+                    changes.append(("tags replaced", "projectPHIDs", [other], tags))
+            if teams:
+                for key in ("policy.view", "policy.edit"):
+                    old = next((v for k, v in fields if k == key), None)
+                    if old is not None and old != teams[0]:
+                        changes.append((f"{key} given to a team", key, teams[0], old))
+            for what, key, value, old in changes:
+                status, reason = post(user, path, replaced(fields, key, value))
+                rows.append((user, f"edit form: {what}", f"POST {path} ({what})",
+                             status, reason))
+                status, reason = post(user, path, replaced(fields, key, old))
+                rows.append((user, f"edit form: {what}, undone",
+                             f"POST {path} ({what}, undone)", status, reason))
+                written.add(page)
+    return rows, sorted(written)
 
 
 def dashboard_link_kind(link):
@@ -5346,7 +5429,9 @@ def main():
                         "author's) writes on the real revisions, for web-write-parity.py")
     parser.add_argument("--dashboards", action="store_true",
                         help="the pages of dashboards, panels, portals and profile menus "
-                        "instead, and the posts of their asynchronous panels")
+                        "instead, the posts of their asynchronous panels, their links, then "
+                        "the users' edit form posts (tags, team policies; writes: a copy "
+                        "only, --no-writes leaves them out) and the pages they changed")
     parser.add_argument("--projects", action="store_true",
                         help="the forms, dialogs, writes and Conduit calls of the copy's "
                         "projects instead (writes on the copy)")
@@ -5478,6 +5563,19 @@ def main():
         print(f"{len(shown)} link requests", file=sys.stderr)
         for (viewer, kind, url), (status, reason) in zip(shown, ask_rust(asks, args.jobs)):
             results.append((viewer, kind, url, status, reason))
+        if users and not args.no_writes:
+            # Then what users change on their edit forms, and the pages of
+            # what they changed (the timelines' new transactions).
+            written_rows, written = dashboard_writes(users, minted, tokens)
+            results += written_rows
+            again = [(viewer, url) for viewer in viewers for url in written]
+            print(f"{len(written_rows)} edit form posts, {len(again)} pages again",
+                  file=sys.stderr)
+            for (viewer, url), (status, reason) in zip(
+                    again, ask_rust([(url, minted[viewer]) for viewer, url in again],
+                                    args.jobs)):
+                results.append((viewer, "after the edit form posts", f"{url} (written)",
+                                status, reason))
         urls = sorted({r[2] for r in results})
     elif args.people:
         results = ask_people(viewers, minted, args.jobs)

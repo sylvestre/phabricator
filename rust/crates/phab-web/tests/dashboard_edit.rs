@@ -38,6 +38,7 @@ const DATABASES: &[&str] = &[
     "search",
     "dashboard",
     "project",
+    "file",
 ];
 
 struct State {
@@ -1965,4 +1966,161 @@ async fn query_panels_are_created_and_edited_from_the_web() {
         .await,
         ["Queries"]
     );
+}
+
+/// `wip/dashboards-tail-4`: the edit and create forms set project
+/// policies the actor keeps their capability with (Bob is a member of
+/// "Build", not of "Docs", which PHP refuses; a project Bob can't see
+/// stays PHP's too), and a view policy change of an object with attached
+/// files whose secrets PHP scrambles goes to PHP.
+#[tokio::test]
+async fn project_policies_are_set_from_the_web() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, isMembershipLocked, \
+               icon, color, mailKey, primarySlug, parentProjectPHID, milestoneNumber, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype) VALUES \
+             (1, 'Build', 'PHID-PROJ-build', 'PHID-USER-bob', 5, 5, '0', 'users', 'users', \
+               'users', 0, 'project', 'blue', 'k', 'build', NULL, NULL, 0, 0, 0, 'aaaa', 0, \
+               'aaaa', '[]', 'default'), \
+             (2, 'Docs', 'PHID-PROJ-docs', 'PHID-USER-bob', 5, 5, '0', 'users', 'users', \
+               'users', 0, 'project', 'blue', 'k', 'docs', NULL, NULL, 0, 0, 0, 'aaab', 0, \
+               'aaab', '[]', 'default'), \
+             (3, 'Secret', 'PHID-PROJ-secret', 'PHID-USER-bob', 5, 5, '0', 'no-one', 'users', \
+               'users', 0, 'project', 'blue', 'k', 'secret', NULL, NULL, 0, 0, 0, 'aaac', 0, \
+               'aaac', '[]', 'default'); \
+             INSERT INTO `{ns}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-build', 60, 'PHID-USER-bob', 1, 0), \
+             ('PHID-PROJ-secret', 60, 'PHID-USER-bob', 1, 0)",
+        )
+        .await;
+    let form = |view: &'static str, edit: &'static str| {
+        vec![
+            ("editEngine", "true"),
+            ("name", "Team"),
+            ("icon", "fa-dashboard"),
+            ("layout", "layout-mode-full"),
+            ("policy.view", view),
+            ("policy.edit", edit),
+        ]
+    };
+    for (view, edit) in [
+        ("PHID-PROJ-docs", "users"),
+        ("users", "PHID-PROJ-docs"),
+        ("PHID-PROJ-secret", "users"),
+    ] {
+        let response = post(&test_db, "/dashboard/edit/1/", &form(view, edit)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "policies Rust doesn't set",
+            "{view} {edit}"
+        );
+    }
+    let response = post(
+        &test_db,
+        "/dashboard/edit/1/",
+        &form("PHID-PROJ-build", "PHID-PROJ-build"),
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/dashboard/view/1/"
+    );
+    assert_eq!(
+        transactions(&test_db, "dashboard_transaction").await,
+        [
+            format!(
+                "PHID-DSHB-1 core:view-policy \"users\" \"PHID-PROJ-build\" PHID-USER-bob \
+                 {WEB_SOURCE}"
+            ),
+            format!(
+                "PHID-DSHB-1 core:edit-policy \"users\" \"PHID-PROJ-build\" PHID-USER-bob \
+                 {WEB_SOURCE}"
+            ),
+        ]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', viewPolicy, editPolicy) AS line \
+             FROM `{ns}_dashboard`.dashboard WHERE id = 1",
+        )
+        .await,
+        ["PHID-PROJ-build PHID-PROJ-build"]
+    );
+
+    // A panel and a portal.
+    let response = post(
+        &test_db,
+        "/dashboard/panel/edit/1/",
+        &panel_form(&[("policy.view", "PHID-PROJ-build")]),
+    )
+    .await;
+    assert_eq!(location(&response), "http://phabricator.test/W1");
+    let portal = [
+        ("editEngine", "true"),
+        ("name", "Home"),
+        ("policy.view", "users"),
+        ("policy.edit", "PHID-PROJ-build"),
+    ];
+    let response = post(&test_db, "/portal/edit/1/", &portal).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/portal/view/1/view/manage/"
+    );
+
+    // A new dashboard shared with the team.
+    let create = [
+        ("editEngine", "true"),
+        ("name", "Shared"),
+        ("icon", "fa-dashboard"),
+        ("layout", "layout-mode-full"),
+        ("policy.view", "PHID-PROJ-build"),
+        ("policy.edit", "PHID-USER-bob"),
+    ];
+    let response = post(&test_db, "/dashboard/edit/", &create).await;
+    assert!(
+        location(&response).starts_with("http://phabricator.test/dashboard/view/"),
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT viewPolicy AS line FROM `{ns}_dashboard`.dashboard WHERE name = 'Shared'",
+        )
+        .await,
+        ["PHID-PROJ-build"]
+    );
+
+    // Attached files whose secrets a new view policy scrambles.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) \
+             VALUES (9, 'PHID-FILE-9', 'a.txt', 'text/plain', 1, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-bob', 'key9xxxxxxxxxxxxxxxx', '{}', 'k', 'PHID-USER-bob', 0, 0, \
+               NULL, 1); \
+             INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-DSHP-1', 'PHID-FILE-9', NULL, 'attach', 1, 1)",
+        )
+        .await;
+    let response = post(
+        &test_db,
+        "/dashboard/panel/edit/1/",
+        &panel_form(&[("policy.view", "PHID-USER-bob")]),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "view policies of objects with files to scramble"
+    );
+    test_db.drop_databases().await;
 }

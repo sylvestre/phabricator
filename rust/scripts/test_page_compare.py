@@ -8,6 +8,7 @@ import importlib.util
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location(
     "page_compare", os.path.join(os.path.dirname(os.path.abspath(__file__)), "page-compare.py"))
@@ -223,6 +224,31 @@ class PhabricatorPagesTest(unittest.TestCase):
             self.assertTrue(pages, name)
             self.assertTrue(all(page.startswith("/") for page in pages), name)
             self.assertEqual(len(pages), len(set(pages)), name)
+
+    def test_dashboards_tail_4_pages_are_read_by_name(self):
+        rows = {
+            "dashboard": "Tail4: Swapped Tags\t31\nTail4: Frontend Team\t32\n"
+                         "Tail4: Opened Again\t33\nTail4: Administrators\t34\n",
+            "dashboard_panel": "Tail4: Build Team Notes\t90\n",
+            "dashboard_portal": "Tail4: Frontend Portal\t5\n",
+        }
+
+        def run(command, input, **kwargs):
+            table = input.split("phabricator_dashboard.")[1].split()[0]
+            return mock.Mock(stdout=rows[table])
+
+        with mock.patch.dict(os.environ, {"PHAB_COMPARE_DB": "db"}), \
+                mock.patch.object(page_compare.subprocess, "run", run):
+            users = page_compare.dashboards_tail_4_pages()
+            visitors = page_compare.VIEWER_PAGES["dashboards-tail-4-anonymous"]()
+        self.assertIn("/dashboard/view/32/", users)
+        self.assertIn("/dashboard/edit/32/", users)
+        self.assertIn("/W90", users)
+        self.assertIn("/portal/view/5/view/manage/", users)
+        self.assertIn("/portal/edit/5/", users)
+        self.assertIn("/dashboard/view/34/", visitors)
+        self.assertFalse([page for page in visitors if "/edit/" in page])
+        self.assertEqual(len(users), len(set(users)))
 
     def test_responses_split_on_crlf_as_bytes(self):
         raw = (b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 421 Misdirected\r\n"
