@@ -2569,3 +2569,15 @@ Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, c
 - **Curseurs des notifications** : la requête du curseur ne filtre plus sur l'utilisateur, comme `PhabricatorNotificationQuery` ; elle ne dit que si une notification de cette clé existe (pour n'importe qui) ; l'histoire doit encore être visible du lecteur (sinon PHP répond) et la liste reste celle de ses propres notifications.
 
 Pas de question ouverte.
+
+## Ajouts du 1er janvier 2027, caches de balisage froids (`wip/cold-markup-1`)
+
+Fichiers : `rust/crates/phab-web/src/remarkup.rs` (partagé, changement minime : `render_phui_cached()` reçoit un argument `Uncached` ; tous les appelants existants passent `Uncached::Fallback`, comportement inchangé), `system/typeahead_help.rs`, `rust/scripts/page-compare.py`, `test_page_compare.py`.
+
+- **Aide des typeaheads sans ligne de cache** : le texte est le document fixe que Rust construit déjà depuis `catalog/typeahead.json` (aucune donnée d'utilisateur). Seule change la numérotation des métadonnées de la séquence de navigation (`{nav icon=search}`), désormais faite au rendu comme au premier passage de PHP. Les contrôles d'accès précèdent le rendu et sont inchangés : application Typeahead visible, politiques des applications des composants, visiteurs seulement dans le style Phabricator, paramètres et workflows renvoyés à PHP. Rust ne lit ni n'écrit aucune ligne de plus (il n'écrit pas le cache ; PHP le remplit à son propre passage).
+- **Autres textes uniques sans cache** : inchangés, ils restent à PHP (résumés avec séquences de navigation, panneaux texte des tableaux de bord, page de poignée de main des jetons Conduit `/conduit/login/`, qui reste à PHP par règle).
+- **page-compare** (outil de mesure, copies seulement) : il ne supprime que des lignes de `phabricator_cache.cache_markupcache`, celles que PHP vient d'écrire (`dateCreated` postérieur à l'instant pris juste avant sa requête), ou tout le cache pour les listes `cold-markup-1`, comme `cold_caches()` de `fallback-sweep.py`. PHP les réécrit au passage suivant. Aucune donnée n'est modifiée. Le ramasse-miettes de PHP n'est pas arrêté. La pile partagée (`phabricator-phabdb-1`) est refusée (`copy_database()`).
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création et affichage de jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` et Mercurial hors champ.
+
+Pas de question ouverte.
