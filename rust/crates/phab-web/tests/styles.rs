@@ -20518,7 +20518,12 @@ async fn project_hierarchies_render_in_the_phabricator_style() {
     )
     .await;
     assert_page_contains(&test_db, "/project/manage/5/", &["Project History"]).await;
-    assert_page_contains(&test_db, "/project/5/item/configure/global/", &["Alpha &lt;i&gt;"]).await;
+    assert_page_contains(
+        &test_db,
+        "/project/5/item/configure/global/",
+        &["Alpha &lt;i&gt;"],
+    )
+    .await;
     // Alice is a member of a subproject: her policy controls list it.
     assert_page_contains(&test_db, "/project/edit/1/", &["PHID-PROJ-gamma"]).await;
     // A milestone's edit form has no icon, color nor policies.

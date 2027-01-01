@@ -88,9 +88,8 @@ pub(crate) async fn subprojects<S: WebState>(
         let subprojects = crate::project_profile::visible_list(state, viewer, subprojects).await?;
         let mut milestones =
             crate::project_profile::visible_list(state, viewer, milestones).await?;
-        milestones.sort_by_key(|milestone| {
-            std::cmp::Reverse((milestone.milestone_number, milestone.id))
-        });
+        milestones
+            .sort_by_key(|milestone| std::cmp::Reverse((milestone.milestone_number, milestone.id)));
         (subprojects, milestones)
     } else {
         (Vec::new(), Vec::new())
@@ -179,8 +178,7 @@ pub(crate) async fn subprojects<S: WebState>(
         [
             (
                 "Subprojects".to_owned(),
-                "This project is a milestone, and milestones may not have subprojects."
-                    .to_owned(),
+                "This project is a milestone, and milestones may not have subprojects.".to_owned(),
             ),
             (
                 "Milestones".to_owned(),

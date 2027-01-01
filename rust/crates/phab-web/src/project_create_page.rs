@@ -162,9 +162,15 @@ async fn load_parent<S: WebState>(
     // parameter's subprojects page.
     if project.is_milestone() {
         let (title, paragraph) = if milestone {
-            ("No Milestones", "You can not add milestones to this project.")
+            (
+                "No Milestones",
+                "You can not add milestones to this project.",
+            )
         } else {
-            ("No Subprojects", "You can not add subprojects to this project.")
+            (
+                "No Subprojects",
+                "You can not add subprojects to this project.",
+            )
         };
         return Ok(Err(crate::project_edit_page::new_dialog(
             title,
@@ -682,7 +688,12 @@ async fn render<S: WebState>(
         } else {
             ("Parent", "parent")
         };
-        (label, name, parent.project.phid.clone(), parent.previous.clone())
+        (
+            label,
+            name,
+            parent.project.phid.clone(),
+            parent.previous.clone(),
+        )
     });
     if let (Some((_, _, phid, previous)), Some(handles)) = (&parent_field, &handles)
         && (handles.visible(phid).is_none()
@@ -694,8 +705,7 @@ async fn render<S: WebState>(
     }
     form_box.children = Box::new(move |resources: &mut Resources| {
         let mut controls = controls;
-        if let (Some((label, name, phid, previous)), Some(handles)) = (&parent_field, &handles)
-        {
+        if let (Some((label, name, phid, previous)), Some(handles)) = (&parent_field, &handles) {
             // `milestone.previous` follows `milestone`, its handle drawn
             // after the parent's.
             let list = handles

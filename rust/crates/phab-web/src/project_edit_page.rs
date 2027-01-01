@@ -374,15 +374,13 @@ pub(crate) async fn render<S: WebState>(
             options: choices.colors,
         });
     }
-    controls.extend([
-        Control::EditText {
-            label: "Additional Hashtags".to_owned(),
-            name: "slugs".to_owned(),
-            value: Some(slugs.join(", ")),
-            required: false,
-            caption: None,
-        },
-    ]);
+    controls.extend([Control::EditText {
+        label: "Additional Hashtags".to_owned(),
+        name: "slugs".to_owned(),
+        value: Some(slugs.join(", ")),
+        required: false,
+        caption: None,
+    }]);
     controls.extend(policy_controls);
     controls.push(Control::SubmitCancel {
         value: "Save Changes".to_owned(),

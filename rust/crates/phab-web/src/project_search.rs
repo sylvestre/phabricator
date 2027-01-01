@@ -744,12 +744,8 @@ async fn render_advanced<S: WebState>(
                 .map_or(key.as_str(), |builtin| builtin.0);
             let icons = Icons::load(state.config());
             // The viewer's own token, which PHP renders from their handle.
-            crate::hovercard::load_handles(
-                state,
-                viewer,
-                std::slice::from_ref(&viewer.user.phid),
-            )
-            .await?;
+            crate::hovercard::load_handles(state, viewer, std::slice::from_ref(&viewer.user.phid))
+                .await?;
             let built = controls(viewer, builtin, &icons, false)?;
             let builtin_controls = move |_: &str| built.clone();
             return crate::diffusion::search::builtin_advanced(

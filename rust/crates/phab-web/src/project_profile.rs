@@ -755,9 +755,8 @@ pub(crate) async fn profile<S: WebState>(
     let milestone_list = if has_milestones(state, project).await? {
         let mut milestones = visible_children(state, viewer, project, true).await?;
         // `setOrderVector(array('milestoneNumber', 'id'))`: the newest first.
-        milestones.sort_by_key(|milestone| {
-            std::cmp::Reverse((milestone.milestone_number, milestone.id))
-        });
+        milestones
+            .sort_by_key(|milestone| std::cmp::Reverse((milestone.milestone_number, milestone.id)));
         milestones
     } else {
         Vec::new()
@@ -1122,7 +1121,10 @@ pub(crate) async fn project_list_items<S: WebState>(
 }
 
 /// `getHasMilestones()`.
-pub(crate) async fn has_milestones<S: WebState>(state: &S, project: &Project) -> Result<bool, PageError> {
+pub(crate) async fn has_milestones<S: WebState>(
+    state: &S,
+    project: &Project,
+) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT hasMilestones FROM {} WHERE id = ?",
