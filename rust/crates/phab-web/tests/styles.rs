@@ -19807,17 +19807,35 @@ async fn project_creation_forms_leave_the_rest_to_php() {
                'PHID-PROJ-alpha', 1)",
         )
         .await;
-    let response = get(&test_db, "/project/edit/?milestone=1", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "milestone forms with a previous milestone"
-    );
+    assert_page_contains(
+        &test_db,
+        "/project/edit/?milestone=1",
+        &[
+            r#"<input type="hidden" name="milestone.previous[]" value="PHID-PROJ-sprint1" />"#,
+            "Previous Milestone",
+        ],
+    )
+    .await;
     // A milestone or a subproject as the parent.
-    let response = get(&test_db, "/project/edit/?parent=4", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "milestones as parents (PHP's dialogs)"
-    );
+    assert_page_contains(
+        &test_db,
+        "/project/edit/?parent=4",
+        &[
+            "<title>No Subprojects</title>",
+            "You can not add subprojects to this project.",
+            r#"href="/project/subprojects/4/""#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/project/edit/?milestone=PHID-PROJ-sprint1",
+        &[
+            "<title>No Milestones</title>",
+            r#"href="/project/subprojects/PHID-PROJ-sprint1/""#,
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 
