@@ -397,11 +397,20 @@ impl TitlePlan {
                     }
                     // The default title of `PhabricatorCustomField`, which
                     // the Bugzilla bug field keeps.
+                    // Mozilla's uplift request field and the auditors
+                    // field (which can't be disabled) have titles of their
+                    // own, or keep the default one.
                     "core:customfield"
-                        if primary
-                            .metadata_value("customfield:key")
-                            .and_then(Value::as_str)
-                            == Some("differential:bugzilla-bug-id") =>
+                        if matches!(
+                            primary
+                                .metadata_value("customfield:key")
+                                .and_then(Value::as_str),
+                            Some(
+                                "differential:bugzilla-bug-id"
+                                    | "differential:uplift-request"
+                                    | "phabricator:auditors"
+                            )
+                        ) =>
                     {
                         both()
                     }
@@ -676,8 +685,8 @@ pub(crate) async fn load<S: WebState>(
             return Err(unsupported());
         }
         let primary = story.primary_transaction().ok_or_else(unsupported)?;
-        let plan = TitlePlan::new(state.config(), &story.object, primary)
-            .ok_or_else(unsupported)?;
+        let plan =
+            TitlePlan::new(state.config(), &story.object, primary).ok_or_else(unsupported)?;
         let first = first_comment
             .get(&story.row.chronological_key)
             .copied()
@@ -1515,7 +1524,12 @@ mod tests {
             new,
             Value::Null,
         );
-        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         assert_eq!(plan.discarded, vec![primary.author_phid.clone()]);
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-alice00000000001", "alice", "/p/alice/", true),
@@ -1540,7 +1554,12 @@ mod tests {
             serde_json::json!("failed"),
             serde_json::json!({"harbormaster:buildablePHID": "PHID-HMBB-one000000000001"}),
         );
-        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
             handle("PHID-DREV-one000000000001", "D1: One", "/D1", false),
@@ -1565,7 +1584,12 @@ mod tests {
             serde_json::json!({"capability.name": "differential.default.view"}),
         );
         primary.old_value = serde_json::json!("admin");
-        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         assert_eq!(plan.discarded, Vec::<Phid>::new());
         let handles = StoryHandles::from_handles(HashMap::from([
             handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
@@ -1588,7 +1612,14 @@ mod tests {
         );
         // Other transactions of applications aren't ported.
         primary.transaction_type = "core:edit-policy".to_owned();
-        assert_eq!(TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary), None);
+        assert_eq!(
+            TitlePlan::new(
+                &phab_core::Config::default(),
+                &primary.object_phid,
+                &primary
+            ),
+            None
+        );
     }
 
     #[test]
@@ -1605,7 +1636,12 @@ mod tests {
             serde_json::json!({}),
         );
         primary.old_value = serde_json::json!("Old <b>");
-        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         let mut resources = Resources::new(0);
         let html = handles.render_title(&mut resources, &plan).unwrap();
         assert_eq!(metas(&html), vec![2, 3], "{html}");
@@ -1624,7 +1660,12 @@ mod tests {
             serde_json::json!({"edge:type": 41, "core.groupID": "x"}),
         );
         primary.old_value = serde_json::json!([]);
-        let plan = TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary).unwrap();
+        let plan = TitlePlan::new(
+            &phab_core::Config::default(),
+            &primary.object_phid,
+            &primary,
+        )
+        .unwrap();
         let mut resources = Resources::new(0);
         let html = handles.render_title(&mut resources, &plan).unwrap();
         assert_eq!(metas(&html), vec![2, 3, 4], "{html}");
@@ -1634,6 +1675,217 @@ mod tests {
         );
         // PHP reads the edge type from the first metadata value.
         primary.metadata = serde_json::json!({"core.groupID": "x", "edge:type": 41});
-        assert_eq!(TitlePlan::new(&phab_core::Config::default(), &primary.object_phid, &primary), None);
+        assert_eq!(
+            TitlePlan::new(
+                &phab_core::Config::default(),
+                &primary.object_phid,
+                &primary
+            ),
+            None
+        );
+    }
+
+    /// `wip/feed-tail-4`: the titles of commit stories beyond
+    /// `audit:commit`, revision author and repository changes, AI changes
+    /// and project icons and colors.
+    #[test]
+    fn commit_revision_and_project_titles_of_feed_tail_4() {
+        let handles = StoryHandles::from_handles(HashMap::from([
+            handle("PHID-USER-alice00000000001", "alice", "/p/alice/", true),
+            handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
+            handle("PHID-CMIT-abc000000000001", "R1:abc: Fix", "/R1:abc", false),
+            handle("PHID-DREV-one000000000001", "D1: One", "/D1", false),
+            handle("PHID-REPO-one000000000001", "R1 One", "/source/one/", false),
+            handle("PHID-PROJ-one000000000001", "One", "/tag/one/", false),
+        ]));
+        let config = phab_core::Config::default();
+        let render = |primary: &Transaction| {
+            let plan = TitlePlan::new(&config, &primary.object_phid, primary)?;
+            let mut resources = Resources::new(0);
+            Some((
+                plan.clone(),
+                handles.render_title(&mut resources, &plan).unwrap(),
+            ))
+        };
+        let commit = "PHID-CMIT-abc000000000001";
+
+        // A comment on a commit: the audit transaction's links thrown away,
+        // then the core title's.
+        let (plan, html) = render(&transaction(
+            commit,
+            "core:comment",
+            Value::Null,
+            Value::Null,
+        ))
+        .unwrap();
+        assert_eq!(plan.discarded.len(), 2);
+        assert_eq!(metas(&html), vec![2, 3], "{html}");
+        assert!(
+            html.contains("</a> added a comment to <a href=\"/R1:abc\""),
+            "{html}"
+        );
+        let (_, html) = render(&transaction(
+            commit,
+            "diffusion.commit.concern",
+            Value::Bool(true),
+            Value::Null,
+        ))
+        .unwrap();
+        assert!(html.contains("</a> raised a concern with <a"), "{html}");
+        // Auditors: untranslated formats with counts, the list inline.
+        let mut auditors = transaction(
+            commit,
+            "diffusion.commit.auditors",
+            serde_json::json!({"PHID-USER-alice00000000001": "audit-required"}),
+            Value::Null,
+        );
+        auditors.old_value = serde_json::json!([]);
+        let (plan, html) = render(&auditors).unwrap();
+        assert!(plan.list_views);
+        assert_eq!(metas(&html), vec![2, 3, 4], "{html}");
+        assert!(
+            html.contains(concat!(
+                r#"</a> added 1 auditor(s) for <a href="/R1:abc" class="phui-handle" "#,
+                r#"data-sigil="hovercard" data-meta="0_3">R1:abc: Fix</a>: <span class="">"#
+            )),
+            "{html}"
+        );
+        // The legacy inline type uses the links it rendered.
+        let (plan, _) = render(&transaction(
+            commit,
+            "audit:inline",
+            Value::Null,
+            Value::Null,
+        ))
+        .unwrap();
+        assert!(plan.discarded.is_empty());
+        // Auditor values PHP's `array_diff_key()` refuses are PHP's.
+        auditors.old_value = Value::Null;
+        assert!(render(&auditors).is_none());
+
+        // A foist: the new author as a plain link, after the discarded
+        // links and the title's own.
+        let mut author = transaction(
+            "PHID-DREV-one000000000001",
+            "differential.revision.author",
+            serde_json::json!("PHID-USER-alice00000000001"),
+            Value::Null,
+        );
+        author.old_value = serde_json::json!("PHID-USER-bob000000000001");
+        let (plan, html) = render(&author).unwrap();
+        assert_eq!(plan.plain, vec![Phid::new("PHID-USER-alice00000000001")]);
+        assert_eq!(metas(&html), vec![2, 3], "{html}");
+        assert!(
+            html.ends_with(
+                r#"</a> upon <a href="/p/alice/" class="phui-handle phui-link-person">alice</a>."#
+            ),
+            "{html}"
+        );
+        // A commandeer shows the old author; an author which isn't a user
+        // is PHP's.
+        author.author_phid = Phid::new("PHID-USER-alice00000000001");
+        let (plan, html) = render(&author).unwrap();
+        assert_eq!(plan.plain, vec![Phid::new("PHID-USER-bob000000000001")]);
+        assert!(html.contains("</a> commandeered <a"), "{html}");
+        author.old_value = Value::Null;
+        assert!(render(&author).is_none());
+
+        let mut repository = transaction(
+            "PHID-DREV-one000000000001",
+            "differential.revision.repository",
+            serde_json::json!("PHID-REPO-one000000000001"),
+            Value::Null,
+        );
+        let (_, html) = render(&repository).unwrap();
+        assert!(
+            html.ends_with(r#"</a> to <a href="/source/one/" class="phui-handle">R1 One</a>."#),
+            "{html}"
+        );
+        repository.new_value = serde_json::json!("PHID-DIFF-1");
+        assert!(render(&repository).is_none());
+
+        let (_, html) = render(&transaction(
+            "PHID-DREV-one000000000001",
+            "mozilla.ai-change.request",
+            serde_json::json!({"kind": "merge-conflict"}),
+            Value::Null,
+        ))
+        .unwrap();
+        assert!(
+            html.contains("</a> requested approval of an AI merge conflict resolution in <a"),
+            "{html}"
+        );
+        assert!(
+            render(&transaction(
+                "PHID-DREV-one000000000001",
+                "mozilla.ai-change.request",
+                serde_json::json!("merge-conflict"),
+                Value::Null,
+            ))
+            .is_none()
+        );
+
+        // Mozilla's uplift request and the auditors field, after the
+        // discarded links; other fields are PHP's.
+        for (key, words) in [
+            (
+                "differential:uplift-request",
+                "</a> updated the uplift request field for <a",
+            ),
+            ("phabricator:auditors", "</a> updated <a"),
+        ] {
+            let (plan, html) = render(&transaction(
+                "PHID-DREV-one000000000001",
+                "core:customfield",
+                serde_json::json!("x"),
+                serde_json::json!({"customfield:key": key}),
+            ))
+            .unwrap();
+            assert_eq!(plan.discarded.len(), 2);
+            assert!(html.contains(words), "{html}");
+        }
+        assert!(
+            render(&transaction(
+                "PHID-DREV-one000000000001",
+                "core:customfield",
+                serde_json::json!("x"),
+                serde_json::json!({"customfield:key": "std:differential:other"}),
+            ))
+            .is_none()
+        );
+
+        // Icons by `projects.icons`' label, colors by their shade's name.
+        let project = "PHID-PROJ-one000000000001";
+        let (_, html) = render(&transaction(
+            project,
+            "project:icon",
+            serde_json::json!("tag"),
+            Value::Null,
+        ))
+        .unwrap();
+        assert!(
+            html.ends_with(r#"</a> to <span class="phui-timeline-value">Tag</span>."#),
+            "{html}"
+        );
+        let (_, html) = render(&transaction(
+            project,
+            "project:color",
+            serde_json::json!("green"),
+            Value::Null,
+        ))
+        .unwrap();
+        assert!(
+            html.ends_with(r#"</a> to <span class="phui-timeline-value">Green</span>."#),
+            "{html}"
+        );
+        assert!(
+            render(&transaction(
+                project,
+                "project:icon",
+                Value::Null,
+                Value::Null
+            ))
+            .is_none()
+        );
     }
 }

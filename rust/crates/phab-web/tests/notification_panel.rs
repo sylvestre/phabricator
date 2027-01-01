@@ -281,7 +281,7 @@ async fn the_panel_renders_like_php() {
         d1_7 = d1("2_7"),
         icon8 = icon("2_8"),
     );
-    assert_eq!(answer["payload"]["content"], json!(content));
+    assert_eq!(answer["payload"]["content"], json!(&content));
     assert_eq!(answer["payload"]["number"], json!(1));
     let bob_spec = json!({"hovercardSpec": {"objectPHID": "PHID-USER-bob"}});
     let d1_spec = json!({"hovercardSpec": {"objectPHID": "PHID-DREV-one"}});
@@ -307,9 +307,34 @@ async fn the_panel_renders_like_php() {
             .is_some_and(|list| !list.is_empty())
     );
 
-    // Not an Ajax request.
-    let response = post(&test_db, "/notification/panel/", &[]).await;
-    assert!(fallback(&response).is_some());
+    // `wip/feed-tail-4`: opened as a page (not an Ajax request), the same
+    // answer, numbered from the first metadata block; Quicksand's is PHP's.
+    let response = send(
+        &test_db,
+        Request::get("/notification/panel/")
+            .header(header::COOKIE, ALICE)
+            .header(header::HOST, "phabricator.test")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let body = text(response).await;
+    let page: Value = serde_json::from_str(body.strip_prefix("for (;;);").unwrap()).unwrap();
+    assert_eq!(
+        page["payload"]["content"],
+        json!(content.replace("data-meta=\"2_", "data-meta=\"0_"))
+    );
+    let response = post(
+        &test_db,
+        "/notification/panel/",
+        &[("__ajax__", "true"), ("__quicksand__", "true")],
+    )
+    .await;
+    assert_eq!(
+        fallback(&response),
+        Some("the notification panel as a page")
+    );
 
     // A comment which may render a mention.
     test_db
@@ -373,6 +398,65 @@ async fn the_panel_renders_like_php() {
         fallback(&response),
         Some("phantom notifications PHP discards")
     );
+    test_db.drop_databases().await;
+}
+
+/// `wip/feed-tail-4`: unread notifications about commits and projects,
+/// whose handles are complete when the viewer can see them; PHP marks the
+/// others read (a write left to it).
+#[tokio::test]
+async fn unread_commit_and_project_notifications() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug, spacePHID) VALUES \
+             (91, 'Open', 'PHID-PROJ-open', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'c', 0, 'k091', '{}', 'default', 'open', NULL), \
+             (92, 'Closed', 'PHID-PROJ-closed', 'x', 1, 1, '0', 'no-one', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'd', 0, 'k092', '{}', 'default', 'closed', \
+               NULL)",
+        )
+        .await;
+    add_story(
+        &test_db,
+        7,
+        "PHID-DREV-one",
+        "differential.revision.accept",
+        false,
+    )
+    .await;
+    let notify = |object: &str, id: u64| {
+        format!(
+            "INSERT INTO `{{ns}}_feed`.feed_storynotification (userPHID, primaryObjectPHID, \
+               chronologicalKey, hasViewed) VALUES ('PHID-USER-alice', '{object}', {}, 0); \
+             UPDATE `{{ns}}_user`.user_cache SET cacheData = cacheData + 1",
+            chronological_key(id)
+        )
+    };
+    test_db.execute(&notify("PHID-PROJ-open", 7)).await;
+    let response = panel(&test_db).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+
+    for object in ["PHID-PROJ-closed", "PHID-CMIT-gone"] {
+        test_db.execute(&notify(object, 8)).await;
+        let response = panel(&test_db).await;
+        assert_eq!(
+            fallback(&response),
+            Some("phantom notifications PHP discards"),
+            "{object}"
+        );
+        test_db
+            .execute(&format!(
+                "DELETE FROM `{{ns}}_feed`.feed_storynotification WHERE chronologicalKey = {}",
+                chronological_key(8)
+            ))
+            .await;
+    }
     test_db.drop_databases().await;
 }
 

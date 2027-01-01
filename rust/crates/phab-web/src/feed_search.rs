@@ -214,7 +214,8 @@ async fn render_feed<S: WebState>(
                     _ => {}
                 }
             }
-            if let Some(last) = controls.last_mut() {
+            // `$user->isLoggedIn()`: visitors get no "Save Query".
+            if let Some(last) = controls.last_mut().filter(|_| !viewer.is_anonymous()) {
                 *last = crate::search_form::save_query_button(&saved_key);
             }
         }

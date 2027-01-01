@@ -8702,11 +8702,21 @@ async fn commit_and_application_stories_render_in_the_feed() {
         "the identity's link is thrown away: {page}"
     );
 
-    // Audit actions aren't ported.
+    // `wip/feed-tail-4`: audit actions render (their titles reuse the
+    // links `getTitleForFeed()` rendered first); actions PHP doesn't know
+    // aren't ported.
     test_db
         .execute(
             "UPDATE `{ns}_audit`.audit_transaction SET transactionType = 'audit:action', \
              newValue = '\"accept\"' WHERE phid = 'PHID-XACT-CMIT-merge'",
+        )
+        .await;
+    let page = text(get(&test_db, "/feed/", Some(ALICE)).await).await;
+    assert!(page.contains("</a> accepted <a"), "{page}");
+    test_db
+        .execute(
+            "UPDATE `{ns}_audit`.audit_transaction SET newValue = '\"bogus\"' \
+             WHERE phid = 'PHID-XACT-CMIT-merge'",
         )
         .await;
     let response = get(&test_db, "/feed/", Some(ALICE)).await;
@@ -20327,4 +20337,33 @@ async fn the_daemon_list_renders_in_the_phabricator_style() {
     let page = text(response).await;
     assert!(!page.contains("PhabricatorTriggerDaemon"), "{page}");
     test_db.drop_databases().await;
+}
+
+/// `wip/feed-tail-4`: a logged-out visitor's feed query of "their"
+/// projects (`withMemberPHIDs(array(null))`: none), which shows every
+/// story the visitor can see, as PHP's "Advanced Search"; visitors' feed
+/// queries have no "Save Query" (`$user->isLoggedIn()`).
+#[tokio::test]
+async fn visitors_feeds_of_their_projects_show_every_story() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for path in [
+        "/feed/?viewerProjects=self",
+        "/feed/?userPHIDs=PHID-USER-smtgbo5evsea6efnaz7m",
+    ] {
+        let page = ok_text(get_logged_out(&test_db, path, None).await).await;
+        assert!(
+            page.contains("<title>Query: Advanced Search</title>"),
+            "{page}"
+        );
+        assert!(!page.contains("Save Query"), "{page}");
+    }
 }

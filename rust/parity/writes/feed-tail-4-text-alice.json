@@ -1,0 +1,676 @@
+[
+ {
+  "name": "feed.query as text after a comment on a commit",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0001000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-CMIT-paritygit0000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-XCMT-ft4c00010001000000', 1, 'core:comment', 'null', 'null', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"6bero7bsvhx25i6ocarq3pggjf2cvond\"}', 1830000001, 1830000001)",
+   "INSERT INTO phabricator_audit.audit_transaction_comment (phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, commitPHID, pathID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, legacyCommentID, attributes) VALUES ('PHID-XCMT-ft4c00010001000000', 'PHID-XACT-CMIT-ft4a0001000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', '1', 'Looks fine to me.', '{\"source\":\"conduit\",\"params\":[]}', '0', '1830000001', '1830000001', NULL, NULL, '0', '0', '0', NULL, '0', NULL, NULL, '[]')",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000001', 7859790155974967297, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000001\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0001000100\": \"PHID-XACT-CMIT-ft4a0001000100\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000001, 1830000001)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000001', 7859790155974967297)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790155974967297)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a comment on a commit",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0001000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-CMIT-paritygit0000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-XCMT-ft4c00010001000000', 1, 'core:comment', 'null', 'null', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"6bero7bsvhx25i6ocarq3pggjf2cvond\"}', 1830000001, 1830000001)",
+   "INSERT INTO phabricator_audit.audit_transaction_comment (phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, commitPHID, pathID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, legacyCommentID, attributes) VALUES ('PHID-XCMT-ft4c00010001000000', 'PHID-XACT-CMIT-ft4a0001000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', '1', 'Looks fine to me.', '{\"source\":\"conduit\",\"params\":[]}', '0', '1830000001', '1830000001', NULL, NULL, '0', '0', '0', NULL, '0', NULL, NULL, '[]')",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000001', 7859790155974967297, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000001\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0001000100\": \"PHID-XACT-CMIT-ft4a0001000100\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000001, 1830000001)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000001', 7859790155974967297)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790155974967297)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a project's new icon",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0002000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'project:icon', '\"project\"', '\"tag\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"7gb4fcrdk63v3etolezezrky7zbwemrr\"}', 1830000002, 1830000002)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000002', 7859790160269934594, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0002000100\": \"PHID-XACT-PROJ-ft4a0002000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000002, 1830000002)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790160269934594)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790160269934594)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a project's new icon",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0002000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'project:icon', '\"project\"', '\"tag\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"7gb4fcrdk63v3etolezezrky7zbwemrr\"}', 1830000002, 1830000002)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000002', 7859790160269934594, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0002000100\": \"PHID-XACT-PROJ-ft4a0002000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000002, 1830000002)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790160269934594)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790160269934594)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a project's new color",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0003000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'project:color', '\"blue\"', '\"green\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"abarpeugroh3daqypclizq56gqj6di27\"}', 1830000003, 1830000003)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000003', 7859790164564901891, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0003000100\": \"PHID-XACT-PROJ-ft4a0003000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000003, 1830000003)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790164564901891)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790164564901891)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a project's new color",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0003000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'project:color', '\"blue\"', '\"green\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"abarpeugroh3daqypclizq56gqj6di27\"}', 1830000003, 1830000003)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000003', 7859790164564901891, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0003000100\": \"PHID-XACT-PROJ-ft4a0003000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000003, 1830000003)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790164564901891)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790164564901891)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a new member",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0004000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[]', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":13,\"core.groupID\":\"f4fzhiocktxdwpjnhsiuftuc2w6jtfzq\"}', 1830000004, 1830000004)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000004', 7859790168859869188, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0004000100\": \"PHID-XACT-PROJ-ft4a0004000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000004, 1830000004)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790168859869188)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790168859869188)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a new member",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0004000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[]', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":13,\"core.groupID\":\"f4fzhiocktxdwpjnhsiuftuc2w6jtfzq\"}', 1830000004, 1830000004)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000004', 7859790168859869188, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0004000100\": \"PHID-XACT-PROJ-ft4a0004000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000004, 1830000004)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790168859869188)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790168859869188)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a member removed",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0005000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '[]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":13,\"core.groupID\":\"dybrrdhw6arwtdeebrluozgcb4xcs22y\"}', 1830000005, 1830000005)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000005', 7859790173154836485, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0005000100\": \"PHID-XACT-PROJ-ft4a0005000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000005, 1830000005)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790173154836485)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790173154836485)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a member removed",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0005000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '[]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":13,\"core.groupID\":\"dybrrdhw6arwtdeebrluozgcb4xcs22y\"}', 1830000005, 1830000005)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000005', 7859790173154836485, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0005000100\": \"PHID-XACT-PROJ-ft4a0005000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000005, 1830000005)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790173154836485)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790173154836485)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after an accepted commit",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0006000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000002', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.accept', 'false', 'true', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"dwb7i72wntlfynxcoxga3st2m4ia4vg3\"}', 1830000006, 1830000006)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000006', 7859790177449803782, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000002\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0006000100\": \"PHID-XACT-CMIT-ft4a0006000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000006, 1830000006)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000002', 7859790177449803782)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790177449803782)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after an accepted commit",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0006000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000002', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.accept', 'false', 'true', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"dwb7i72wntlfynxcoxga3st2m4ia4vg3\"}', 1830000006, 1830000006)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000006', 7859790177449803782, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000002\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0006000100\": \"PHID-XACT-CMIT-ft4a0006000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000006, 1830000006)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000002', 7859790177449803782)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790177449803782)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a commit's new auditor",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0007000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000002', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.auditors', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"accepted\"}', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"accepted\",\"PHID-USER-smtgbo5evsea6efnaz7m\":\"requested\"}', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"yi7v4e4smnbb4apcm24tjjgh6fai3ytx\"}', 1830000007, 1830000007)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000007', 7859790181744771079, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000002\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0007000100\": \"PHID-XACT-CMIT-ft4a0007000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000007, 1830000007)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000002', 7859790181744771079)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790181744771079)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-CMIT-paritygit0000002', 7859790181744771079, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a commit's new auditor",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0007000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000002', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.auditors', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"accepted\"}', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"accepted\",\"PHID-USER-smtgbo5evsea6efnaz7m\":\"requested\"}', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"yi7v4e4smnbb4apcm24tjjgh6fai3ytx\"}', 1830000007, 1830000007)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000007', 7859790181744771079, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000002\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0007000100\": \"PHID-XACT-CMIT-ft4a0007000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000007, 1830000007)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000002', 7859790181744771079)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790181744771079)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-CMIT-paritygit0000002', 7859790181744771079, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a concern raised with a comment",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0008000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.concern', 'false', 'true', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"sute2gkn4zft2xxg7gv64hdktcirhhc7\"}', 1830000008, 1830000008)",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0008000200', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-XCMT-ft4c00080002000000', 1, 'core:comment', 'null', 'null', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"sute2gkn4zft2xxg7gv64hdktcirhhc7\"}', 1830000008, 1830000008)",
+   "INSERT INTO phabricator_audit.audit_transaction_comment (phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, commitPHID, pathID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, legacyCommentID, attributes) VALUES ('PHID-XCMT-ft4c00080002000000', 'PHID-XACT-CMIT-ft4a0008000200', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', '1', 'This breaks the build.', '{\"source\":\"conduit\",\"params\":[]}', '0', '1830000008', '1830000008', NULL, NULL, '0', '0', '0', NULL, '0', NULL, NULL, '[]')",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0008000300', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.state', '\"none\"', '\"concern-raised\"', '{\"source\":\"conduit\",\"params\":[]}', '[]', 1830000008, 1830000008)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000008', 7859790186039738376, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000003\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0008000100\": \"PHID-XACT-CMIT-ft4a0008000100\", \"PHID-XACT-CMIT-ft4a0008000200\": \"PHID-XACT-CMIT-ft4a0008000200\", \"PHID-XACT-CMIT-ft4a0008000300\": \"PHID-XACT-CMIT-ft4a0008000300\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000008, 1830000008)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000003', 7859790186039738376)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790186039738376)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a concern raised with a comment",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0008000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.concern', 'false', 'true', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"sute2gkn4zft2xxg7gv64hdktcirhhc7\"}', 1830000008, 1830000008)",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0008000200', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-XCMT-ft4c00080002000000', 1, 'core:comment', 'null', 'null', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"sute2gkn4zft2xxg7gv64hdktcirhhc7\"}', 1830000008, 1830000008)",
+   "INSERT INTO phabricator_audit.audit_transaction_comment (phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, commitPHID, pathID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, legacyCommentID, attributes) VALUES ('PHID-XCMT-ft4c00080002000000', 'PHID-XACT-CMIT-ft4a0008000200', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', '1', 'This breaks the build.', '{\"source\":\"conduit\",\"params\":[]}', '0', '1830000008', '1830000008', NULL, NULL, '0', '0', '0', NULL, '0', NULL, NULL, '[]')",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0008000300', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.state', '\"none\"', '\"concern-raised\"', '{\"source\":\"conduit\",\"params\":[]}', '[]', 1830000008, 1830000008)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000008', 7859790186039738376, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000003\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0008000100\": \"PHID-XACT-CMIT-ft4a0008000100\", \"PHID-XACT-CMIT-ft4a0008000200\": \"PHID-XACT-CMIT-ft4a0008000200\", \"PHID-XACT-CMIT-ft4a0008000300\": \"PHID-XACT-CMIT-ft4a0008000300\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000008, 1830000008)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000003', 7859790186039738376)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790186039738376)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a commit's new subscriber",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0009000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:subscribers', '[\"PHID-USER-p2ejxxxls4jnndhjs4qb\"]', '[\"PHID-USER-p2ejxxxls4jnndhjs4qb\",\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"ykxaplkqrg2cul7jikvahe5fbptboibt\"}', 1830000009, 1830000009)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000009', 7859790190334705673, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000003\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0009000100\": \"PHID-XACT-CMIT-ft4a0009000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000009, 1830000009)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000003', 7859790190334705673)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790190334705673)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-CMIT-paritygit0000003', 7859790190334705673, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a commit's new subscriber",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0009000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:subscribers', '[\"PHID-USER-p2ejxxxls4jnndhjs4qb\"]', '[\"PHID-USER-p2ejxxxls4jnndhjs4qb\",\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"ykxaplkqrg2cul7jikvahe5fbptboibt\"}', 1830000009, 1830000009)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000009', 7859790190334705673, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000003\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0009000100\": \"PHID-XACT-CMIT-ft4a0009000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000009, 1830000009)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000003', 7859790190334705673)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790190334705673)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-CMIT-paritygit0000003', 7859790190334705673, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a commit's new tag",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0010000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[]', '[\"PHID-PROJ-cvurjiwfvh756mv2vhvi\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":41,\"core.groupID\":\"tcc54mr6dzhx6xdhazyev3sz4y5iedoq\"}', 1830000010, 1830000010)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000010', 7859790194629672970, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000003\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0010000100\": \"PHID-XACT-CMIT-ft4a0010000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000010, 1830000010)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000003', 7859790194629672970)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790194629672970)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a commit's new tag",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0010000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[]', '[\"PHID-PROJ-cvurjiwfvh756mv2vhvi\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":41,\"core.groupID\":\"tcc54mr6dzhx6xdhazyev3sz4y5iedoq\"}', 1830000010, 1830000010)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000010', 7859790194629672970, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000003\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0010000100\": \"PHID-XACT-CMIT-ft4a0010000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000010, 1830000010)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000003', 7859790194629672970)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790194629672970)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a revision's new repository",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0011000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-pw4eh5zhfr66pkgngvgf', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'differential.revision.repository', 'null', '\"PHID-REPO-paritygit000000\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"2332dz6akzahqenkzscjfc2le53iueub\"}', 1830000011, 1830000011)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000011', 7859790198924640267, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-pw4eh5zhfr66pkgngvgf\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0011000100\": \"PHID-XACT-DREV-ft4a0011000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000011, 1830000011)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-pw4eh5zhfr66pkgngvgf', 7859790198924640267)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790198924640267)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a revision's new repository",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0011000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-pw4eh5zhfr66pkgngvgf', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'differential.revision.repository', 'null', '\"PHID-REPO-paritygit000000\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"2332dz6akzahqenkzscjfc2le53iueub\"}', 1830000011, 1830000011)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000011', 7859790198924640267, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-pw4eh5zhfr66pkgngvgf\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0011000100\": \"PHID-XACT-DREV-ft4a0011000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000011, 1830000011)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-pw4eh5zhfr66pkgngvgf', 7859790198924640267)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790198924640267)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a revision's new author",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0012000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-2sj7m2nfbseplup7mu2m', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'differential.revision.author', '\"PHID-USER-gjsswwcaxvzc2p3qhkkk\"', '\"PHID-USER-smtgbo5evsea6efnaz7m\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"ks2guyrauxfhxdsgjx3zl4mh3l2fq7i3\"}', 1830000012, 1830000012)",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0012000200', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-2sj7m2nfbseplup7mu2m', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'differential.revision.reviewers', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"rejected\",\"PHID-USER-smtgbo5evsea6efnaz7m\":\"added\"}', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"rejected\",\"PHID-USER-gjsswwcaxvzc2p3qhkkk\":\"added\"}', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"ks2guyrauxfhxdsgjx3zl4mh3l2fq7i3\"}', 1830000012, 1830000012)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000012', 7859790203219607564, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-2sj7m2nfbseplup7mu2m\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0012000100\": \"PHID-XACT-DREV-ft4a0012000100\", \"PHID-XACT-DREV-ft4a0012000200\": \"PHID-XACT-DREV-ft4a0012000200\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000012, 1830000012)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-2sj7m2nfbseplup7mu2m', 7859790203219607564)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790203219607564)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-2sj7m2nfbseplup7mu2m', 7859790203219607564, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a revision's new author",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0012000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-2sj7m2nfbseplup7mu2m', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'differential.revision.author', '\"PHID-USER-gjsswwcaxvzc2p3qhkkk\"', '\"PHID-USER-smtgbo5evsea6efnaz7m\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"ks2guyrauxfhxdsgjx3zl4mh3l2fq7i3\"}', 1830000012, 1830000012)",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0012000200', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-2sj7m2nfbseplup7mu2m', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'differential.revision.reviewers', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"rejected\",\"PHID-USER-smtgbo5evsea6efnaz7m\":\"added\"}', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"rejected\",\"PHID-USER-gjsswwcaxvzc2p3qhkkk\":\"added\"}', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"ks2guyrauxfhxdsgjx3zl4mh3l2fq7i3\"}', 1830000012, 1830000012)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000012', 7859790203219607564, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-2sj7m2nfbseplup7mu2m\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0012000100\": \"PHID-XACT-DREV-ft4a0012000100\", \"PHID-XACT-DREV-ft4a0012000200\": \"PHID-XACT-DREV-ft4a0012000200\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000012, 1830000012)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-2sj7m2nfbseplup7mu2m', 7859790203219607564)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790203219607564)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-2sj7m2nfbseplup7mu2m', 7859790203219607564, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after an AI change requested",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0013000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'mozilla.ai-change.request', 'null', '{\"kind\":\"requested-edit\",\"changeDiffID\":952,\"changeDiffPHID\":\"PHID-DIFF-xuytaw24guqqaarvobsl\",\"baseDiffID\":940,\"summary\":null,\"confidence\":null,\"details\":null}', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"rvoo2vbr7owv5seakl7sigpbr3xhfok7\"}', 1830000013, 1830000013)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000013', 7859790207514574861, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0013000100\": \"PHID-XACT-DREV-ft4a0013000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000013, 1830000013)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790207514574861)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790207514574861)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 7859790207514574861, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after an AI change requested",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0013000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'mozilla.ai-change.request', 'null', '{\"kind\":\"requested-edit\",\"changeDiffID\":952,\"changeDiffPHID\":\"PHID-DIFF-xuytaw24guqqaarvobsl\",\"baseDiffID\":940,\"summary\":null,\"confidence\":null,\"details\":null}', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"rvoo2vbr7owv5seakl7sigpbr3xhfok7\"}', 1830000013, 1830000013)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000013', 7859790207514574861, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0013000100\": \"PHID-XACT-DREV-ft4a0013000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000013, 1830000013)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790207514574861)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790207514574861)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 7859790207514574861, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after an AI change approved",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0014000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'mozilla.ai-change.approve', 'null', '952', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"hhtqyauawb2oxjpjq4sz56vkspu42dl4\"}', 1830000014, 1830000014)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000014', 7859790211809542158, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0014000100\": \"PHID-XACT-DREV-ft4a0014000100\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000014, 1830000014)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790211809542158)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790211809542158)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after an AI change approved",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0014000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'mozilla.ai-change.approve', 'null', '952', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"hhtqyauawb2oxjpjq4sz56vkspu42dl4\"}', 1830000014, 1830000014)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000014', 7859790211809542158, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0014000100\": \"PHID-XACT-DREV-ft4a0014000100\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000014, 1830000014)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790211809542158)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790211809542158)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a new parent revision",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0015000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[]', '[\"PHID-DREV-paritypublic00\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":5,\"core.groupID\":\"6mnp6kpos27rpbpnskh2axfxhjqnne44\"}', 1830000015, 1830000015)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000015', 7859790216104509455, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0015000100\": \"PHID-XACT-DREV-ft4a0015000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000015, 1830000015)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790216104509455)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790216104509455)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a new parent revision",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0015000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[]', '[\"PHID-DREV-paritypublic00\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":5,\"core.groupID\":\"6mnp6kpos27rpbpnskh2axfxhjqnne44\"}', 1830000015, 1830000015)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000015', 7859790216104509455, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0015000100\": \"PHID-XACT-DREV-ft4a0015000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000015, 1830000015)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790216104509455)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790216104509455)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a revision's auditors field",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0016000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:customfield', '\"[]\"', '\"[\\\\\"PHID-USER-smtgbo5evsea6efnaz7m\\\\\"]\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"customfield:key\":\"phabricator:auditors\",\"core.groupID\":\"gxut3n3caulxagxgb4vhhwsmrdcoj3ox\"}', 1830000016, 1830000016)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000016', 7859790220399476752, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0016000100\": \"PHID-XACT-DREV-ft4a0016000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000016, 1830000016)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790220399476752)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790220399476752)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 7859790220399476752, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a revision's auditors field",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0016000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:customfield', '\"[]\"', '\"[\\\\\"PHID-USER-smtgbo5evsea6efnaz7m\\\\\"]\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"customfield:key\":\"phabricator:auditors\",\"core.groupID\":\"gxut3n3caulxagxgb4vhhwsmrdcoj3ox\"}', 1830000016, 1830000016)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000016', 7859790220399476752, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0016000100\": \"PHID-XACT-DREV-ft4a0016000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000016, 1830000016)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790220399476752)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790220399476752)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 7859790220399476752, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after an uplift request",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0017000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:customfield', '\"[]\"', '\"{\\\\\"User impact if declined\\\\\":\\\\\"Crashes on empty names\\\\\",\\\\\"Code covered by automated testing\\\\\":true,\\\\\"Risk\\\\\":\\\\\"low\\\\\\\\\\\\/none\\\\\"}\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"customfield:key\":\"differential:uplift-request\",\"core.groupID\":\"2yyla2ntre3ojqzz7xqejeoqgrnodqul\"}', 1830000017, 1830000017)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000017', 7859790224694444049, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0017000100\": \"PHID-XACT-DREV-ft4a0017000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000017, 1830000017)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790224694444049)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790224694444049)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 7859790224694444049, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after an uplift request",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0017000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:customfield', '\"[]\"', '\"{\\\\\"User impact if declined\\\\\":\\\\\"Crashes on empty names\\\\\",\\\\\"Code covered by automated testing\\\\\":true,\\\\\"Risk\\\\\":\\\\\"low\\\\\\\\\\\\/none\\\\\"}\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"customfield:key\":\"differential:uplift-request\",\"core.groupID\":\"2yyla2ntre3ojqzz7xqejeoqgrnodqul\"}', 1830000017, 1830000017)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000017', 7859790224694444049, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0017000100\": \"PHID-XACT-DREV-ft4a0017000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000017, 1830000017)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790224694444049)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790224694444049)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 7859790224694444049, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a new watcher",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0018000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:edge', '[]', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"web\",\"params\":[]}', '{\"edge:type\":47,\"core.groupID\":\"5q3klr7bw3szxtdn7uraycdtgk6ahyk7\"}', 1830000018, 1830000018)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000018', 7859790228989411346, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0018000100\": \"PHID-XACT-PROJ-ft4a0018000100\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000018, 1830000018)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790228989411346)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790228989411346)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a new watcher",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0018000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:edge', '[]', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"web\",\"params\":[]}', '{\"edge:type\":47,\"core.groupID\":\"5q3klr7bw3szxtdn7uraycdtgk6ahyk7\"}', 1830000018, 1830000018)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000018', 7859790228989411346, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0018000100\": \"PHID-XACT-PROJ-ft4a0018000100\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000018, 1830000018)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790228989411346)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790228989411346)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after every story",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 30
+  },
+  "sql": [
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0001000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-CMIT-paritygit0000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-XCMT-ft4c00010001000000', 1, 'core:comment', 'null', 'null', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"6bero7bsvhx25i6ocarq3pggjf2cvond\"}', 1830000001, 1830000001)",
+   "INSERT INTO phabricator_audit.audit_transaction_comment (phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, commitPHID, pathID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, legacyCommentID, attributes) VALUES ('PHID-XCMT-ft4c00010001000000', 'PHID-XACT-CMIT-ft4a0001000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', '1', 'Looks fine to me.', '{\"source\":\"conduit\",\"params\":[]}', '0', '1830000001', '1830000001', NULL, NULL, '0', '0', '0', NULL, '0', NULL, NULL, '[]')",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000001', 7859790155974967297, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000001\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0001000100\": \"PHID-XACT-CMIT-ft4a0001000100\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000001, 1830000001)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000001', 7859790155974967297)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790155974967297)",
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0002000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'project:icon', '\"project\"', '\"tag\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"7gb4fcrdk63v3etolezezrky7zbwemrr\"}', 1830000002, 1830000002)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000002', 7859790160269934594, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0002000100\": \"PHID-XACT-PROJ-ft4a0002000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000002, 1830000002)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790160269934594)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790160269934594)",
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0003000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'project:color', '\"blue\"', '\"green\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"abarpeugroh3daqypclizq56gqj6di27\"}', 1830000003, 1830000003)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000003', 7859790164564901891, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0003000100\": \"PHID-XACT-PROJ-ft4a0003000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000003, 1830000003)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790164564901891)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790164564901891)",
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0004000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[]', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":13,\"core.groupID\":\"f4fzhiocktxdwpjnhsiuftuc2w6jtfzq\"}', 1830000004, 1830000004)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000004', 7859790168859869188, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0004000100\": \"PHID-XACT-PROJ-ft4a0004000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000004, 1830000004)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790168859869188)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790168859869188)",
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0005000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '[]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":13,\"core.groupID\":\"dybrrdhw6arwtdeebrluozgcb4xcs22y\"}', 1830000005, 1830000005)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000005', 7859790173154836485, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0005000100\": \"PHID-XACT-PROJ-ft4a0005000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000005, 1830000005)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790173154836485)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790173154836485)",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0006000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000002', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.accept', 'false', 'true', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"dwb7i72wntlfynxcoxga3st2m4ia4vg3\"}', 1830000006, 1830000006)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000006', 7859790177449803782, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000002\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0006000100\": \"PHID-XACT-CMIT-ft4a0006000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000006, 1830000006)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000002', 7859790177449803782)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790177449803782)",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0007000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000002', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.auditors', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"accepted\"}', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"accepted\",\"PHID-USER-smtgbo5evsea6efnaz7m\":\"requested\"}', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"yi7v4e4smnbb4apcm24tjjgh6fai3ytx\"}', 1830000007, 1830000007)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000007', 7859790181744771079, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000002\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0007000100\": \"PHID-XACT-CMIT-ft4a0007000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000007, 1830000007)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000002', 7859790181744771079)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790181744771079)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-CMIT-paritygit0000002', 7859790181744771079, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0008000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.concern', 'false', 'true', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"sute2gkn4zft2xxg7gv64hdktcirhhc7\"}', 1830000008, 1830000008)",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0008000200', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-XCMT-ft4c00080002000000', 1, 'core:comment', 'null', 'null', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"sute2gkn4zft2xxg7gv64hdktcirhhc7\"}', 1830000008, 1830000008)",
+   "INSERT INTO phabricator_audit.audit_transaction_comment (phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, commitPHID, pathID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, legacyCommentID, attributes) VALUES ('PHID-XCMT-ft4c00080002000000', 'PHID-XACT-CMIT-ft4a0008000200', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', '1', 'This breaks the build.', '{\"source\":\"conduit\",\"params\":[]}', '0', '1830000008', '1830000008', NULL, NULL, '0', '0', '0', NULL, '0', NULL, NULL, '[]')",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0008000300', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'diffusion.commit.state', '\"none\"', '\"concern-raised\"', '{\"source\":\"conduit\",\"params\":[]}', '[]', 1830000008, 1830000008)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000008', 7859790186039738376, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000003\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0008000100\": \"PHID-XACT-CMIT-ft4a0008000100\", \"PHID-XACT-CMIT-ft4a0008000200\": \"PHID-XACT-CMIT-ft4a0008000200\", \"PHID-XACT-CMIT-ft4a0008000300\": \"PHID-XACT-CMIT-ft4a0008000300\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000008, 1830000008)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000003', 7859790186039738376)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790186039738376)",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0009000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:subscribers', '[\"PHID-USER-p2ejxxxls4jnndhjs4qb\"]', '[\"PHID-USER-p2ejxxxls4jnndhjs4qb\",\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"ykxaplkqrg2cul7jikvahe5fbptboibt\"}', 1830000009, 1830000009)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000009', 7859790190334705673, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000003\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0009000100\": \"PHID-XACT-CMIT-ft4a0009000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000009, 1830000009)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000003', 7859790190334705673)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790190334705673)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-CMIT-paritygit0000003', 7859790190334705673, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "INSERT INTO phabricator_audit.audit_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-CMIT-ft4a0010000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-CMIT-paritygit0000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[]', '[\"PHID-PROJ-cvurjiwfvh756mv2vhvi\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":41,\"core.groupID\":\"tcc54mr6dzhx6xdhazyev3sz4y5iedoq\"}', 1830000010, 1830000010)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000010', 7859790194629672970, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-CMIT-paritygit0000003\", \"transactionPHIDs\": {\"PHID-XACT-CMIT-ft4a0010000100\": \"PHID-XACT-CMIT-ft4a0010000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000010, 1830000010)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-CMIT-paritygit0000003', 7859790194629672970)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790194629672970)",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0011000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-pw4eh5zhfr66pkgngvgf', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'differential.revision.repository', 'null', '\"PHID-REPO-paritygit000000\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"2332dz6akzahqenkzscjfc2le53iueub\"}', 1830000011, 1830000011)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000011', 7859790198924640267, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-pw4eh5zhfr66pkgngvgf\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0011000100\": \"PHID-XACT-DREV-ft4a0011000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000011, 1830000011)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-pw4eh5zhfr66pkgngvgf', 7859790198924640267)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790198924640267)",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0012000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-2sj7m2nfbseplup7mu2m', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'differential.revision.author', '\"PHID-USER-gjsswwcaxvzc2p3qhkkk\"', '\"PHID-USER-smtgbo5evsea6efnaz7m\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"ks2guyrauxfhxdsgjx3zl4mh3l2fq7i3\"}', 1830000012, 1830000012)",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0012000200', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-2sj7m2nfbseplup7mu2m', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'differential.revision.reviewers', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"rejected\",\"PHID-USER-smtgbo5evsea6efnaz7m\":\"added\"}', '{\"PHID-USER-p2ejxxxls4jnndhjs4qb\":\"rejected\",\"PHID-USER-gjsswwcaxvzc2p3qhkkk\":\"added\"}', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"ks2guyrauxfhxdsgjx3zl4mh3l2fq7i3\"}', 1830000012, 1830000012)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000012', 7859790203219607564, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-2sj7m2nfbseplup7mu2m\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0012000100\": \"PHID-XACT-DREV-ft4a0012000100\", \"PHID-XACT-DREV-ft4a0012000200\": \"PHID-XACT-DREV-ft4a0012000200\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000012, 1830000012)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-2sj7m2nfbseplup7mu2m', 7859790203219607564)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790203219607564)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-2sj7m2nfbseplup7mu2m', 7859790203219607564, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0013000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'mozilla.ai-change.request', 'null', '{\"kind\":\"requested-edit\",\"changeDiffID\":952,\"changeDiffPHID\":\"PHID-DIFF-xuytaw24guqqaarvobsl\",\"baseDiffID\":940,\"summary\":null,\"confidence\":null,\"details\":null}', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"rvoo2vbr7owv5seakl7sigpbr3xhfok7\"}', 1830000013, 1830000013)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000013', 7859790207514574861, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0013000100\": \"PHID-XACT-DREV-ft4a0013000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000013, 1830000013)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790207514574861)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790207514574861)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 7859790207514574861, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0014000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'mozilla.ai-change.approve', 'null', '952', '{\"source\":\"conduit\",\"params\":[]}', '{\"core.groupID\":\"hhtqyauawb2oxjpjq4sz56vkspu42dl4\"}', 1830000014, 1830000014)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000014', 7859790211809542158, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0014000100\": \"PHID-XACT-DREV-ft4a0014000100\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000014, 1830000014)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790211809542158)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790211809542158)",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0015000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:edge', '[]', '[\"PHID-DREV-paritypublic00\"]', '{\"source\":\"conduit\",\"params\":[]}', '{\"edge:type\":5,\"core.groupID\":\"6mnp6kpos27rpbpnskh2axfxhjqnne44\"}', 1830000015, 1830000015)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000015', 7859790216104509455, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0015000100\": \"PHID-XACT-DREV-ft4a0015000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000015, 1830000015)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790216104509455)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790216104509455)",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0016000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:customfield', '\"[]\"', '\"[\\\\\"PHID-USER-smtgbo5evsea6efnaz7m\\\\\"]\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"customfield:key\":\"phabricator:auditors\",\"core.groupID\":\"gxut3n3caulxagxgb4vhhwsmrdcoj3ox\"}', 1830000016, 1830000016)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000016', 7859790220399476752, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0016000100\": \"PHID-XACT-DREV-ft4a0016000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000016, 1830000016)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790220399476752)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790220399476752)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 7859790220399476752, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "INSERT INTO phabricator_differential.differential_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-DREV-ft4a0017000100', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-DREV-orbemvi5xp6tosip2pss', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:customfield', '\"[]\"', '\"{\\\\\"User impact if declined\\\\\":\\\\\"Crashes on empty names\\\\\",\\\\\"Code covered by automated testing\\\\\":true,\\\\\"Risk\\\\\":\\\\\"low\\\\\\\\\\\\/none\\\\\"}\"', '{\"source\":\"conduit\",\"params\":[]}', '{\"customfield:key\":\"differential:uplift-request\",\"core.groupID\":\"2yyla2ntre3ojqzz7xqejeoqgrnodqul\"}', 1830000017, 1830000017)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000017', 7859790224694444049, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-DREV-orbemvi5xp6tosip2pss\", \"transactionPHIDs\": {\"PHID-XACT-DREV-ft4a0017000100\": \"PHID-XACT-DREV-ft4a0017000100\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000017, 1830000017)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-DREV-orbemvi5xp6tosip2pss', 7859790224694444049)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790224694444049)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-orbemvi5xp6tosip2pss', 7859790224694444049, 0)",
+   "UPDATE phabricator_user.user_cache SET cacheData = (SELECT COUNT(*) FROM phabricator_feed.feed_storynotification WHERE userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m' AND hasViewed = 0) WHERE cacheKey = 'user.notification.count.v1' AND userPHID = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "INSERT INTO phabricator_project.project_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-PROJ-ft4a0018000100', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:edge', '[]', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"web\",\"params\":[]}', '{\"edge:type\":47,\"core.groupID\":\"5q3klr7bw3szxtdn7uraycdtgk6ahyk7\"}', 1830000018, 1830000018)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft4s0000000000000018', 7859790228989411346, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-PROJ-cvurjiwfvh756mv2vhvi\", \"transactionPHIDs\": {\"PHID-XACT-PROJ-ft4a0018000100\": \"PHID-XACT-PROJ-ft4a0018000100\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000018, 1830000018)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-PROJ-cvurjiwfvh756mv2vhvi', 7859790228989411346)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790228989411346)"
+  ],
+  "result": true
+ }
+]

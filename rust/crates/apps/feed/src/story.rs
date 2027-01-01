@@ -547,8 +547,25 @@ async fn load_transactions(
     Ok((transactions, comments))
 }
 
+/// The commits of `phids` the viewer can see (`DiffusionCommitQuery`),
+/// as the feed loads them: those whose handles are complete.
+pub async fn visible_commits(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    phids: &[Phid],
+    now: i64,
+) -> Result<Vec<Phid>, StoryError> {
+    Ok(
+        commit::load_visible_by_phids(database, config, viewer, phids, now)
+            .await?
+            .into_keys()
+            .collect(),
+    )
+}
+
 /// The projects of `phids` the viewer can see (`PhabricatorProjectQuery`).
-async fn visible_projects(
+pub async fn visible_projects(
     database: &Database,
     config: &Config,
     viewer: &Viewer,
