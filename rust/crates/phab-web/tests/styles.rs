@@ -16206,8 +16206,13 @@ async fn logged_out_visitors_get_the_login_page() {
         .await,
         Vec::<String>::new()
     );
-    let response = get_logged_out(&test_db, "/project/query/advanced/?query=all", None).await;
-    assert_eq!(fallback_reason(&response), "logged out");
+    // A builtin query's form (`wip/projects-tail-6`), without saving it.
+    let page =
+        ok_text(get_logged_out(&test_db, "/project/query/advanced/?query=all", None).await).await;
+    assert!(
+        page.contains(r#"<button type="submit" name="__submit__">Search</button>"#),
+        "{page}"
+    );
 
     // The advanced search of the empty query (`wip/search-tail-5`).
     let page = ok_text(get_logged_out(&test_db, "/project/query/advanced/", None).await).await;
