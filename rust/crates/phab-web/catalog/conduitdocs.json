@@ -100,6 +100,9 @@
     }
   },
   "spaces": false,
+  "anonymous_config": {
+    "policy.allow-public": true
+  },
   "methods": [
     {
       "name": "almanac.binding.edit",

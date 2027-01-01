@@ -16823,6 +16823,22 @@ async fn logged_out_visitors_get_bulk_jobs_and_fulltext_results() {
         .await;
     let response = get_logged_out(&test_db, "/S7", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
+    // Space IDs Rust doesn't read (past `i64`, a leading zero) are PHP's,
+    // whatever Differential's policy: they don't fall to the revision page.
+    for path in ["/S99999999999999999999", "/S07"] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a space ID Rust doesn't read",
+            "{path}"
+        );
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a space ID Rust doesn't read",
+            "{path}"
+        );
+    }
     test_db.drop_databases().await;
 }
 
@@ -19813,7 +19829,25 @@ async fn visitors_get_the_documentation_pages_of_edit_methods() {
             page.contains(r#"<a name="types" id="types" class="phabricator-anchor-view"></a>"#),
             "{path}: {page}"
         );
+        // PHP's "Login Required" error, and no call form for a visitor.
+        assert!(
+            page.contains("Login Required: This method requires authentication."),
+            "{path}: {page}"
+        );
+        assert!(!page.contains(r#"name="output""#), "{path}: {page}");
     }
+    // A private install: the login page, before the catalog.
+    let response = get_logged_out_configured(
+        &test_db,
+        "/conduit/method/user.edit/",
+        (None, true),
+        &[("policy.allow-public", serde_json::json!(false))],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let page = text(response).await;
+    assert!(page.contains("<title>Login</title>"), "{page}");
+    assert!(!page.contains("user.edit"), "{page}");
     test_db.drop_databases().await;
 }
 
@@ -19857,5 +19891,13 @@ async fn the_daemon_list_renders_in_the_phabricator_style() {
     .await;
     let response = get(&test_db, "/daemon/log/?after=1", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // A user who isn't an administrator: the refusal, before any log loads.
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 0 WHERE userName = 'alice'")
+        .await;
+    let response = get(&test_db, "/daemon/log/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let page = text(response).await;
+    assert!(!page.contains("PhabricatorTriggerDaemon"), "{page}");
     test_db.drop_databases().await;
 }

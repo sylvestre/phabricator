@@ -861,6 +861,12 @@ pub(crate) async fn by_monogram<S: WebState>(
     // commits and dashboard panels Rust draws for them in the Phabricator
     // style, and PHP's 404 of a buildable they can't see; the other
     // objects of the monogram route are PHP's for them.
+    // `S` and digits Rust doesn't read as a space ID (a leading zero, past
+    // `i64`): PHP's, before the revision fallback below, which would check
+    // Differential's policies instead of Spaces'.
+    if monogram.starts_with('S') && space_id(&monogram).is_none() {
+        return Err(PageError::Fallback("a space ID Rust doesn't read"));
+    }
     let public = match monogram.as_bytes().first() {
         Some(b'D') => monogram[1..].bytes().all(|byte| byte.is_ascii_digit()),
         Some(b'F') => crate::files::parse_monogram_with_lines(&monogram).is_some(),
@@ -869,7 +875,7 @@ pub(crate) async fn by_monogram<S: WebState>(
         Some(b'W') => crate::dashboards::parse_panel_monogram(&monogram).is_some(),
         // A space which doesn't exist: PHP's 404 (the others stay PHP's
         // for visitors, `spaces::view_for_visitor()`).
-        Some(b'S') => style == Style::Phabricator,
+        Some(b'S') => style == Style::Phabricator && space_id(&monogram).is_some(),
         _ => crate::diffusion::parse_commit_monogram(&monogram).is_some(),
     };
     if !public || (viewer.is_anonymous() && style != Style::Phabricator) {
@@ -963,11 +969,7 @@ pub(crate) async fn by_monogram<S: WebState>(
             .await?
             .into_response());
     }
-    if let Some(id) = monogram
-        .strip_prefix('S')
-        .filter(|digits| !digits.starts_with('0'))
-        .and_then(|digits| crate::system::parse_id(digits).ok())
-    {
+    if let Some(id) = space_id(&monogram) {
         if viewer.is_anonymous() {
             return crate::error_pages::shown_to_visitors(
                 crate::system::spaces::view_for_visitor(state.as_ref(), &viewer, id).await,
@@ -1418,6 +1420,15 @@ async fn page<S: WebState>(
         checks,
         monogram,
     })
+}
+
+/// The ID of the space monogram `S<id>`, when Rust reads it (no leading
+/// zero, within `i64`).
+fn space_id(monogram: &str) -> Option<i64> {
+    monogram
+        .strip_prefix('S')
+        .filter(|digits| !digits.starts_with('0'))
+        .and_then(|digits| crate::system::parse_id(digits).ok())
 }
 
 #[cfg(test)]

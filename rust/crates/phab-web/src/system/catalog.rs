@@ -183,6 +183,9 @@ pub(crate) struct ConduitDocumentation {
     pub(crate) config: serde_json::Map<String, serde_json::Value>,
     /// `PhabricatorSpacesNamespaceQuery::getSpacesExist()`.
     pub(crate) spaces: bool,
+    /// The configuration a logged-out visitor's pages were rendered with
+    /// (`policy.allow-public` on).
+    pub(crate) anonymous_config: serde_json::Map<String, serde_json::Value>,
     pub(crate) methods: Vec<MethodDocumentation>,
 }
 
@@ -209,5 +212,10 @@ mod tests {
         assert!(documentation.methods.iter().any(|method| {
             method.name == "differential.revision.search" && method.user.len() == 6
         }));
+        // Visitors' pages are those of a public install.
+        assert_eq!(
+            documentation.anonymous_config.get("policy.allow-public"),
+            Some(&serde_json::Value::Bool(true))
+        );
     }
 }
