@@ -10,11 +10,11 @@
 //! (`?before=`) too.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] and the
-//! modern pages ([`super::mail`]) leave it: mail to projects or lists
-//! (whose members decide who sees it), attached files, Herald's routing
-//! rules, handles of objects other than users, revisions, projects,
-//! commits and Herald rules, and users or objects PHP marks (disabled,
-//! away, restricted).
+//! modern pages ([`super::mail`]) leave it: mail to projects (whose
+//! members decide who sees it), attached files, Herald's routing rules,
+//! handles of objects other than users, revisions, projects, commits,
+//! Herald rules and applications (the sender of their mail), and users or
+//! objects PHP marks (disabled, away, restricted).
 
 use std::collections::HashMap;
 
@@ -452,7 +452,7 @@ async fn load_links<S: WebState>(
     if others.iter().any(|phid| {
         !matches!(
             phid.as_str().get(5..9),
-            Some("DREV" | "HRUL" | "PROJ" | "CMIT")
+            Some("DREV" | "HRUL" | "PROJ" | "CMIT" | "APPS")
         )
     }) {
         return Err(PageError::Fallback(

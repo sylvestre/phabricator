@@ -10415,3 +10415,52 @@ Branch `wip/people-tail-6`, from `fabrique-20261231.2` (dce416143b). rust/FALLBA
   `parity/web-writes/people-tail-6-alice.json` (17) and `people-tail-6.json` (6), page-compare's
   `people-tail-6` and `people-tail-6-anonymous` (20 pages); tests in `apps/people/tests/search.rs`,
   `styles.rs`, `settings.rs`, `anonymous.rs`; no seed script; nginx routes `/people/invite/send/`.
+
+## 2027-01-01 (System's tail 4: system pages, applications and the common leftovers, fourth pass)
+
+Branch `wip/system-tail-4`, from `fabrique-20261231.3` (2a0176ba45). rust/FALLBACK_AUDIT.md
+("System's tail 4") has the tables.
+
+- **Edit methods' documentation for visitors**: the Conduit catalog's anonymous variant is rendered
+  with `policy.allow-public` on (`generate-catalogs.php`), as on a public install, where PHP renders
+  the 19 edit methods' pages for visitors as for users.
+- **Search's application page**: the "Search Engines" panel of the default MySQL service, with the
+  `cluster.search` instructions as its notice (other services stay PHP's).
+- **`/daemon/log/` in the Phabricator style**, for administrators (pages, query strings and stale
+  statuses stay PHP's).
+- **Visitors' 404s**: spaces which don't exist (`/S<id>`; existing ones stay PHP's for visitors)
+  and the users-only `/daemon/bulk/query/authored/`. Shared code: the monogram route
+  (`revision.rs`) sends visitors' `S` pages to `spaces::view_for_visitor()` in the Phabricator style.
+- **Mail from an application** (Harbormaster's): the sender links to the application, and only
+  projects expand as mail actors, as `PhabricatorMetaMTAMemberQuery` does.
+- **Fulltext compiler errors**: PHP's message as the results page's "Query Errors" box (at
+  `/search/?query=`, which saves the query, and at the saved query's page).
+- **Searches for PHIDs no object has** (users, revisions, projects, files, Herald rules): fulltext
+  searches, no jump; PHIDs of existing objects and other types stay PHP's.
+- **What stays PHP's**: `Ölmühle` (case folding beyond ASCII), logged-out requests without a
+  cookie on a private install (PHP's anonymous session), the test datasource, existing spaces for
+  visitors.
+- **Census** (`--system`, fresh copies, typeahead help warmed by PHP, the tag's release build then
+  the branch's on the same copies): users 25 → 10 of 4,745, visitor 29 → 3 of 2,380.
+- New: page-compare lists `system-tail-4` (11 pages, alice and admin) and `system-tail-4-anonymous`
+  (31); tests `styles.rs` (`visitors_get_the_documentation_pages_of_edit_methods`,
+  `the_daemon_list_renders_in_the_phabricator_style`, the Search panel, visitors' `/S7` and bulk
+  query), `admin_pages.rs` (mail from Harbormaster), `fulltext.rs` (Query Errors, PHID searches),
+  `application_page.rs`'s unit test of the listed services; no seed script, no new route.
+- **Review** (read-only, another agent, at 501d61455d): no high or medium; fixed on the branch:
+  space IDs Rust doesn't read (`/S99999999999999999999`, `/S07`) go to PHP instead of falling to
+  the revision page; the Conduit catalog records the visitors' configuration (`anonymous_config`)
+  and the script ends its scoped configuration in a `finally` block (the catalog regenerated on a
+  fresh copy is identical to the committed one); stronger tests (visitors' "Login Required" and no
+  call form, a private install's login page, a non-admin's daemon list refusal).
+  `rust/SECURITY_REVIEW.md` has the details.
+- **Checks** (release build of 501d61455d): full `parity-all.sh` on fresh fab72 and fab73: writes
+  1816 / 60 / 0 (1876, as at the tag), web-writes 3221 / 158 / 0 (3379; the tag's 3220 / 159 / 0
+  with one scenario from left to PHP to same: search-tail-3-alice's "alice searches from the URI
+  with a query PHP's compiler rejects", now Rust's Query Errors page, which saves the same
+  `search_savedquery` row), verdicts == scenarios. Page-compare on fresh fab72 / fab73: alice
+  866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata
+  518 / 31 / 4, system-tail-4 11 / 0 / 0 (alice and admin); public: anonymous 61 / 0 / 0,
+  realdata-anonymous 786 / 12 / 5, system-tail-4-anonymous 31 / 0 / 0; every DIFFERENT is D9115's.
+  Workspace tests with MySQL 2391 / 2391 (at 501d61455d), nginx routing 577 ok / 0 non-ok, fmt and
+  clippy clean.

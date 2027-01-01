@@ -292,6 +292,70 @@ fn files_storage_panel(config: &phab_core::Config) -> Result<ObjectBox<'static>,
     Ok(panel)
 }
 
+/// `PhabricatorSearchApplicationStorageEnginePanel`'s instructions, a
+/// `PHUIRemarkupView` above the table.
+const SEARCH_PANEL_INSTRUCTIONS: &str = "To configure the search engines, edit [[ \
+     /config/edit/cluster.search/ | `cluster.search` ]] configuration. See **[[ \
+     https://secure.phabricator.com/diviner/find/?name=Cluster%3A%20Search&type=article&jump=1 \
+     | Cluster: Search ]]** for documentation.";
+
+/// The services of `cluster.search` `PhabricatorSearchApplicationStorageEnginePanel`
+/// lists (name, readable, writable): only the default's MySQL service,
+/// readable and writable; others (Elasticsearch hosts, roles) go to PHP.
+fn search_services(
+    config: &phab_core::Config,
+) -> Result<Vec<(&'static str, bool, bool)>, PageError> {
+    let default = serde_json::json!([{"type": "mysql", "roles": {"read": true, "write": true}}]);
+    match config.value("cluster.search") {
+        None => Ok(vec![("MySQL", true, true)]),
+        Some(services) if *services == default => Ok(vec![("MySQL", true, true)]),
+        Some(_) => Err(PageError::Fallback("search services Rust doesn't list")),
+    }
+}
+
+/// `PhabricatorSearchApplicationStorageEnginePanel`: the search services
+/// (their readable and writable columns under PHP's swapped headers), with
+/// the instructions as the table's notice, in a box of the details'
+/// background.
+fn search_services_panel(
+    services: &[(&'static str, bool, bool)],
+    instructions: String,
+) -> ObjectBox<'static> {
+    let yes_no = |flag: bool| if flag { "Yes" } else { "No" }.to_owned();
+    let table = crate::phui::layout::Table {
+        headers: ["Engine Name", "Writable", "Readable"]
+            .iter()
+            .map(|header| (*header).to_owned())
+            .collect(),
+        column_classes: vec!["wide", "", ""],
+        rows: services
+            .iter()
+            .map(|(name, readable, writable)| {
+                vec![
+                    Some(escape(name)),
+                    Some(yes_no(*readable)),
+                    Some(yes_no(*writable)),
+                ]
+            })
+            .collect(),
+        zebra: true,
+        no_data: Some("No search engines available.".to_owned()),
+        ..crate::phui::layout::Table::default()
+    };
+    let mut panel = ObjectBox::new();
+    panel.header_text = Some("Search Engines".to_owned());
+    panel.background = Some("phui-box-blue-property".to_owned());
+    panel.children = Box::new(move |resources: &mut Resources| {
+        // `setNotice()`: the notice before the table, in its wrapper.
+        let table = table.render(resources);
+        let notice = format!(
+            "<div class=\"aphront-table-wrap\"><div class=\"aphront-table-notice\">{instructions}</div>"
+        );
+        table.replacen("<div class=\"aphront-table-wrap\">", &notice, 1)
+    });
+    panel
+}
+
 /// The page of `application` in the Phabricator style; the caller checked
 /// that the viewer may see it, and that its configuration panels are
 /// Rust's (Files').
@@ -335,10 +399,13 @@ pub(crate) async fn render<S: WebState>(
             ))?;
         capability_policies.push((capability, label, described));
     }
-    // `PhabricatorApplicationConfigurationPanel`s: Files' storage engines.
-    if application.class == "PhabricatorSearchApplication" {
-        return Err(PageError::Fallback("an application configuration panel"));
-    }
+    // `PhabricatorApplicationConfigurationPanel`s: Files' storage engines
+    // and Search's services.
+    let search_panel = if application.class == "PhabricatorSearchApplication" {
+        Some(search_services(config)?)
+    } else {
+        None
+    };
     let has_storage_panel = application.class == "PhabricatorFilesApplication";
     if has_storage_panel {
         files_storage_panel(config)?;
@@ -374,6 +441,17 @@ pub(crate) async fn render<S: WebState>(
             crate::remarkup::render_phui_view(state, &viewer.user.viewer(), &mut resources, text)
                 .await?,
         ),
+        None => None,
+    };
+    // The search panel's instructions, rendered when the panel renders.
+    let search_instructions = match search_panel {
+        Some(_) => crate::remarkup::render_phui_views(
+            state,
+            &viewer.user.viewer(),
+            &[SEARCH_PANEL_INSTRUCTIONS],
+        )
+        .await?
+        .pop(),
         None => None,
     };
 
@@ -413,6 +491,13 @@ pub(crate) async fn render<S: WebState>(
     main.push_str(&policies_box.render(&mut resources));
     if has_storage_panel {
         main.push_str(&files_storage_panel(config)?.render(&mut resources));
+    }
+    if let (Some(services), Some(mut instructions)) = (&search_panel, search_instructions) {
+        // `render_phui_view()`, its markup fetched above.
+        crate::remarkup::number_marks(&mut resources, &mut instructions);
+        resources.require("phabricator-remarkup-css");
+        let instructions = crate::phui::div("phabricator-remarkup", &instructions);
+        main.push_str(&search_services_panel(services, instructions).render(&mut resources));
     }
     main.push_str(&history.render_terminated(&mut resources, &chrome, &object, true)?);
 
@@ -510,4 +595,44 @@ pub(crate) async fn render<S: WebState>(
     };
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn configured(services: Option<serde_json::Value>) -> phab_core::Config {
+        let mut config = phab_core::Config::default();
+        if let Some(services) = services {
+            config.push_layer(
+                "test",
+                serde_json::Map::from_iter([("cluster.search".to_owned(), services)]),
+            );
+        }
+        config
+    }
+
+    #[test]
+    fn only_the_default_search_service_is_listed() {
+        assert_eq!(
+            search_services(&configured(None)).unwrap(),
+            [("MySQL", true, true)]
+        );
+        let default =
+            serde_json::json!([{"type": "mysql", "roles": {"read": true, "write": true}}]);
+        assert_eq!(
+            search_services(&configured(Some(default))).unwrap(),
+            [("MySQL", true, true)]
+        );
+        for other in [
+            serde_json::json!([{"type": "mysql", "roles": {"read": true, "write": false}}]),
+            serde_json::json!([{"type": "elasticsearch", "hosts": [{"host": "search"}]}]),
+            serde_json::json!([{"type": "mysql"}, {"type": "mysql"}]),
+        ] {
+            assert!(matches!(
+                search_services(&configured(Some(other))),
+                Err(PageError::Fallback("search services Rust doesn't list"))
+            ));
+        }
+    }
 }

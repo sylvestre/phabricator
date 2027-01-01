@@ -232,6 +232,17 @@ async fn documentation_pages<S: WebState>(
         ));
     }
     let pages = if viewer.is_anonymous() {
+        // The configuration the visitor's pages were rendered with.
+        for (key, value) in &documentation.anonymous_config {
+            if !config
+                .value(key)
+                .is_some_and(|set| same_php_value(set, value))
+            {
+                return Err(PageError::Fallback(
+                    "documentation pages of another configuration",
+                ));
+            }
+        }
         match &entry.anonymous {
             None => &entry.user,
             Some(AnonymousPages::Pages(pages)) => pages,

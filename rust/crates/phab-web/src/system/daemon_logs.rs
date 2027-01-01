@@ -111,10 +111,17 @@ async fn load_logs(
 pub(crate) async fn log_list<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
     super::require_admin(state, &viewer, APPLICATION).await?;
+    if style == Style::Phabricator
+        && let Some(reason) = page::unsupported_request(uri.query())
+    {
+        return Err(PageError::Fallback(reason));
+    }
     no_query(&uri)?;
     let logs = load_logs(state.database(), "", 101).await?;
     if logs.len() > 100 {
@@ -122,6 +129,9 @@ pub(crate) async fn log_list<S: WebState>(
     }
     if logs.iter().any(|log| log.is_stale(state.now())) {
         return Err(PageError::Fallback("daemon statuses PHP updates"));
+    }
+    if style == Style::Phabricator {
+        return phabricator_log_list(state, &viewer, &headers, &logs).await;
     }
     let rows = logs
         .iter()
@@ -149,7 +159,112 @@ pub(crate) async fn log_list<S: WebState>(
             rows,
             empty: "No data available".to_owned(),
         })))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
+}
+
+/// `PhabricatorDaemonLogListController` in the Phabricator style: the
+/// navigation (with its crumbs), the box of `PhabricatorDaemonLogListView`'s
+/// table and the cursor pager, empty on a single page.
+async fn phabricator_log_list<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    logs: &[DaemonLog],
+) -> Result<Response, PageError> {
+    use crate::phui::layout::Table as PhuiTable;
+    use crate::phui::page::SideNav;
+    use crate::phui::views::Icon;
+
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let rows: Vec<_> = logs
+        .iter()
+        .map(|log| {
+            let (icon, label, tip) = super::daemons::daemon_status_tip(&log.status);
+            (log, icon, label, tip, chrome.datetime(log.date_created))
+        })
+        .collect();
+    let mut items = application_menu();
+    items[2]
+        .view
+        .classes
+        .push("phui-list-item-selected".to_owned());
+    let nav = SideNav {
+        items: items.clone(),
+        profile_menu: false,
+    };
+    // `setCrumbs()` and `appendChild()`: the navigation renders its menu
+    // and crumbs, then the box and the pager, whose icons are numbered
+    // after the crumbs'.
+    let body = crate::phui::page::nav_view(
+        &mut resources,
+        &nav,
+        &[],
+        &crumbs("All Daemons".to_owned()),
+        false,
+        move |resources: &mut Resources| {
+            let rows = rows
+                .into_iter()
+                .map(|(log, icon, label, tip, launched)| {
+                    let icon = Icon::new(icon).render(resources);
+                    vec![
+                        Some(log.id.to_string()),
+                        Some(escape(&log.host)),
+                        Some(log.pid.to_string()),
+                        Some(format!(
+                            "<a href=\"/daemon/log/{}/\">{}</a>",
+                            log.id,
+                            escape(&log.class)
+                        )),
+                        // `phutil_tag()` with Javelin's attribute names, as
+                        // PHP writes them.
+                        Some(format!(
+                            "<span sigil=\"has-tooltip\" meta=\"{}\">{icon} {label}</span>",
+                            escape(tip)
+                        )),
+                        Some(escape(&launched)),
+                    ]
+                })
+                .collect();
+            let table = PhuiTable {
+                headers: ["ID", "Host", "PPID", "Daemon", "Status", "Launched"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                column_classes: vec!["", "", "", "pri", "wide", "right date"],
+                rows,
+                zebra: true,
+                ..PhuiTable::default()
+            };
+            let mut object_box = ObjectBox::new();
+            object_box.header = Some(Header::new("All Daemons"));
+            object_box.collapsed = true;
+            object_box.children =
+                Box::new(move |resources: &mut Resources| table.render(resources));
+            let mut body = object_box.render(resources);
+            // `AphrontCursorPagerView` without a next or previous page.
+            body.push_str("<div class=\"phui-pager-view\"></div>");
+            body
+        },
+    );
+    let page = page::Page {
+        title: "All Daemons".to_owned(),
+        application: &DAEMONS,
+        crumb_actions: Vec::new(),
+        crumbs: Vec::new(),
+        crumbs_border: false,
+        nav: None,
+        application_menu: items,
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// The status tag and its details on a daemon's page.

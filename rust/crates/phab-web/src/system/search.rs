@@ -180,6 +180,8 @@ pub(crate) async fn search<S: WebState>(
             if let Some(uri) = jump {
                 return Ok(request.redirect(config, &uri));
             }
+        } else if phid_without_object(state.as_ref(), &query).await? {
+            // A PHID no object has: no jump, a fulltext search.
         } else if might_jump(&query) {
             return Err(PageError::Fallback("searches which might be jumps"));
         }
@@ -188,6 +190,46 @@ pub(crate) async fn search<S: WebState>(
         return Err(PageError::Fallback("a fulltext search"));
     }
     super::fulltext::from_request(state.as_ref(), &viewer, &headers, &query, &parameters).await
+}
+
+/// The tables of the PHID types whose objects [`phid_without_object()`]
+/// looks up, by type.
+const PHID_TABLES: &[(&str, &str, &str)] = &[
+    ("USER", "user", "user"),
+    ("DREV", "differential", "differential_revision"),
+    ("PROJ", "project", "project"),
+    ("FILE", "file", "file"),
+    ("HRUL", "herald", "herald_rule"),
+];
+
+/// Whether `query` is a PHID (`PhabricatorObjectQuery::withNames()` takes
+/// any name starting with `PHID-` as one) of a type PHP has whose table
+/// has no row with it: `PhabricatorMonogramDatasourceEngineExtension`
+/// finds no object and no other extension's rule matches, so PHP searches
+/// the text. PHIDs of objects which exist (the viewer may or may not see
+/// them) and of other types stay PHP's ([`might_jump()`]).
+async fn phid_without_object<S: WebState>(state: &S, query: &str) -> Result<bool, PageError> {
+    let Some(kind) = query
+        .strip_prefix("PHID-")
+        .and_then(|rest| rest.get(..5))
+        .and_then(|kind| kind.strip_suffix('-'))
+    else {
+        return Ok(false);
+    };
+    let Some((_, database, table)) = PHID_TABLES.iter().find(|(known, _, _)| *known == kind) else {
+        return Ok(false);
+    };
+    let database_handle = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ? LIMIT 1",
+        database_handle.table(database, table)
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(query)
+        .fetch_optional(database_handle.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    Ok(found.is_none())
 }
 
 /// Whether only `PhabricatorMonogramDatasourceEngineExtension` might jump
@@ -660,6 +702,8 @@ pub(crate) async fn search_post<S: WebState>(
             if let Some(uri) = jump {
                 return Ok(form.redirect(state.config(), &uri));
             }
+        } else if phid_without_object(state, &query).await? {
+            // A PHID no object has: no jump, a fulltext search.
         } else if might_jump(&query) {
             return Err(PageError::Fallback("searches which might be jumps"));
         }

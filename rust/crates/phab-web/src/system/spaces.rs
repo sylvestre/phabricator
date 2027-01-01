@@ -435,6 +435,24 @@ async fn render_list<S: WebState>(
         .build(state, viewer, uri))
 }
 
+/// `GET /S<id>` for a logged-out visitor of a public install: PHP's 404
+/// of a space which doesn't exist (`executeOne()` finds no row), after the
+/// application's check; the pages of existing spaces stay PHP's.
+pub(crate) async fn view_for_visitor<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+) -> Result<Response, PageError> {
+    viewer.require_application(state, APPLICATION).await?;
+    if load(state.database(), &format!("WHERE id = {id}"))
+        .await?
+        .is_empty()
+    {
+        return Err(PageError::NotFound);
+    }
+    Err(PageError::Fallback("logged out"))
+}
+
 /// `GET /S<id>`, reached through the monogram route.
 pub(crate) async fn view<S: WebState>(
     state: &Arc<S>,

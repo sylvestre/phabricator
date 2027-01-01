@@ -361,6 +361,42 @@ function catalog_editengine() {
   );
 }
 
+// The documentation pages of `$method` for `$viewer`, rendered, or `false`
+// when PHP fails for this viewer (Rust leaves the page to PHP).
+function catalog_conduitdocs_pages($method, $viewer) {
+  $method->setViewer($viewer);
+  try {
+    $pages = $method->getDocumentationPages($viewer);
+  } catch (Exception $ex) {
+    return false;
+  }
+  $rendered = array();
+  foreach ($pages as $page) {
+    // A new response for each page, to see what it requires.
+    $property = new ReflectionProperty('CelerityAPI', 'response');
+    $property->setAccessible(true);
+    $property->setValue(null, new CelerityStaticResourceResponse());
+    $response = CelerityAPI::getStaticResourceResponse();
+    $html = hsprintf('%s', $page->newView())->getHTMLContent();
+    $resources = array();
+    foreach (catalog_private($response, 'symbols') as $source => $names) {
+      foreach ($names as $name => $ignored) {
+        $resources[] = $name;
+      }
+    }
+    $rendered[] = array(
+      'name' => catalog_string($page->getName()),
+      'anchor' => $page->getAnchor(),
+      'icon' => $page->getIconIcon(),
+      'html' => $html,
+      'resources' => $resources,
+      'metadata' => array_values(catalog_private($response, 'metadata')),
+      'behaviors' => array_keys(catalog_private($response, 'behaviors')),
+    );
+  }
+  return $rendered;
+}
+
 // The documentation pages of the Conduit console
 // (`getDocumentationPages()`: the search and edit engines' methods), as PHP
 // renders them for a logged-in user who saved no query, for an
@@ -368,7 +404,9 @@ function catalog_editengine() {
 // user's): each page's name, anchor, icon, HTML and the resources
 // it requires, in order. The pages depend on the install (custom fields,
 // Spaces): `config` and `spaces` say what they were generated with, and
-// the Rust console leaves the pages to PHP when the install differs.
+// the Rust console leaves the pages to PHP when the install differs;
+// `anonymous_config`, the configuration the visitor's pages were rendered
+// with, which Rust checks too.
 function catalog_conduitdocs() {
   // Every option of custom fields and subtypes, and the applications.
   $keys = array('phabricator.uninstalled-applications');
@@ -396,6 +434,10 @@ function catalog_conduitdocs() {
     'anonymous' => id(new PhabricatorUser())
       ->attachRawCacheData($settings),
   );
+  // Logged-out visitors exist only on public installs: their pages are
+  // rendered as `policy.allow-public` lets them see them (on a private
+  // install every page fails for them), and the catalog records it.
+  $anonymous_config = array('policy.allow-public' => true);
   $methods = id(new PhutilClassMapQuery())
     ->setAncestorClass('ConduitAPIMethod')
     ->setSortMethod('getSortOrder')
@@ -404,39 +446,20 @@ function catalog_conduitdocs() {
   foreach ($methods as $method) {
     $variants = array();
     foreach ($viewers as $kind => $viewer) {
-      $method->setViewer($viewer);
-      try {
-        $pages = $method->getDocumentationPages($viewer);
-      } catch (Exception $ex) {
-        // PHP fails for this viewer: Rust leaves the page to PHP.
-        $variants[$kind] = false;
-        continue;
-      }
-      $rendered = array();
-      foreach ($pages as $page) {
-        // A new response for each page, to see what it requires.
-        $property = new ReflectionProperty('CelerityAPI', 'response');
-        $property->setAccessible(true);
-        $property->setValue(null, new CelerityStaticResourceResponse());
-        $response = CelerityAPI::getStaticResourceResponse();
-        $html = hsprintf('%s', $page->newView())->getHTMLContent();
-        $resources = array();
-        foreach (catalog_private($response, 'symbols') as $source => $names) {
-          foreach ($names as $name => $ignored) {
-            $resources[] = $name;
-          }
+      // The visitor's pages, under `$anonymous_config`.
+      $env = null;
+      if ($kind == 'anonymous') {
+        $env = PhabricatorEnv::beginScopedEnv();
+        foreach ($anonymous_config as $key => $value) {
+          $env->overrideEnvConfig($key, $value);
         }
-        $rendered[] = array(
-          'name' => catalog_string($page->getName()),
-          'anchor' => $page->getAnchor(),
-          'icon' => $page->getIconIcon(),
-          'html' => $html,
-          'resources' => $resources,
-          'metadata' => array_values(catalog_private($response, 'metadata')),
-          'behaviors' => array_keys(catalog_private($response, 'behaviors')),
-        );
       }
-      $variants[$kind] = $rendered;
+      try {
+        $variants[$kind] = catalog_conduitdocs_pages($method, $viewer);
+      } finally {
+        // The scoped configuration ends here, whatever happened.
+        unset($env);
+      }
     }
     if (!$variants['user']) {
       continue;
@@ -460,6 +483,7 @@ function catalog_conduitdocs() {
   return array(
     'config' => $config,
     'spaces' => $spaces,
+    'anonymous_config' => $anonymous_config,
     'methods' => $out,
   );
 }

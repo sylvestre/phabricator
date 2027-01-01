@@ -1,7 +1,7 @@
 //! `/mail/detail/<id>/` (`PhabricatorMetaMTAMailViewController`): a mail
 //! for its sender and recipients, with its message, headers, delivery and
-//! metadata. Mail to projects or lists (whose members PHP expands to decide
-//! who may see it), encryption reasons and Herald's routing rules stay
+//! metadata. Mail to projects (whose members PHP expands to decide who may
+//! see it), encryption reasons and Herald's routing rules stay
 //! with PHP. The Phabricator style's pages are `mail_page.rs`.
 
 use std::sync::Arc;
@@ -466,7 +466,9 @@ pub(super) const MAIL_HAS_RECIPIENT: i64 = 57;
 
 /// Whether the viewer may see the mail (`hasAutomaticCapability()`: the
 /// expanded sender and recipients, `getExpandedRecipientPHIDs()`); `Err`
-/// when the answer needs the members of projects or lists.
+/// when the answer needs the members of projects
+/// (`PhabricatorMetaMTAMemberQuery` maps any other PHID, an application
+/// sending mail, to itself).
 pub(super) fn is_visible(mail: &Mail, viewer: &Phid) -> Result<bool, PageError> {
     let mut actors = vec![
         mail.string_param("from")
@@ -482,9 +484,9 @@ pub(super) fn is_visible(mail: &Mail, viewer: &Phid) -> Result<bool, PageError> 
     let expands = actors
         .iter()
         .filter(|actor| !actor.is_empty())
-        .any(|actor| Phid::new(actor.clone()).phid_type() != phab_core::PhidType::USER);
+        .any(|actor| actor.get(5..9) == Some("PROJ"));
     if expands {
-        return Err(PageError::Fallback("mail to projects or lists"));
+        return Err(PageError::Fallback("mail to projects"));
     }
     Ok(false)
 }

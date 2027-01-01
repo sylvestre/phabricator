@@ -2707,6 +2707,33 @@ SYSTEM_TAIL_3_VISITOR_PAGES = SYSTEM_TAIL_3_PAGES + [
     # Every menu item, but those `SYSTEM_TAIL_3_PAGES` already holds.
     f"/home/menu/view/{item}/" for item in range(1, 21)
     if f"/home/menu/view/{item}/" not in SYSTEM_TAIL_3_PAGES]
+# `wip/system-tail-4`: the Search application's page (its search services
+# panel), the daemon list, mail Harbormaster sends (on the dump, from
+# `PHID-APPS-PhabricatorHarbormasterApplication`), fulltext searches whose
+# query PHP's compiler rejects (the "Query Errors" box, at `/search/` and
+# at the saved query's page) and searches for PHIDs no object has (no jump,
+# a fulltext search), as alice and admin. The `/search/?query=` pages save
+# their query: PHP's page is fetched first, so Rust finds the row.
+SYSTEM_TAIL_4_PAGES = [
+    "/applications/view/PhabricatorSearchApplication/", "/daemon/log/",
+    "/mail/detail/79/", "/mail/detail/81/", "/search/?query=core%3A",
+    "/search/query/qmHahWLrdc0_/", "/search/?query=%22tab", "/search/?query=title%3A",
+    "/search/?query=PHID-USER-none", "/search/?query=PHID-DREV-nothing",
+    "/search/?query=PHID-PROJ-x&jump=yes"]
+# The same for a logged-out visitor of a public install (the daemon list
+# and mail are PHP's login page or 404), with the documentation pages of
+# edit methods, a space's page and a builtin query only users have (PHP's
+# 404s).
+SYSTEM_TAIL_4_VISITOR_PAGES = [
+    page for page in SYSTEM_TAIL_4_PAGES
+    if not page.startswith(("/daemon/", "/mail/"))] + [
+    f"/conduit/method/{method}.edit/" for method in [
+        "almanac.binding", "almanac.device", "almanac.interface", "almanac.namespace",
+        "almanac.network", "almanac.service", "calendar.event", "dashboard.panel",
+        "differential.revision", "diffusion.commit", "diffusion.repository", "diffusion.uri",
+        "harbormaster.build", "harbormaster.buildable", "harbormaster.buildplan",
+        "harbormaster.step", "portal", "project", "user"]] + [
+    "/S1", "/S2", "/S999", "/daemon/bulk/query/authored/"]
 # `wip/logged-out-6`: what logged-out visitors of a public install load
 # besides the pages of the earlier lists, after `seed-public-install.sh`:
 # Diffusion's pages at a commit (their login link's `next` with an escaped
@@ -3132,6 +3159,10 @@ VIEWER_PAGES = {
     "system-tail-3": SYSTEM_TAIL_3_PAGES,
     # The pages of `wip/system-tail-3` for a logged-out visitor.
     "system-tail-3-anonymous": SYSTEM_TAIL_3_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/system-tail-4`, as alice and admin.
+    "system-tail-4": SYSTEM_TAIL_4_PAGES,
+    # The pages of `wip/system-tail-4` for a logged-out visitor.
+    "system-tail-4-anonymous": SYSTEM_TAIL_4_VISITOR_PAGES,
     # The pages of `wip/logged-out-6` for a logged-out visitor.
     "logged-out-6-anonymous": LOGGED_OUT_6_VISITOR_PAGES,
     # The pages of `wip/logged-out-7` for a logged-out visitor.
@@ -3342,6 +3373,7 @@ def listed_pages(args):
                                                       ["system-tail-anonymous"],
                                                       ["system-tail-2-anonymous"],
                                                       ["system-tail-3-anonymous"],
+                                                      ["system-tail-4-anonymous"],
                                                       ["logged-out-6-anonymous"],
                                                       ["logged-out-7-anonymous"],
                                                       ["logged-out-8-anonymous"],
