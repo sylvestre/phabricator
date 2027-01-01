@@ -2550,6 +2550,9 @@ Fichiers : `rust/crates/phab-web/src/relationships.rs`, `revision_list.rs`, `rev
 - **Lien « Base » de l'historique (`?id=`)** : lu comme l'identifiant 0 (le diff actif), la chaîne de requête conservée telle quelle dans le lien de téléchargement (déjà échappée par le rendu existant).
 - **« Referenced Files »** : le nom `D<id>/new/.<epoch>.diff` est reconnu comme un diff brut ; le nom est toujours échappé à l'affichage, et les autres noms vont à PHP.
 
-Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création de jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` et Mercurial hors champ (les noms de commits Mercurial ne sont que lus en base). Restent à PHP par choix : le dialogue et le sélecteur de révisions d'un commit, les envois des visiteurs aux dialogues de relations (boîte de connexion de PHP), les thèmes sombres et pour daltoniens.
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création de jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` et Mercurial hors champ (les noms de commits Mercurial ne sont que lus en base). Restent à PHP par choix : le dialogue et le sélecteur de révisions d'un commit, les thèmes sombres et pour daltoniens.
+
+- **Dialogues et sélecteurs de relations des visiteurs** : `UsersOnly` ; la page de connexion de PHP pour un `GET`, la boîte « Login Required » pour une requête de workflow ; rien n'est lu au-delà de la session, rien n'est écrit (`parity/web-writes-public/differential-tail-9-anonymous.json`, `anonymous.rs`).
+- **Curseurs des notifications** : la requête du curseur ne filtre plus sur l'utilisateur, comme `PhabricatorNotificationQuery` ; elle ne dit que si une notification de cette clé existe (pour n'importe qui) ; l'histoire doit encore être visible du lecteur (sinon PHP répond) et la liste reste celle de ses propres notifications.
 
 Pas de question ouverte.
