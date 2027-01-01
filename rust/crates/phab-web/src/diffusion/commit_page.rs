@@ -546,9 +546,10 @@ async fn load<S: WebState>(
     )
     .await?;
     let refs = state_query(context, &Query(RefsQuery), json!({"commit": identifier})).await?;
-    let exists = match (&parents, &merges, &refs) {
-        (Some(_), Some(_), Some(_)) => true,
-        (None, None, None) => {
+    let answered = [parents.is_some(), merges.is_some(), refs.is_some()];
+    let exists = match state_answers(answered) {
+        Some(true) => true,
+        Some(false) => {
             let exists = context
                 .call(
                     &Query(phab_app_diffusion::exists_query::ExistsQuery),
@@ -561,7 +562,7 @@ async fn load<S: WebState>(
             }
             false
         }
-        _ => return Err(PageError::Fallback("a commit Git can't read")),
+        None => return Err(PageError::Fallback("a commit Git can't read")),
     };
     let (parents, merges, refs) = (
         parents.unwrap_or(Value::Null),
@@ -1547,4 +1548,37 @@ pub(crate) async fn render<S: WebState>(
     };
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
+}
+
+/// What `loadCommitState()`'s three queries tell, by which of them
+/// answered: all (`Some(true)`, a commit Git has), none (`Some(false)`:
+/// `diffusion.existsquery` decides) or only some (`None`: a commit Git
+/// reads in part, PHP's).
+fn state_answers(answered: [bool; 3]) -> Option<bool> {
+    match answered {
+        [true, true, true] => Some(true),
+        [false, false, false] => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::state_answers;
+
+    #[test]
+    fn commits_git_reads_in_part_are_phps() {
+        assert_eq!(state_answers([true, true, true]), Some(true));
+        assert_eq!(state_answers([false, false, false]), Some(false));
+        for answered in [
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+            [true, true, false],
+            [true, false, true],
+            [false, true, true],
+        ] {
+            assert_eq!(state_answers(answered), None, "{answered:?}");
+        }
+    }
 }

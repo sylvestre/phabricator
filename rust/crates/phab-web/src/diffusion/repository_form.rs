@@ -1175,6 +1175,10 @@ async fn read_only_page<S: WebState>(
     (repository, uri, page): (&Repository, &Uri, &str),
 ) -> Result<Response, PageError> {
     let controls = if page == "policies" {
+        // With Spaces, PHP adds the space selector to the policy controls.
+        if crate::hovercard::spaces_exist(state).await? {
+            return Err(PageError::Fallback("repository forms with Spaces"));
+        }
         let subject = repository.subject();
         let view = subject
             .policy(phab_policy::Capability::VIEW)

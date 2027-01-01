@@ -323,6 +323,11 @@ async fn commit_sequence<S: WebState>(
     context: &Context,
     identifier: &str,
 ) -> Result<(i64, i64), PageError> {
+    // `withIdentifiers()` matches a prefix too: only full hashes are
+    // looked up exactly.
+    if identifier.len() != 40 || !identifier.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(PageError::Fallback("abbreviated commit hashes"));
+    }
     let database = state.database();
     let commit = super::commits::load(
         database,

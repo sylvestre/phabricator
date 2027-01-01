@@ -132,6 +132,10 @@ fn info_view_html(
 
 /// [`info_view_icon()`] whose title is HTML (`setTitle()` of an array of
 /// text and tags).
+///
+/// Neither `title_html` nor `body_html` is escaped: callers must pass only
+/// HTML Rust built (with `phutil_tag` and escaped text), never a value from
+/// a request or the database as is.
 pub(crate) fn info_view_icon_html_title(
     resources: &mut Resources,
     severity: &str,

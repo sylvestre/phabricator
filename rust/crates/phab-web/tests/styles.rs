@@ -5658,6 +5658,21 @@ async fn diffusion_tail_7_pages_render_in_the_phabricator_style() {
         fallback_reason(&response),
         "Diffusion pages Rust doesn't draw"
     );
+    // A configured creation form is PHP's.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (1, 'PHID-FORM-1', 'diffusion.repository', 'default', 'Create Repository', \
+               'users', '{}', 0, 1, 1, 1, 1, 0, 0, 'default')",
+        )
+        .await;
+    let response = get(&test_db, "/diffusion/edit/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "configured repository forms");
+    test_db
+        .execute("DELETE FROM `{ns}_search`.search_editengineconfiguration")
+        .await;
     // The picture form: the builtin pictures, then the default one.
     let page = text(get(&test_db, "/diffusion/picture/1/", Some(ALICE)).await).await;
     for fragment in [
@@ -5671,6 +5686,17 @@ async fn diffusion_tail_7_pages_render_in_the_phabricator_style() {
     }
     let response = get(&test_db, "/diffusion/picture/1/?x=1", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET profileImagePHID = 'PHID-FILE-repo-3' \
+             WHERE id = 1",
+        )
+        .await;
+    let response = get(&test_db, "/diffusion/picture/1/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "repositories with a picture");
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository SET profileImagePHID = NULL WHERE id = 1")
+        .await;
     // The Policies and Symbols pages of the repository form.
     let page = text(get(&test_db, "/diffusion/edit/1/page/policies/", Some(ALICE)).await).await;
     for fragment in [
@@ -5760,6 +5786,19 @@ async fn diffusion_tail_7_pages_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "identity edit actions");
+    // With Spaces, PHP's policy controls have the space selector.
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET versionControlSystem = 'git' \
+             WHERE id = 1; \
+             INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
+               isArchived) VALUES \
+             (1, 'PHID-SPCE-default', 'Default', 'users', 'users', 1, 1, 1, '', 0)",
+        )
+        .await;
+    let response = get(&test_db, "/diffusion/edit/1/page/policies/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "repository forms with Spaces");
     test_db.drop_databases().await;
 }
 
@@ -6866,6 +6905,25 @@ async fn commit_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // An abbreviated commit on the way (PHP's `withIdentifiers()` matches
+    // the prefix): PHP's, once the grandparent has a path change.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_pathchange (repositoryID, pathID, \
+               commitID, changeType, fileType, isDirect, commitSequence) VALUES \
+             (1, 1, 11, 1, 7, 1, 1794600000)",
+        )
+        .await;
+    let response = get(
+        &test_db,
+        &format!("/diffusion/1/browse/master/README;20fb56cd8ff0?before={hash}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "abbreviated commit hashes");
+    test_db
+        .execute("DELETE FROM `{ns}_repository`.repository_pathchange WHERE commitID = 11")
+        .await;
     // The previous commit of a file through a commit Diffusion hasn't
     // imported (the grandparent of `before`): PHP's fatal error.
     test_db
