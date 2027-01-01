@@ -1040,10 +1040,12 @@ fn wanted_list(
         }
         "subscribers" if wanted.subscribers.is_none() => {
             let types = &["PHID-USER-", "PHID-PROJ-"];
+            lists::refuse_non_list(kind, value, typing)?;
             wanted.subscribers = Some(lists::parse(kind, value, types)?);
             wanted.order.push(Action::Subscribers);
         }
         "projects" if wanted.projects.is_none() => {
+            lists::refuse_non_list(kind, value, typing)?;
             wanted.projects = Some(lists::parse(kind, value, &["PHID-PROJ-"])?);
             wanted.order.push(Action::Projects);
         }

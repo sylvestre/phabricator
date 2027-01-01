@@ -133,9 +133,21 @@ pub(crate) enum Control {
         label: String,
         boxes: Vec<(String, String, CheckboxLabel, bool)>,
     },
-    /// `AphrontFormDateControl` of an optional date which is off: the
-    /// day and time it starts at (today, `12:00 AM`) in the viewer's
-    /// formats.
+    /// `AphrontFormCheckboxControl` of a `PhabricatorBoolEditField`
+    /// drawn as a checkbox (`setAsCheckbox(true)`): one box named `name`,
+    /// its value `1` and its text, whose ID is the control's (set before
+    /// it renders, [`Control::WithId`]), then the hidden `<name>.exists`
+    /// input of its checkbox key. It has no label.
+    BoolCheckbox {
+        name: String,
+        text: String,
+        checked: bool,
+    },
+    /// `AphrontFormDateControl`: the day and time of its value, or of the
+    /// start it falls back to (today, `12:00 AM`) in the viewer's formats;
+    /// whether it is optional (`setAllowNull()`: the checkbox) and off
+    /// (no value: `datepicker-disabled`). The control's `setDisabled()`
+    /// doesn't apply to it.
     Date {
         label: String,
         name: String,
@@ -147,6 +159,8 @@ pub(crate) enum Control {
         time_format: String,
         date_format: String,
         week_start: Value,
+        allow_null: bool,
+        off: bool,
     },
     Submit {
         value: String,
@@ -409,6 +423,7 @@ impl Control {
             | Self::SubmitCancel { .. }
             | Self::SubmitCancelText { .. }
             | Self::Handles { .. }
+            | Self::BoolCheckbox { .. }
             | Self::Divider
             | Self::Instructions(_)
             | Self::Html(_) => None,
@@ -441,7 +456,7 @@ impl Control {
             Self::FileUpload { .. } => "phui-form-file-upload",
             Self::Handles { .. } | Self::LabeledHandles { .. } => "aphront-form-control-handles",
             Self::Divider => "aphront-form-control-divider",
-            Self::Checkboxes { .. } | Self::NamedCheckboxes { .. } => {
+            Self::Checkboxes { .. } | Self::NamedCheckboxes { .. } | Self::BoolCheckbox { .. } => {
                 "aphront-form-control-checkbox"
             }
             Self::Date { .. } => "aphront-form-control-date",
@@ -824,6 +839,46 @@ impl Control {
                     Some(&rendered),
                 )
             }
+            Self::BoolCheckbox {
+                name,
+                text,
+                checked,
+            } => {
+                let checkbox = phutil_tag(
+                    "input",
+                    &Attrs::new()
+                        .with("id", id)
+                        .with("type", "checkbox")
+                        .with("name", name)
+                        .with("value", "1")
+                        .with("checked", checked.then_some("checked"))
+                        .with("disabled", disabled_attr()),
+                    None,
+                );
+                let label = phutil_tag("label", &Attrs::new().with("for", id), Some(&escape(text)));
+                let row = phutil_tag(
+                    "tr",
+                    &Attrs::new(),
+                    Some(&format!(
+                        "{}{}",
+                        phutil_tag("td", &Attrs::new(), Some(&checkbox)),
+                        phutil_tag("th", &Attrs::new(), Some(&label))
+                    )),
+                );
+                let exists = phutil_tag(
+                    "input",
+                    &Attrs::new()
+                        .with("type", "hidden")
+                        .with("name", format!("{name}.exists"))
+                        .with("value", "1"),
+                    None,
+                );
+                phutil_tag(
+                    "table",
+                    &Attrs::new().with("class", "aphront-form-control-checkbox-layout"),
+                    Some(&format!("{row}{exists}")),
+                )
+            }
             Self::Checkboxes { .. } | Self::NamedCheckboxes { .. } => {
                 let boxes: Vec<(&str, &str, &CheckboxLabel, bool)> = match self {
                     Self::Checkboxes { name, boxes, .. } => boxes
@@ -883,20 +938,26 @@ impl Control {
                 time_format,
                 date_format,
                 week_start,
+                allow_null,
+                off,
                 ..
             } => {
-                let checkbox = javelin_tag(
-                    resources,
-                    "input",
-                    Attrs::new()
-                        .with("type", "checkbox")
-                        .with("name", format!("{name}_e"))
-                        .with("sigil", "calendar-enable")
-                        .with("class", "aphront-form-date-enabled-input")
-                        .with("value", "1")
-                        .with("checked", A::Null),
-                    None,
-                );
+                let checkbox = if *allow_null {
+                    javelin_tag(
+                        resources,
+                        "input",
+                        Attrs::new()
+                            .with("type", "checkbox")
+                            .with("name", format!("{name}_e"))
+                            .with("sigil", "calendar-enable")
+                            .with("class", "aphront-form-date-enabled-input")
+                            .with("value", "1")
+                            .with("checked", (!*off).then_some("checked")),
+                        None,
+                    )
+                } else {
+                    String::new()
+                };
                 let date_input = javelin_tag(
                     resources,
                     "input",
@@ -968,9 +1029,16 @@ impl Control {
                     resources,
                     "div",
                     Attrs::new()
-                        .with("class", "aphront-form-date-container datepicker-disabled")
+                        .with(
+                            "class",
+                            if *off {
+                                "aphront-form-date-container datepicker-disabled"
+                            } else {
+                                "aphront-form-date-container"
+                            },
+                        )
                         .with("sigil", "phabricator-date-control")
-                        .with("meta", json!({"disabled": true}))
+                        .with("meta", json!({"disabled": off}))
                         .with("id", id),
                     Some(&format!("{checkbox}{date_div}{calendar}{time_div}")),
                 )
@@ -1442,6 +1510,8 @@ fn edit_tokenizer(
         .push("tokenizer-browse-button".to_owned());
     button.view.sigils.push("tokenizer-browse".to_owned());
     let browse_button = button.render(resources);
+    // An empty value is a null PHID (a logged-out visitor's, as the
+    // invitee of a new calendar event): no `value` attribute.
     let initial: String = initial
         .iter()
         .map(|value| {
@@ -1450,7 +1520,7 @@ fn edit_tokenizer(
                 &Attrs::new()
                     .with("type", "hidden")
                     .with("name", format!("{name}.initial[]"))
-                    .with("value", value),
+                    .with("value", (!value.is_empty()).then_some(value.as_str())),
                 None,
             )
         })

@@ -332,6 +332,7 @@ function catalog_editengine() {
     'transactions.editengine.config',
     'files.file',
     'projects.project',
+    'calendar.event',
   );
   foreach ($engine_keys as $engine_key) {
     $engine = PhabricatorEditEngine::getByKey($viewer, $engine_key)
