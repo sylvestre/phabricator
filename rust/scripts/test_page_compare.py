@@ -15,6 +15,38 @@ page_compare = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(page_compare)
 
 
+class ColdMarkupListsTest(unittest.TestCase):
+    def test_the_cold_markup_lists_are_compared_with_and_without_the_cache(self):
+        session, pages = page_compare.phabricator_pages(["--viewer-pages", "cold-markup-1", "s"])
+        self.assertEqual(session, "s")
+        self.assertIn("/D9116", pages)
+        self.assertIn("/typeahead/help/PhabricatorPeopleDatasource/", pages)
+        self.assertEqual(page_compare.COLD_MARKUP_LISTS,
+                         {"cold-markup-1", "cold-markup-1-anonymous"})
+
+    def test_the_visitors_list_needs_no_session(self):
+        session, pages = page_compare.phabricator_pages(
+            ["--viewer-pages", "cold-markup-1-anonymous"])
+        self.assertEqual(session, page_compare.ANONYMOUS)
+        self.assertIn("/D9116?id=9123", pages)
+
+    def test_the_shared_stack_keeps_its_cache(self):
+        saved = os.environ.get("PHAB_COMPARE_DB")
+        try:
+            os.environ["PHAB_COMPARE_DB"] = "phabricator-phabdb-1"
+            self.assertIsNone(page_compare.copy_database())
+            self.assertEqual(page_compare.markup_cache_rows(0), 0)
+            with self.assertRaises(SystemExit):
+                page_compare.compare_phabricator("s", ["/D1"], cold_lists=True)
+            os.environ["PHAB_COMPARE_DB"] = "fab65-db"
+            self.assertEqual(page_compare.copy_database(), "fab65-db")
+        finally:
+            if saved is None:
+                os.environ.pop("PHAB_COMPARE_DB", None)
+            else:
+                os.environ["PHAB_COMPARE_DB"] = saved
+
+
 class PhabricatorPagesTest(unittest.TestCase):
     def test_the_default_list_is_alices(self):
         session, pages = page_compare.phabricator_pages(["phsid"])

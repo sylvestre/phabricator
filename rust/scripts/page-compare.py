@@ -1801,6 +1801,38 @@ DIFFERENTIAL_TAIL_9_VISITOR_PAGES = [
     "/search/rel/revision.has-child/PHID-DREV-5fgap3ce554j55iyper7/",
 ]
 
+# `wip/cold-markup-1`: pages whose remarkup holds views PHP renders as it
+# marks the text up (`preprocessText()`: Review Helper's icons, navigation
+# sequences), which take new metadata IDs when PHP renders the text
+# without a markup cache row and keep the IDs of that render once it is
+# cached. Each page is compared with an empty markup cache (Rust first,
+# then PHP, which fills it) and again with the cache PHP filled
+# (`compare_cold_and_warm()`), whatever the copy held before: the revision
+# pages and changesets of the Mozilla sample with Review Helper comments,
+# the typeahead's help, the projects feed. As alice and admin; on a public
+# copy (after `seed-public-install.sh`), the revisions' diffs for a
+# logged-out visitor.
+COLD_MARKUP_1_PAGES = """
+    /D9115 /D9116 /D9118 /D9119 /D9121 /D9123 /D9124 /D9126 /D9127 /D9128 /D9129
+    /D9131 /D9132 /D9133 /D9138 /D9140 /D9143 /D9145 /D9146 /D9147 /D9148 /D9149
+    /D9151 /D9152 /D9153 /D9155 /D9156 /D9157 /D9158
+    /differential/changeset/?ref=91279 /differential/changeset/?ref=91374
+    /differential/changeset/?ref=91611 /differential/changeset/?ref=91618
+    /differential/changeset/?ref=91699
+    /typeahead/help/DifferentialReviewerDatasource/
+    /typeahead/help/PhabricatorPeopleDatasource/
+    /typeahead/help/PhabricatorProjectLogicalDatasource/
+    /typeahead/help/PhabricatorViewerDatasource/
+    /feed/query/projects/
+""".split()
+COLD_MARKUP_1_VISITOR_PAGES = """
+    /D9116?id=9123 /D9121?id=9133 /D9124?id=9138 /D9126?id=9142 /D9127?id=9149
+    /D9128?id=9156 /D9131?id=9164 /D9132?id=9170 /D9133?id=9174 /D9140?id=9194
+    /D9145?id=9203 /D9146?id=9206 /D9147?id=9209
+    /D9116 /D9124 /D9128 /D9131 /D9146
+    /typeahead/help/PhabricatorPeopleDatasource/
+""".split()
+
 # `wip/files-tail-4`, after `seed-files-tail-4.py`, as alice and admin:
 # F9401's timeline (view policies, subscribers, a name) through its source
 # and hexdump engines and its edit form; the detach dialogs of files which
@@ -3075,11 +3107,9 @@ SEARCH_TAIL_5_VISITOR_PAGES = [
     "/project/query/advanced/",
     "/project/query/edit/",
     "/spaces/query/edit/"]
-# Pages whose remarkup PHP renders and caches on its first visit, as
-# production holds it after any visit (`PhabricatorMarkupOneOff`: Rust
-# reads PHP's cache and goes to PHP without it): PHP draws them once
-# before the comparison.
-PHP_FIRST_VISIT_PAGES = set(TYPEAHEAD_CATALOG_HELP_PAGES)
+# The lists whose pages are compared with and without their markup cache
+# rows (`compare_cold_and_warm()`).
+COLD_MARKUP_LISTS = {"cold-markup-1", "cold-markup-1-anonymous"}
 
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
@@ -3245,6 +3275,11 @@ VIEWER_PAGES = {
     "differential-tail-9": DIFFERENTIAL_TAIL_9_PAGES,
     # The pages of `wip/differential-tail-9` for a logged-out visitor.
     "differential-tail-9-anonymous": DIFFERENTIAL_TAIL_9_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/cold-markup-1`, as alice and admin,
+    # each with and without its markup cache rows.
+    "cold-markup-1": COLD_MARKUP_1_PAGES,
+    # The pages of `wip/cold-markup-1` for a logged-out visitor.
+    "cold-markup-1-anonymous": COLD_MARKUP_1_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/files-tail-4`, after
     # `seed-files-tail-4.py`, as alice and admin.
     "files-tail-4": FILES_TAIL_4_PAGES,
@@ -3477,12 +3512,80 @@ def fetch_phabricator(path, phsid, rust):
     return status, body, served
 
 
-def compare_phabricator(phsid, pages):
+def copy_database():
+    """The database container of the copy compared, or `None` on the
+    shared stack (whose caches page-compare leaves alone)."""
+    database = os.environ.get("PHAB_COMPARE_DB")
+    return database if database and database != "phabricator-phabdb-1" else None
+
+
+def markup_cache_rows(since, delete=False):
+    """The copy's markup cache rows written since `since` (a Unix time,
+    PHP's `dateCreated`), or none on the shared stack; `delete` removes
+    them instead, back to what the cache held before."""
+    database = copy_database()
+    if database is None:
+        return 0
+    where = f"FROM phabricator_cache.cache_markupcache WHERE dateCreated >= {int(since)}"
+    done = subprocess.run(
+        ["docker", "exec", "-i", database, "mysql", "-uroot", "-ppassword", "-N"],
+        input=f"DELETE {where}" if delete else f"SELECT COUNT(*) {where}",
+        capture_output=True, text=True, check=True)
+    return 0 if delete else int(done.stdout.split()[0])
+
+
+def compare_uncached(path, phsid, rust_status, rust, since):
+    """`wip/cold-markup-1`: PHP rendered `path` without a markup cache row
+    and filled it (`loadPreprocessorCaches()`: the block views its
+    `preprocessText()` rendered took new metadata IDs), then Rust read the
+    row. Compares both ways instead: PHP with the row it filled against
+    Rust's page, then both without it (the rows PHP wrote since `since`
+    removed, Rust first, PHP filling them again). The verdict, and whether
+    both renders agree."""
+    php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+    warm = php == rust and php_status == rust_status
+    markup_cache_rows(since, delete=True)
+    cold_rust_status, cold_rust, served = fetch_phabricator(path, phsid, rust=True)
+    cold_php_status, cold_php, _ = fetch_phabricator(path, phsid, rust=False)
+    if served is not True:
+        # Rust leaves the uncached page to PHP.
+        return warm, (php_status, php, rust_status, rust)
+    cold = cold_php == cold_rust and cold_php_status == cold_rust_status
+    if not warm:
+        return False, (php_status, php, rust_status, rust)
+    return cold, (cold_php_status, cold_php, cold_rust_status, cold_rust)
+
+
+def compare_cold_and_warm(path, phsid):
+    """The lists of `COLD_MARKUP_LISTS`: `path` with an empty markup
+    cache (Rust first, then PHP, which fills it), then with the rows PHP
+    filled (PHP, then Rust). Returns the fetches the verdict reports (the
+    first pair which differs, or the warm one) and Rust's `served`, which
+    is a fallback reason if Rust leaves either render to PHP."""
+    markup_cache_rows(0, delete=True)
+    rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+    php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+    cold = (php_status, php, rust_status, rust)
+    php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+    rust_status, rust, warm_served = fetch_phabricator(path, phsid, rust=True)
+    warm = (php_status, php, rust_status, rust)
+    if served is not True:
+        return warm, served
+    if warm_served is not True:
+        return warm, warm_served
+    return (cold if cold[1] != cold[3] or cold[0] != cold[2] else warm), True
+
+
+def compare_phabricator(phsid, pages, cold_lists=False):
+    import time
+    if cold_lists and copy_database() is None:
+        raise SystemExit("the cold-markup lists empty the markup cache: a copy only")
     print(f"{'page':48} {'php':>4} {'rust':>4}  verdict")
     for path in pages:
-        if path in PHP_FIRST_VISIT_PAGES:
-            fetch_phabricator(path, phsid, rust=False)
-        if RUST_FIRST:
+        since = time.time()
+        if cold_lists:
+            (php_status, php, rust_status, rust), served = compare_cold_and_warm(path, phsid)
+        elif RUST_FIRST:
             rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
             php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
         else:
@@ -3494,6 +3597,13 @@ def compare_phabricator(phsid, pages):
             verdict = f"(PHP serves it: {served})"
         elif php == rust and php_status == rust_status:
             verdict = "same"
+        elif not RUST_FIRST and not cold_lists and markup_cache_rows(since):
+            # PHP's page was its first render of texts it hadn't cached,
+            # Rust's read the cache PHP filled: the same page gives the
+            # same verdict whatever ran before it.
+            same, (php_status, php, rust_status, rust) = compare_uncached(
+                path, phsid, rust_status, rust, since)
+            verdict = "same" if same else "DIFFERENT"
         else:
             verdict = "DIFFERENT"
         print(f"{path:48} {php_status:>4} {rust_status:>4}  {verdict}")
@@ -3554,7 +3664,8 @@ def listed_pages(args):
                                                       ["herald-tail-4-anonymous"],
                                                       ["herald-tail-5-anonymous"],
                                                       ["feed-tail-4-anonymous"],
-                                                      ["differential-tail-9-anonymous"]):
+                                                      ["differential-tail-9-anonymous"],
+                                                      ["cold-markup-1-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         pages = VIEWER_PAGES[args[1]]
@@ -3574,7 +3685,8 @@ def listed_pages(args):
 def main():
     args = sys.argv[1:]
     if args[:2] == ["--style", "phabricator"]:
-        compare_phabricator(*phabricator_pages(args[2:]))
+        cold_lists = args[2:3] == ["--viewer-pages"] and args[3:4] and args[3] in COLD_MARKUP_LISTS
+        compare_phabricator(*phabricator_pages(args[2:]), cold_lists=bool(cold_lists))
         return
     phsid = args[0]
     pages = PAGES

@@ -8,8 +8,9 @@
 //! to PHP.
 //!
 //! In the Phabricator style, the document is a `PHUIRemarkupView` in a
-//! `PHUIDocumentView`, rendered as PHP's markup cache holds the one-off
-//! ([`crate::remarkup::render_phui_view()`]).
+//! `PHUIDocumentView`, rendered as PHP's markup cache holds the one-off,
+//! or as PHP renders it when it fills the cache
+//! ([`crate::remarkup::render_phui_view_uncached_too()`]).
 
 use std::sync::{Arc, OnceLock};
 
@@ -276,9 +277,15 @@ async fn phabricator<S: WebState>(
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     crate::phui::layout::document_view_resources(&mut resources);
-    let content =
-        crate::remarkup::render_phui_view(state, &viewer.user.viewer(), &mut resources, text)
-            .await?;
+    // PHP renders the navigation sequences of a help it hasn't cached as
+    // it fills the cache.
+    let content = crate::remarkup::render_phui_view_uncached_too(
+        state,
+        &viewer.user.viewer(),
+        &mut resources,
+        text,
+    )
+    .await?;
     let body = crate::phui::layout::document_view(&mut resources, &Header::new(title), &content);
     let page = page::Page {
         title: title.to_owned(),
