@@ -782,6 +782,23 @@ pub(crate) async fn load<S: WebState>(
     })
 }
 
+/// What [`cursor_story()`] answers for a cursor the viewer can't load.
+const CURSOR_NOT_LOADED: &str = "a cursor the viewer can't load";
+
+/// Whether the viewer loads the story of the cursor `key`: PHP's invalid
+/// cursor error when they don't.
+pub(crate) async fn cursor_is_visible<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: u64,
+) -> Result<bool, PageError> {
+    match cursor_story(state, viewer, key).await {
+        Ok(_) => Ok(true),
+        Err(PageError::Fallback(reason)) if reason == CURSOR_NOT_LOADED => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// The story of the cursor `key` (`?after=`), as the viewer loads it:
 /// `None` when it has no comments to render, a fallback when the viewer
 /// can't load it (PHP's invalid cursor).
@@ -820,7 +837,7 @@ async fn cursor_story<S: WebState>(
         .chain(stories.hidden)
         .next()
         .map(Some)
-        .ok_or(PageError::Fallback("a cursor the viewer can't load"))
+        .ok_or(PageError::Fallback(CURSOR_NOT_LOADED))
 }
 
 /// A `repository_identity` as its handle shows it.

@@ -2101,6 +2101,32 @@ async fn the_feed_renders_in_both_styles() {
         )),
         "{page}"
     );
+    // `wip/feed-tail-4`: a cursor whose story the viewer can't load (its
+    // object is gone) is PHP's invalid cursor, as a cursor naming no story.
+    let gone = ((NOW as u64 - 3_600) << 32) + 9;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_feed`.feed_storydata (phid, chronologicalKey, storyType, \
+               storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-gone', \
+               {gone}, 'PhabricatorApplicationTransactionFeedStory', \
+               '{{\"objectPHID\":\"PHID-DREV-gone\",\"transactionPHIDs\":[]}}', \
+               'PHID-USER-bob', 1, 1)"
+        ))
+        .await;
+    let response = get(&test_db, &format!("/feed/?after={gone}"), Some(ALICE)).await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(&format!(
+            "Cursor &quot;{gone}&quot; does not identify a valid object in query \
+             &quot;PhabricatorFeedQuery&quot;."
+        )),
+        "{page}"
+    );
+    test_db
+        .execute("DELETE FROM `{ns}_feed`.feed_storydata WHERE phid = 'PHID-STRY-gone'")
+        .await;
     // A story alone, titled "Story", without the application's menu.
     assert_page_contains(
         &test_db,
