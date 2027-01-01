@@ -45,7 +45,7 @@ fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError 
 }
 
 /// `DifferentialRevisionSearchEngine`.
-const ENGINE: Engine = Engine {
+pub(crate) const ENGINE: Engine = Engine {
     class: "DifferentialRevisionSearchEngine",
     base: "/differential/",
     application_uri: "/differential/",

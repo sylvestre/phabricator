@@ -11654,6 +11654,41 @@ async fn the_authors_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // The changesets' advanced search, which saves the empty query, and
+    // their saved queries (`wip/differential-tail-9`).
+    assert_page_contains(
+        &test_db,
+        "/differential/diff/30/changesets/query/advanced/",
+        &[
+            "<title>\u{2699} Query: Advanced Search</title>",
+            r#"<a href="/differential/diff/30/" class="phui-crumb-view"><span class="phui-crumb-name"> Diff 30</span> </a>"#,
+            r#"<form class="" action="/differential/diff/30/changesets/query/advanced/" method="POST">"#,
+            r#"<select name="order" id="UQ0_0"><option value="newest">Creation (Newest First)</option><option value="oldest">Creation (Oldest First)</option></select>"#,
+            r#"\u003ca href=\&quot;\/differential\/query\/active\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eActive Revisions"#,
+        ],
+    )
+    .await;
+    let saved = rows(
+        &test_db,
+        "SELECT CAST(parameters AS CHAR) AS line FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'DifferentialChangesetSearchEngine'",
+    )
+    .await;
+    assert_eq!(
+        saved,
+        [r#"{"diffPHIDs":[],"ids":[],"phids":[],"order":null}"#]
+    );
+    assert_page_contains(
+        &test_db,
+        "/differential/diff/30/changesets/query/edit/",
+        &[
+            "<title>\u{2699} Saved Queries</title>",
+            r#"<span class="phui-crumb-name"> Diff 30</span>"#,
+            r#"<span class="phui-header-header">Global Saved Queries</span>"#,
+            r#"<a href="/search/default/all/DifferentialChangesetSearchEngine/""#,
+        ],
+    )
+    .await;
     // A builtin query's "Edit Query": its page, the form hidden, no
     // results (`wip/differential-tail-9`); disabled, PHP's.
     assert_page_contains(
