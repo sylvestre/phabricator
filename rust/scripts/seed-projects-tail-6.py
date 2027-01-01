@@ -1,10 +1,3 @@
-Where it runs in the tag script's order: after the alice, admin, common
-and realdata lists (and `seed-herald-tail.py`) on the private copy, after
-realdata-anonymous on the public one (after `seed-public-install.sh`),
-as `seed-projects-tail.py` does: the stories of its subprojects and
-milestones (parent and milestone transactions, which Rust's feed leaves
-to PHP) show on `/feed/`, `/`, `/home/` and alice's and admin's profiles,
-which those lists check. Its own lists find the projects by name.
 #!/usr/bin/env python3
 """Gives a copy of the development stack the subprojects and milestones
 `wip/projects-tail-6` ported, through PHP (Conduit and its web forms), for
@@ -29,10 +22,13 @@ What it makes, as admin, in PHP, unless a project of the name exists
   (all users: alice passes its own policy, not its parent's);
 - alice watches "Tail6 Parent" ("Watching Ancestor" on its children).
 
-Where it runs in the tag script's order: anywhere after the copy is made
-(and after `seed-public-install.sh` on the public copy, whose visitors'
-list it serves); it changes no project the other lists show, and its
-lists find the projects by name.
+Where it runs in the tag script's order: after the alice, admin, common
+and realdata lists (and `seed-herald-tail.py`) on the private copy, after
+realdata-anonymous on the public one (after `seed-public-install.sh`),
+as `seed-projects-tail.py` does: the stories of its subprojects and
+milestones (parent and milestone transactions, which Rust's feed leaves
+to PHP) show on `/feed/`, `/`, `/home/` and alice's and admin's profiles,
+which those lists check. Its own lists find the projects by name.
 """
 
 import json
