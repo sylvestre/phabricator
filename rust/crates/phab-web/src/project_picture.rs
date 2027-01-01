@@ -130,12 +130,10 @@ async fn pictures<S: WebState>(
     state: &S,
     viewer: &WebUser,
     project: &Project,
+    parent: Option<&Project>,
 ) -> Result<Pictures, PageError> {
     let database = state.database();
     let config = state.config();
-    if project.is_milestone() {
-        return Err(PageError::Fallback("milestones' picture form"));
-    }
     let key = |name: &str| {
         projects::builtin_file_key(name)
             .map_err(|_| PageError::Fallback("builtin image keys Rust can't compute"))
@@ -154,7 +152,9 @@ async fn pictures<S: WebState>(
     let Some(serde_json::Value::String(compose_icon)) = icons.display_icon(project) else {
         return Err(PageError::Fallback("a project icon which is not a string"));
     };
-    let compose_color = compose_color(&project.color).to_owned();
+    // `getDisplayColor()`: a milestone's is its parent's.
+    let display = crate::project_profile::member_source(project, parent);
+    let compose_color = compose_color(&display.color).to_owned();
     let compose_key = projects::compose_icon_file_key(&compose_icon, &compose_color)
         .map_err(|_| PageError::Fallback("builtin image keys Rust can't compute"))?;
     keys.push(default_key.clone());
@@ -228,7 +228,7 @@ pub(crate) async fn form<S: WebState>(
         choices,
         has_current,
         compose: (compose_icon, compose_color, compose_uri),
-    } = pictures(state, viewer, project).await?;
+    } = pictures(state, viewer, project, menu.parent()).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     resources.require("people-profile-css");

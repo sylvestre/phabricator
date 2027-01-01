@@ -204,20 +204,10 @@ pub(super) fn chrome_and_crumbs(
         icon: Some(application.icon.to_owned()),
     };
     let (chrome, crumbs) = match &engine.owner {
-        Owner::Project(project) => {
-            if project.parent_phid.is_some() {
-                return Err(PageError::Fallback("the crumbs of subprojects"));
-            }
-            let crumbs = vec![
-                crumb(&crate::project_search::PROJECTS, "/project/"),
-                Crumb {
-                    name: project.name.clone(),
-                    href: Some(format!("/project/profile/{}/", project.id)),
-                    icon: None,
-                },
-            ];
-            (&crate::project_edit_page::PROJECTS_DIALOG, crumbs)
-        }
+        Owner::Project(project) => (
+            &crate::project_edit_page::PROJECTS_DIALOG,
+            crate::project_profile::project_crumbs(project, &engine.ancestors),
+        ),
         Owner::Home => (&HOME_DIALOG, vec![crumb(&crate::home_page::HOME, "/home/")]),
         Owner::Favorites => (
             &FAVORITES_DIALOG,

@@ -18,8 +18,7 @@
 //! spaces, configured forms), query strings other than one `parent` or
 //! `milestone` naming a project by ID or PHID (PHP prefills fields from
 //! the others), parents which don't exist (PHP fails), milestones as
-//! parents (PHP's "No Milestones" and "No Subprojects" dialogs),
-//! subprojects as parents (their ancestors' crumbs), and milestone forms
+//! parents (PHP's "No Milestones" and "No Subprojects" dialogs), and milestone forms
 //! of projects which have milestones (the "Previous Milestone" hint).
 
 use std::sync::Arc;
@@ -92,6 +91,9 @@ pub(crate) async fn create_with_form<S: WebState>(
 struct Parent {
     project: Project,
     milestone: bool,
+    /// The parent's crumbs (`setProject()`, `buildApplicationCrumbs()`):
+    /// its ancestors and itself.
+    crumbs: Vec<Crumb>,
 }
 
 /// The parent a query string names: `None` without one, an error for
@@ -154,15 +156,18 @@ async fn load_parent<S: WebState>(
     if project.is_milestone() {
         return Err(PageError::Fallback("milestones as parents (PHP's dialogs)"));
     }
-    if project.parent_phid.is_some() {
-        return Err(PageError::Fallback("the crumbs of subprojects"));
-    }
     if milestone && web::max_milestone_number(database, &project).await? > 0 {
         return Err(PageError::Fallback(
             "milestone forms with a previous milestone",
         ));
     }
-    Ok(Parent { project, milestone })
+    let ancestors = crate::project_profile::load_ancestors(state, &project).await?;
+    let crumbs = crate::project_profile::project_crumbs(&project, &ancestors);
+    Ok(Parent {
+        project,
+        milestone,
+        crumbs,
+    })
 }
 
 async fn form<S: WebState>(
@@ -625,6 +630,9 @@ async fn render<S: WebState>(
     let action = action.to_owned();
     // The parent's field comes first (`parent`, `milestone`), its handle
     // drawn with the form, as PHP draws it.
+    let parent_crumbs = parent
+        .as_ref()
+        .map(|parent| (parent.crumbs.clone(), parent.project.id));
     let parent_field = parent.map(|parent| {
         let (label, name) = if parent.milestone {
             ("Milestone Of", "milestone")
@@ -670,16 +678,11 @@ async fn render<S: WebState>(
         href: Some("/project/".to_owned()),
         icon: Some(PROJECTS.icon.to_owned()),
     }];
-    if let Some(parent) = parent {
-        // `setProject()`, then `buildApplicationCrumbs()`.
-        crumbs.push(Crumb {
-            name: parent.project.name.clone(),
-            href: Some(format!("/project/profile/{}/", parent.project.id)),
-            icon: None,
-        });
+    if let Some((parent_crumbs, parent_id)) = parent_crumbs {
+        crumbs = parent_crumbs;
         crumbs.push(Crumb {
             name: "Subprojects".to_owned(),
-            href: Some(format!("/project/subprojects/{}/", parent.project.id)),
+            href: Some(format!("/project/subprojects/{parent_id}/")),
             icon: None,
         });
     }

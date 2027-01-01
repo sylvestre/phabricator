@@ -1102,6 +1102,98 @@ def project_requests():
     return requests
 
 
+# The subprojects and milestones `--projects` makes through PHP before it
+# asks anything (`wip/projects-tail-6`): the dump has none, and their pages,
+# forms and dialogs, and their parents', are what the hierarchy adds. Each
+# `(name, kind, parent)`: `parent` is the index of a root project among
+# those with the policies "users" (by ID), or the name of one made first.
+PROJECT_HIERARCHY = [
+    ("Census Subproject", "parent", 0),
+    ("Census Milestone", "milestone", 0),
+    ("Census Second Milestone", "milestone", 0),
+    ("Census Subproject Milestone", "milestone", "Census Subproject"),
+    ("Census Other Milestone", "milestone", 1),
+]
+
+
+def project_hierarchy():
+    """Makes `PROJECT_HIERARCHY` through PHP as admin, each project unless
+    one of its name exists, so runs before and after on the same copy ask
+    the same projects: subprojects by `project.edit`
+    (`PARITY_ADMIN_TOKEN`), milestones by the creation form (PHP's
+    `project.edit` fails on a `milestone` transaction)."""
+    token = os.environ.get("PARITY_ADMIN_TOKEN")
+    if not token:
+        return
+    phsid = sessions(["admin"])["admin"]
+    csrf = csrf_token(phsid)
+    roots = [phid for (phid,) in query(
+        "SELECT phid FROM phabricator_project.project WHERE parentProjectPHID IS NULL "
+        "AND viewPolicy = 'users' AND editPolicy = 'users' AND status = 0 ORDER BY id")]
+    for name, kind, parent in PROJECT_HIERARCHY:
+        named = dict(query("SELECT name, phid FROM phabricator_project.project"))
+        if name in named:
+            continue
+        parent_phid = named.get(parent) if isinstance(parent, str) else roots[parent]
+        if kind == "milestone":
+            (parent_id,) = query("SELECT id FROM phabricator_project.project "
+                                 f"WHERE phid = '{parent_phid}'")[0]
+            subprocess.run(
+                ["curl", "-s", "-o", "/dev/null", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+                 "-b", f"phsid={phsid}", "-d", "__form__=1", "-d", "editEngine=true",
+                 "--data-urlencode", f"name={name}", "--data-urlencode", f"__csrf__={csrf}",
+                 f"{STACK}/project/edit/?milestone={parent_id}"], check=False)
+            continue
+        params = {"transactions": [{"type": kind, "value": parent_phid},
+                                   {"type": "name", "value": name}],
+                  "__conduit__": {"token": token}}
+        subprocess.run(
+            ["curl", "-s", "-o", "/dev/null", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+             "--data-urlencode", f"params={json_text(params)}", "-d", "output=json",
+             "-d", "__conduit__=1", f"{STACK}/api/project.edit"], check=False)
+
+
+# The project links PHP's project pages draw (`href="..."`, and the
+# `"href":"..."` of dropdown menus and behaviors), as `--projects` follows
+# them (`wip/projects-tail-6`).
+PROJECT_LINK = re.compile(r'(?:href="|"href":")((?:/project/|/tag/)[^"#]*)"')
+
+
+def project_links(urls, minted, viewers, jobs):
+    """The project links PHP's pages of `urls` draw for each viewer, not
+    in `urls`: `{viewer: {(link, workflow): pages}}` (`dashboard_links()`
+    with `PROJECT_LINK`)."""
+    def links(job):
+        viewer, url = job
+        cookie = [] if minted[viewer] is None else ["-b", f"phsid={minted[viewer]}"]
+        done = subprocess.run(
+            ["curl", "-s", "--max-time", "120", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+             *cookie, STACK + url],
+            capture_output=True, text=True, errors="replace", check=False)
+        text = done.stdout.replace("\\/", "/").replace("&quot;", '"')
+        found = set()
+        for match in PROJECT_LINK.finditer(text):
+            link = html.unescape(match.group(1))
+            link = re.sub(r"\\u([0-9a-f]{4})", lambda m: chr(int(m.group(1), 16)), link)
+            if match.group(0).startswith("href="):
+                start = text.rfind("<", 0, match.start())
+                around = text[start:text.find(">", match.end()) + 1]
+            else:
+                start = text.rfind("{", 0, match.start())
+                around = text[start:text.find("}", match.end()) + 1]
+            found.add((link, "workflow" in around))
+        return viewer, url, found
+    import concurrent.futures
+    known = set(urls)
+    result = {viewer: collections.defaultdict(set) for viewer in viewers}
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        for viewer, url, found in pool.map(links, [(v, u) for v in viewers for u in urls]):
+            for link, workflow in found:
+                if link not in known:
+                    result[viewer][(link, workflow)].add(url)
+    return result
+
+
 def ask_projects(viewers, minted, jobs):
     """Asks `project_requests()` of every viewer (Conduit as the viewers
     with an API token in `PARITY_<NAME>_TOKEN`): reads concurrently,
@@ -1110,6 +1202,7 @@ def ask_projects(viewers, minted, jobs):
     import json
     tokens = {viewer: csrf_token(minted[viewer]) if viewer != "anonymous" else ""
               for viewer in viewers}
+    project_hierarchy()
     listed = project_requests()
     results = []
     # The viewers' PHIDs, for the removal of their own watch (`"self"`).
@@ -1165,6 +1258,34 @@ def ask_projects(viewers, minted, jobs):
                             "X-Phab-Skip-Rust: 1", "-b", f"phsid={session}",
                             f"{STACK}/project/picture/{pid}/"], check=False)
     run([(viewer, r) for viewer in viewers for r in listed if r[0] == "read"], jobs)
+    # The project pages themselves and the project links they draw
+    # (`wip/projects-tail-6`): menus' items, the hierarchy's links, lists
+    # with parameters; workflow links as their dialog's request.
+    shown_pages = ["/project/", "/project/query/all/", "/project/query/active/",
+                   "/project/query/joined/", "/project/query/watching/"]
+    for pid, slug in query(
+            "SELECT p.id, (SELECT s.slug FROM phabricator_project.project_slug s "
+            "WHERE s.projectPHID = p.phid ORDER BY s.id LIMIT 1) "
+            "FROM phabricator_project.project p ORDER BY p.id"):
+        shown_pages += [f"/project/{page}/{pid}/" for page in (
+            "view", "profile", "members", "subprojects", "manage")]
+        if slug and slug != "NULL":
+            shown_pages.append(f"/tag/{slug}/")
+    run([(viewer, ("read", "project page", url, None)) for viewer in viewers
+         for url in shown_pages], jobs)
+    asked = {r[2] for r in listed} | set(shown_pages)
+    found = project_links(shown_pages, minted, viewers, jobs)
+    linked = []
+    for viewer in viewers:
+        for link, workflow in sorted(found[viewer]):
+            if link in asked:
+                continue
+            kind = "link " + re.sub(r"/[0-9]+(?=/|$)", "/N", link.split("?")[0]) \
+                + ("?" if "?" in link else "")
+            linked.append((viewer, ("read", kind + (" dialog" if workflow else ""), link,
+                                    "workflow" if workflow else None)))
+    print(f"{len(linked)} project link requests", file=sys.stderr)
+    run(linked, jobs)
     run([(viewer, r) for viewer in users for r in listed if r[0] == "conduit"], jobs)
     for viewer in users:
         run([(viewer, r) for r in listed if r[0] == "write"], 1)

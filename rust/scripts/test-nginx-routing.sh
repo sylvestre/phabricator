@@ -165,6 +165,8 @@ check "the project creation form goes to Rust with the opt-in" "rust /project/ed
 check "the subproject form goes to Rust with the opt-in" "rust /project/edit/?parent=1" -b "$optin" "$site/project/edit/?parent=1"
 check "the default project form goes to Rust with the opt-in" "rust /project/edit/form/default/" -b "$optin" "$site/project/edit/form/default/"
 check "new projects Rust leaves are replayed with their body" "php /project/edit/ x=fallback" -X POST -d 'x=fallback' -b "$optin" "$site/project/edit/"
+check "the no-create project dialog goes to Rust with the opt-in" "rust /project/edit/nocreate/" -b "$optin" "$site/project/edit/nocreate/"
+check "other project edit actions go to PHP" "php /project/edit/nomanage/ " -b "$optin" "$site/project/edit/nomanage/"
 check "other project forms go to PHP" "php /project/edit/form/2/ " -b "$optin" "$site/project/edit/form/2/"
 check "new projects go to PHP without the opt-in" "php /project/edit/ " "$site/project/edit/"
 check "joining projects goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/project/update/1/join/"

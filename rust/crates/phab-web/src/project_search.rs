@@ -227,7 +227,17 @@ pub(crate) async fn render<S: WebState>(
     // "All") and their pages, queries built from the parameters (which
     // PHP saves for them too) and the advanced search of the empty query;
     // saved queries are PHP's.
-    let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
+    let plain_advanced = key == Some("advanced")
+        && (query.is_none_or(str::is_empty)
+            || crate::search_form::edited_key(query)
+                .ok()
+                .flatten()
+                .is_some_and(|edited| {
+                    ENGINE
+                        .builtins_of(true)
+                        .iter()
+                        .any(|(builtin, _)| *builtin == edited)
+                }));
     if viewer.is_anonymous()
         && !plain_advanced
         && key.is_some_and(|key| ENGINE.builtin(Some(key)).is_none())
@@ -711,9 +721,9 @@ async fn saved_controls<S: WebState>(
 
 /// `/project/query/advanced/[?query=<key>]`: the form alone, of the
 /// saved query `key`, or of the empty query PHP builds from the request
-/// and saves (`saveQuery()`, a GET write); no results, no "Save Query".
-/// The forms of builtin and named queries (titled with their names, the
-/// box with "Edit Query") are PHP's.
+/// and saves (`saveQuery()`, a GET write); no results, no "Save Query";
+/// of a builtin query, the page of the named query with its form hidden.
+/// The forms of named queries are PHP's.
 async fn render_advanced<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -727,9 +737,36 @@ async fn render_advanced<S: WebState>(
     }
     let key = match edited {
         Some(key) if ENGINE.builtin(Some(&key)).is_some() => {
-            return Err(PageError::Fallback(
-                "the advanced search of a builtin query",
-            ));
+            // The builtin query as the viewer's named query, its form
+            // hidden behind "Edit Query" (`wip/projects-tail-6`).
+            let builtin = ENGINE
+                .builtin(Some(&key))
+                .map_or(key.as_str(), |builtin| builtin.0);
+            let icons = Icons::load(state.config());
+            // The viewer's own token, which PHP renders from their handle.
+            crate::hovercard::load_handles(
+                state,
+                viewer,
+                std::slice::from_ref(&viewer.user.phid),
+            )
+            .await?;
+            let built = controls(viewer, builtin, &icons, false)?;
+            let builtin_controls = move |_: &str| built.clone();
+            return crate::diffusion::search::builtin_advanced(
+                state,
+                viewer,
+                (headers, "/project/query/advanced/"),
+                &ENGINE,
+                builtin,
+                crate::diffusion::search::Advanced {
+                    empty: serde_json::Map::new(),
+                    controls: Vec::new(),
+                    builtin_controls: Some(&builtin_controls),
+                    crumb_actions: crumb_actions(viewer),
+                    navigation: Vec::new(),
+                },
+            )
+            .await;
         }
         Some(key) => {
             if ENGINE

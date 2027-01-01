@@ -7,9 +7,8 @@
 //!
 //! Left to PHP (`421`): viewers with favorite policy projects (the
 //! `policy.favorites` setting), installs with Spaces (the control's space
-//! menu), members of subprojects, and policies which are neither global,
-//! object, user, project nor custom policies, or which the viewer can't
-//! see.
+//! menu), and policies which are neither global, object, user, project
+//! nor custom policies, or which the viewer can't see.
 
 use phab_app_project::Project;
 use phab_core::{Phid, PhidType};
@@ -84,7 +83,7 @@ enum Spaced {
 }
 
 /// The policies of an object's form.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Policies {
     /// The policies `loadPage()` lists, sorted.
     listed: Vec<Policy>,
@@ -442,9 +441,9 @@ async fn default_projects<S: WebState>(
         .map(|row| phab_db::rows::text(row, "src").map(Phid::new))
         .collect::<Result<Vec<_>, _>>()?;
     let mut projects = phab_app_project::storage::load_by_phid(database, &phids).await?;
-    if projects.iter().any(|project| project.parent_phid.is_some()) {
-        return Err(PageError::Fallback("members of subprojects"));
-    }
+    // Subprojects and their parents are listed as root projects are (a
+    // parent's materialized members are its subprojects'); the policy
+    // query drops those whose ancestors the viewer can't see.
     projects.retain(|project| !project.is_milestone() && !project.is_archived());
     projects.sort_by_key(|project| std::cmp::Reverse(project.id));
     let (mut projects, _) = phab_app_project::policy::visible_projects(

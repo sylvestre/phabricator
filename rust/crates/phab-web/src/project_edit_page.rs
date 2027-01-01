@@ -54,21 +54,17 @@ pub(crate) async fn dialog<S: WebState>(
     dialog: &Dialog,
     project: Option<&Project>,
 ) -> Result<Response, PageError> {
-    let mut crumbs = vec![Crumb {
-        name: PROJECTS.name.to_owned(),
-        href: Some("/project/".to_owned()),
-        icon: Some(PROJECTS.icon.to_owned()),
-    }];
-    if let Some(project) = project {
-        if project.parent_phid.is_some() {
-            return Err(PageError::Fallback("the crumbs of subprojects"));
+    let crumbs = match project {
+        Some(project) => {
+            let ancestors = crate::project_profile::load_ancestors(state, project).await?;
+            crate::project_profile::project_crumbs(project, &ancestors)
         }
-        crumbs.push(Crumb {
-            name: project.name.clone(),
-            href: Some(format!("/project/profile/{}/", project.id)),
-            icon: None,
-        });
-    }
+        None => vec![Crumb {
+            name: PROJECTS.name.to_owned(),
+            href: Some("/project/".to_owned()),
+            icon: Some(PROJECTS.icon.to_owned()),
+        }],
+    };
     crate::revision_edit_page::application_dialog_page(
         state,
         viewer,
@@ -238,9 +234,13 @@ pub(crate) async fn render<S: WebState>(
         .await?
         .unwrap_or_default();
     let choices = Choices::load(config);
+    // Milestones have no icon, color nor policies (`willConfigureFields()`).
+    let milestone = project.is_milestone();
     // `getColor()`: archived projects are "disabled", which the select
     // doesn't offer.
-    let color = if project.is_archived() {
+    let color = if milestone {
+        String::new()
+    } else if project.is_archived() {
         "disabled".to_owned()
     } else if choices.has_color(&project.color) {
         project.color.clone()
@@ -259,7 +259,11 @@ pub(crate) async fn render<S: WebState>(
         project.edit_policy.as_str(),
         project.join_policy.as_str(),
     ];
+    if milestone && matches!(refused, Some(Refused::Policies { .. })) {
+        return Err(PageError::Fallback("policies of milestones"));
+    }
     let (policies, shown, refused_policies) = match &refused {
+        _ if milestone => (Policies::default(), stored, [false; 3]),
         Some(Refused::Policies {
             shown, excluded, ..
         }) => {
@@ -283,6 +287,7 @@ pub(crate) async fn render<S: WebState>(
     ]
     .into_iter()
     .zip(shown.into_iter().zip(refused_policies))
+    .filter(|_| !milestone)
     {
         policy_controls.push(crate::phui::edit_page::with_error(
             Control::Policy {
@@ -352,20 +357,24 @@ pub(crate) async fn render<S: WebState>(
             required: false,
             chunk_threshold,
         },
-        Control::IconSet {
+    ];
+    if !milestone {
+        controls.push(Control::IconSet {
             label: "Icon".to_owned(),
             name: "icon".to_owned(),
             value: project.icon.clone(),
             display,
             select_uri: "/file/iconset/projects/select/".to_owned(),
             button_text: "Choose Icon...".to_owned(),
-        },
-        Control::Select {
+        });
+        controls.push(Control::Select {
             label: "Color".to_owned(),
             name: "color".to_owned(),
             value: Some(color),
             options: choices.colors,
-        },
+        });
+    }
+    controls.extend([
         Control::EditText {
             label: "Additional Hashtags".to_owned(),
             name: "slugs".to_owned(),
@@ -373,7 +382,7 @@ pub(crate) async fn render<S: WebState>(
             required: false,
             caption: None,
         },
-    ];
+    ]);
     controls.extend(policy_controls);
     controls.push(Control::SubmitCancel {
         value: "Save Changes".to_owned(),

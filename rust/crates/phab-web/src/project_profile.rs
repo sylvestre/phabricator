@@ -39,6 +39,48 @@ pub(crate) struct ProjectMenu {
     pub(crate) engine: Engine,
     /// The navigation's items, with the selected one marked.
     pub(crate) items: Vec<ListItem>,
+    /// The project's ancestors, the root first, for the crumbs.
+    pub(crate) ancestors: Vec<Project>,
+}
+
+/// The ancestors of `project`, the root first (`getAncestorProjects()`,
+/// reversed), for the crumbs of the project controllers; a project
+/// whose ancestors can't all be loaded goes to PHP.
+pub(crate) async fn load_ancestors<S: WebState>(
+    state: &S,
+    project: &Project,
+) -> Result<Vec<Project>, PageError> {
+    if project.parent_phid.is_none() {
+        return Ok(Vec::new());
+    }
+    let graph =
+        phab_app_project::policy::Graph::load(state.database(), std::slice::from_ref(project))
+            .await?;
+    let mut ancestors: Vec<Project> = graph
+        .ancestors(project)
+        .ok_or(PageError::Fallback("projects whose ancestors don't exist"))?
+        .into_iter()
+        .cloned()
+        .collect();
+    ancestors.reverse();
+    Ok(ancestors)
+}
+
+/// `buildApplicationCrumbs()` of the project controllers: the
+/// application, then the project's ancestors from the root and the
+/// project, each to its profile.
+pub(crate) fn project_crumbs(project: &Project, ancestors: &[Project]) -> Vec<Crumb> {
+    let mut crumbs = vec![Crumb {
+        name: PROJECTS.name.to_owned(),
+        href: Some("/project/".to_owned()),
+        icon: Some(PROJECTS.icon.to_owned()),
+    }];
+    crumbs.extend(ancestors.iter().chain([project]).map(|project| Crumb {
+        name: project.name.clone(),
+        href: Some(format!("/project/profile/{}/", project.id)),
+        icon: None,
+    }));
+    crumbs
 }
 
 impl ProjectMenu {
@@ -63,10 +105,14 @@ impl ProjectMenu {
         let Owner::Project(project) = &engine.owner else {
             return Err(PageError::Fallback("a menu which isn't a project's"));
         };
-        if project.parent_phid.is_some() {
-            return Err(PageError::Fallback("subprojects and milestones"));
-        }
         if project.space_phid.is_some() {
+            return Err(PageError::Fallback("projects in spaces"));
+        }
+        let ancestors = engine.ancestors.clone();
+        if ancestors
+            .iter()
+            .any(|ancestor| ancestor.space_phid.is_some())
+        {
             return Err(PageError::Fallback("projects in spaces"));
         }
         let image = crate::datasource::project_images(state, viewer, std::slice::from_ref(project))
@@ -83,30 +129,25 @@ impl ProjectMenu {
         Ok(Self {
             engine,
             items: list,
+            ancestors,
         })
     }
 
-    /// The crumbs of the project's pages: the application, the project,
-    /// then `last`.
+    /// The crumbs of the project's pages: the application, the project's
+    /// ancestors, the project, then `last`.
     pub(crate) fn crumbs(&self, last: &str) -> Vec<Crumb> {
-        let project = self.project();
-        vec![
-            Crumb {
-                name: PROJECTS.name.to_owned(),
-                href: Some("/project/".to_owned()),
-                icon: Some(PROJECTS.icon.to_owned()),
-            },
-            Crumb {
-                name: project.name.clone(),
-                href: Some(format!("/project/profile/{}/", project.id)),
-                icon: None,
-            },
-            Crumb {
-                name: last.to_owned(),
-                href: None,
-                icon: None,
-            },
-        ]
+        let mut crumbs = project_crumbs(self.project(), &self.ancestors);
+        crumbs.push(Crumb {
+            name: last.to_owned(),
+            href: None,
+            icon: None,
+        });
+        crumbs
+    }
+
+    /// The project's parent, for milestones and subprojects.
+    pub(crate) fn parent(&self) -> Option<&Project> {
+        self.ancestors.last()
     }
 
     /// The page around `body`.
@@ -384,9 +425,10 @@ pub(crate) async fn members<S: WebState>(
     let database = state.database();
     let as_viewer = viewer.user.viewer();
     let viewer_phid = &viewer.user.phid;
+    // Milestones have their parent's members (`willFilterPage()`).
     let members = phab_app_project::storage::load_edge_destinations(
         database,
-        &project.phid,
+        &member_source(project, menu.parent()).phid,
         edges::PROJECT_MATERIALIZED_MEMBER,
     )
     .await?;
@@ -429,9 +471,16 @@ pub(crate) async fn members<S: WebState>(
             ("project.can.lock", phab_policy::POLICY_ADMIN),
         )
         .await?;
-    let joinable = project_policy(state, viewer, &project.join_policy)
-        .await?
-        .ok_or(PageError::Fallback("join policies Rust can't describe"))?;
+    // Milestones show no join policy.
+    let joinable = if project.is_milestone() {
+        None
+    } else {
+        Some(
+            project_policy(state, viewer, &project.join_policy)
+                .await?
+                .ok_or(PageError::Fallback("join policies Rust can't describe"))?,
+        )
+    };
     let member_rows = user_rows(state, viewer, &members, false).await?;
     let watcher_rows = user_rows(state, viewer, &watchers, false).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
@@ -501,28 +550,37 @@ pub(crate) async fn members<S: WebState>(
         ..Action::link(lock_name, format!("/project/lock/{id}/"))
     });
     let (panel_header, note, show_join) = if project.is_milestone() {
-        return Err(PageError::Fallback("subprojects and milestones"));
+        // The name of the milestone icon.
+        let icons = phab_app_project::typeahead::Icons::load(state.config());
+        let Some(serde_json::Value::String(name)) = icons.display_name(project) else {
+            return Err(PageError::Fallback("unusual project icons"));
+        };
+        (
+            name,
+            "Members of the parent project are members of this project.",
+            false,
+        )
     } else if has_subprojects {
         (
-            "Parent Project",
+            "Parent Project".to_owned(),
             "Members of all subprojects are members of this project.",
             false,
         )
     } else if is_locked {
         (
-            "Locked Project",
+            "Locked Project".to_owned(),
             "Users with access may join this project, but may not leave.",
             true,
         )
     } else {
         (
-            "Normal Project",
+            "Normal Project".to_owned(),
             "Users with access may join and leave this project.",
             true,
         )
     };
-    let mut panels = vec![(panel_header.to_owned(), escape(note))];
-    if show_join {
+    let mut panels = vec![(panel_header, escape(note))];
+    if let Some(joinable) = joinable.filter(|_| show_join) {
         panels.push((
             "Joinable By".to_owned(),
             format!(
@@ -689,9 +747,32 @@ pub(crate) async fn profile<S: WebState>(
     let database = state.database();
     let config = state.config();
     let (_, has_subprojects) = phab_app_project::web::membership_flags(database, project).await?;
-    if has_subprojects || project.is_milestone() || has_milestones(state, project).await? {
-        return Err(PageError::Fallback("subprojects and milestones"));
-    }
+    // `getDisplayName()`: milestones show as "Parent (Milestone)".
+    let parent = menu.parent();
+    let display_name = project.display_name(parent);
+    // `buildMilestoneList()` and `buildSubprojectList()`: the active
+    // children the viewer sees, if the flags say there are any.
+    let milestone_list = if has_milestones(state, project).await? {
+        let mut milestones = visible_children(state, viewer, project, true).await?;
+        // `setOrderVector(array('milestoneNumber', 'id'))`: the newest first.
+        milestones.sort_by_key(|milestone| {
+            std::cmp::Reverse((milestone.milestone_number, milestone.id))
+        });
+        milestones
+    } else {
+        Vec::new()
+    };
+    let subproject_list = if has_subprojects {
+        // The query's default order (by name, as MySQL sorts them:
+        // `load_children()`'s), the first 25.
+        let mut subprojects = visible_children(state, viewer, project, false).await?;
+        subprojects.truncate(25);
+        subprojects
+    } else {
+        Vec::new()
+    };
+    let milestone_items = project_list_items(state, viewer, &milestone_list).await?;
+    let subproject_items = project_list_items(state, viewer, &subproject_list).await?;
     if config
         .value("projects.subtypes")
         .is_some_and(|value| !value.is_null())
@@ -719,13 +800,15 @@ pub(crate) async fn profile<S: WebState>(
             .remove(0),
         )
     };
-    let view_policy = project_policy(state, viewer, &project.view_policy)
+    // A milestone has its parent's policies (`getPolicy()`).
+    let view_policy = project_policy(state, viewer, &member_source(project, parent).view_policy)
         .await?
         .ok_or(PageError::Fallback("view policies Rust can't describe"))?;
     let viewer_phid = &viewer.user.phid;
+    // Milestones have their parent's members (`willFilterPage()`).
     let members = phab_app_project::storage::load_edge_destinations(
         database,
-        &project.phid,
+        &member_source(project, parent).phid,
         edges::PROJECT_MATERIALIZED_MEMBER,
     )
     .await?;
@@ -735,7 +818,20 @@ pub(crate) async fn profile<S: WebState>(
         phab_app_project::storage::OBJECT_HAS_WATCHER,
     )
     .await?;
-    let is_watcher = watchers.contains(viewer_phid);
+    let is_watcher = !viewer.is_anonymous() && watchers.contains(viewer_phid);
+    // `isUserAncestorWatcher()`: the parent's watchers, not further up.
+    let is_ancestor_watcher = match parent {
+        Some(parent) if !viewer.is_anonymous() && !is_watcher => {
+            phab_app_project::storage::load_edge_destinations(
+                database,
+                &parent.phid,
+                phab_app_project::storage::OBJECT_HAS_WATCHER,
+            )
+            .await?
+            .contains(viewer_phid)
+        }
+        _ => is_watcher,
+    };
     let icons = phab_app_project::typeahead::Icons::load(config);
     let (Some(serde_json::Value::String(icon)), Some(serde_json::Value::String(icon_name))) =
         (icons.display_icon(project), icons.display_name(project))
@@ -804,7 +900,31 @@ pub(crate) async fn profile<S: WebState>(
     }
     main.push_str(&feed_box.render(&mut resources));
     let panel_uri = format!("/project/members/{id}/");
-    let side = format!(
+    let mut side = String::new();
+    for (items, header) in [
+        (milestone_items, "Milestones"),
+        (subproject_items, "Subprojects"),
+    ] {
+        if items.is_empty() {
+            continue;
+        }
+        let mut list_box = ObjectBox::new();
+        list_box.header = Some(Header {
+            action_links: vec![Button {
+                text: Some("View All".to_owned()),
+                icon: Some(Icon::new("fa-list-ul")),
+                ..Button::link(format!("/project/subprojects/{id}/"))
+            }],
+            ..Header::new(header)
+        });
+        list_box.background = Some("phui-box-blue-property".to_owned());
+        list_box.object_list = Some(ObjectList {
+            items,
+            ..ObjectList::default()
+        });
+        side.push_str(&list_box.render(&mut resources));
+    }
+    side.push_str(&format!(
         "{}{}",
         UserList {
             header: "Members",
@@ -828,23 +948,34 @@ pub(crate) async fn profile<S: WebState>(
             panel: Some(panel_uri),
         }
         .render(&mut resources),
-    );
-    let (watch_icon, watch_text, watch_href) = if is_watcher {
+    ));
+    let (watch_icon, watch_text, watch_href, watch_disabled) = if is_ancestor_watcher && !is_watcher
+    {
+        (
+            "fa-eye",
+            "Watching Ancestor",
+            format!("/project/watch/{id}/?via=profile"),
+            true,
+        )
+    } else if is_watcher {
         (
             "fa-eye-slash",
             "Unwatch Project",
             format!("/project/unwatch/{id}/?via=profile"),
+            false,
         )
     } else {
         (
             "fa-eye",
             "Watch Project",
             format!("/project/watch/{id}/?via=profile"),
+            false,
         )
     };
     let mut watch = Button {
         text: Some(watch_text.to_owned()),
         icon: Some(Icon::new(watch_icon)),
+        disabled: watch_disabled,
         ..Button::link(watch_href)
     };
     watch.view.workflow = true;
@@ -874,7 +1005,7 @@ pub(crate) async fn profile<S: WebState>(
             ..Tag::default()
         }),
         policy: Some((phid.clone(), view_policy.icon, view_policy.name)),
-        ..Header::new(project.name.clone())
+        ..Header::new(display_name.clone())
     }
     .render(&mut resources);
     let body = crate::phui::views::two_column(
@@ -887,15 +1018,111 @@ pub(crate) async fn profile<S: WebState>(
     let mut crumbs = menu.crumbs("");
     crumbs.pop();
     let page = Page {
-        title: project.name.clone(),
+        title: display_name,
         ..menu.page("", crumbs)
     };
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
 }
 
+/// The project whose members are `project`'s: a milestone's parent.
+pub(crate) fn member_source<'a>(project: &'a Project, parent: Option<&'a Project>) -> &'a Project {
+    match parent {
+        Some(parent) if project.is_milestone() => parent,
+        _ => project,
+    }
+}
+
+/// The active milestones (`milestones`) or subprojects of `project` the
+/// viewer sees, subprojects by name as MySQL sorts them.
+async fn visible_children<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    project: &Project,
+    milestones: bool,
+) -> Result<Vec<Project>, PageError> {
+    let children: Vec<Project> =
+        phab_app_project::storage::load_children(state.database(), &project.phid)
+            .await?
+            .into_iter()
+            .filter(|child| child.is_milestone() == milestones && !child.is_archived())
+            .collect();
+    visible_list(state, viewer, children).await
+}
+
+/// `projects` the viewer sees, in their order.
+pub(crate) async fn visible_list<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    projects: Vec<Project>,
+) -> Result<Vec<Project>, PageError> {
+    if projects.is_empty() {
+        return Ok(projects);
+    }
+    let (visible, _) = phab_app_project::policy::visible_projects(
+        state.database(),
+        state.config(),
+        &viewer.user.viewer(),
+        projects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    Ok(visible)
+}
+
+/// `PhabricatorProjectListView::renderList()` without the member and
+/// watcher icons: each project's name, its picture and display icon, to
+/// `/project/view/<id>/`. Projects in spaces (whose items name their
+/// space) go to PHP.
+pub(crate) async fn project_list_items<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    projects: &[Project],
+) -> Result<Vec<ObjectItem>, PageError> {
+    if projects.is_empty() {
+        return Ok(Vec::new());
+    }
+    if projects
+        .iter()
+        .any(|project| project.space_phid.is_some() && !project.is_milestone())
+    {
+        return Err(PageError::Fallback("projects in spaces"));
+    }
+    let icons = phab_app_project::typeahead::Icons::load(state.config());
+    let images = crate::datasource::project_images(state, viewer, projects).await?;
+    let mut items = Vec::new();
+    for project in projects {
+        let (Some(serde_json::Value::String(icon)), Some(serde_json::Value::String(icon_name))) =
+            (icons.display_icon(project), icons.display_name(project))
+        else {
+            return Err(PageError::Fallback("unusual project icons"));
+        };
+        let image = images
+            .get(&project.phid)
+            .ok_or(PageError::Fallback("a project image Rust can't find"))?;
+        let mut item = ObjectItem {
+            header: project.name.clone(),
+            href: Some(format!("/project/view/{}/", project.id)),
+            image_uri: Some(image.clone()),
+            ..ObjectItem::default()
+        };
+        item.attributes.push(Attribute::Deferred(vec![
+            DeferredPiece::Icon(Box::new(Icon::new(icon))),
+            DeferredPiece::Html(format!(" {}", escape(&icon_name))),
+        ]));
+        if project.is_archived() {
+            item.icons
+                .push(("fa-ban".to_owned(), "Archived".to_owned()));
+            item.disabled = true;
+        }
+        items.push(item);
+    }
+    Ok(items)
+}
+
 /// `getHasMilestones()`.
-async fn has_milestones<S: WebState>(state: &S, project: &Project) -> Result<bool, PageError> {
+pub(crate) async fn has_milestones<S: WebState>(state: &S, project: &Project) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT hasMilestones FROM {} WHERE id = ?",

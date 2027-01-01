@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use phab_app_dashboard::menu::Mode;
 use phab_app_differential::storage as differential;
 use phab_app_harbormaster::web::{Transaction, TransactionTable};
-use phab_app_project::{policy, storage};
+use phab_app_project::{Project, policy, storage};
 use phab_core::{Phid, PhidType};
 use phab_policy::Capability;
 use serde_json::{Value, json};
@@ -52,11 +52,10 @@ const ITEM_MANAGE: &str = "project.manage";
 const ITEM_SUBPROJECTS: &str = "project.subprojects";
 
 /// `GET /project/subprojects/<id>/` in the Phabricator style
-/// (`PhabricatorProjectSubprojectsController`), for a project without
-/// subprojects or milestones: the curtain of the actions which create
-/// them (without the extensions of an object's curtain), and their empty
-/// lists. Projects with children, which are subprojects or milestones
-/// themselves, and what [`ProjectMenu`] refuses go to PHP.
+/// (`PhabricatorProjectSubprojectsController`): the lists of the
+/// subprojects and milestones the viewer sees, the curtain of the actions
+/// which create them (without the extensions of an object's curtain),
+/// and for a milestone the notice that it has neither.
 #[expect(
     clippy::too_many_lines,
     reason = "PHP builds the page in one method, whose order the metadata follows"
@@ -78,14 +77,28 @@ pub(crate) async fn subprojects<S: WebState>(
     let project = menu.project();
     let database = state.database();
     let config = state.config();
-    if !storage::load_children(database, &project.phid)
-        .await?
-        .is_empty()
-    {
-        return Err(PageError::Fallback(
-            "projects with subprojects or milestones",
-        ));
-    }
+    // `supportsSubprojects()`, `supportsMilestones()`: not for milestones.
+    let allows_children = !project.is_milestone();
+    let (subprojects, milestones) = if allows_children {
+        let children = storage::load_children(database, &project.phid).await?;
+        let (milestones, subprojects): (Vec<_>, Vec<_>) =
+            children.into_iter().partition(Project::is_milestone);
+        // Subprojects by name, as `load_children()` has them; milestones
+        // by number then ID, the newest first.
+        let subprojects = crate::project_profile::visible_list(state, viewer, subprojects).await?;
+        let mut milestones =
+            crate::project_profile::visible_list(state, viewer, milestones).await?;
+        milestones.sort_by_key(|milestone| {
+            std::cmp::Reverse((milestone.milestone_number, milestone.id))
+        });
+        (subprojects, milestones)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let subproject_items =
+        crate::project_profile::project_list_items(state, viewer, &subprojects).await?;
+    let milestone_items =
+        crate::project_profile::project_list_items(state, viewer, &milestones).await?;
     let as_viewer = viewer.user.viewer();
     let can_edit = policy::has_capability(
         database,
@@ -112,62 +125,111 @@ pub(crate) async fn subprojects<S: WebState>(
     // `newCurtainView()` gives the action list its ID.
     let action_list_id = resources.unique_id();
     // `buildCurtainView()`: the first subproject warns first.
-    let can_child = can_create && can_edit;
-    let actions = vec![
-        // Without subprojects: the warning first, or the disabled form.
+    let can_child = can_create && can_edit && allows_children;
+    let subproject_action = if can_child && subprojects.is_empty() {
         Action {
             icon: Some("fa-plus".to_owned()),
-            disabled: !can_child,
             workflow: true,
-            ..if can_child {
-                Action::link("Create Subproject", format!("/project/warning/{id}/"))
-            } else {
-                Action::link("Create Subproject", format!("/project/edit/?parent={id}"))
-            }
-        },
+            ..Action::link("Create Subproject", format!("/project/warning/{id}/"))
+        }
+    } else {
         Action {
             icon: Some("fa-plus".to_owned()),
             disabled: !can_child,
             workflow: !can_child,
-            ..Action::link("Create Milestone", format!("/project/edit/?milestone={id}"))
+            ..Action::link("Create Subproject", format!("/project/edit/?parent={id}"))
+        }
+    };
+    let milestone_text = if allows_children && !milestones.is_empty() {
+        "Create Next Milestone"
+    } else {
+        "Create Milestone"
+    };
+    let actions = vec![
+        subproject_action,
+        Action {
+            icon: Some("fa-plus".to_owned()),
+            disabled: !can_child,
+            workflow: !can_child,
+            ..Action::link(milestone_text, format!("/project/edit/?milestone={id}"))
         },
     ];
+    let panels = if allows_children {
+        [
+            (
+                "Subprojects".to_owned(),
+                if subprojects.is_empty() {
+                    "Subprojects can be created for this project."
+                } else {
+                    "This project has subprojects."
+                }
+                .to_owned(),
+            ),
+            (
+                "Milestones".to_owned(),
+                if milestones.is_empty() {
+                    "Milestones can be created for this project."
+                } else {
+                    "This project has milestones."
+                }
+                .to_owned(),
+            ),
+        ]
+    } else {
+        [
+            (
+                "Subprojects".to_owned(),
+                "This project is a milestone, and milestones may not have subprojects."
+                    .to_owned(),
+            ),
+            (
+                "Milestones".to_owned(),
+                "This project is already a milestone, and milestones may not have their own \
+                 milestones."
+                    .to_owned(),
+            ),
+        ]
+    };
     let name = project.name.clone();
     // The controller's, then the page's.
     resources.require("project-view-css");
     // `PHUITwoColumnView`: the main column, the curtain, then the header.
     let mut main = String::new();
-    for (kind, no_data) in [
-        ("Subprojects", "This project has no subprojects."),
-        ("Milestones", "This project has no milestones."),
-    ] {
-        let mut list_box = ObjectBox::new();
-        list_box.header_text = Some(format!("{name} {kind}"));
-        list_box.background = Some("phui-box-blue-property".to_owned());
-        list_box.children = Box::new(move |resources: &mut Resources| {
-            crate::phui::views::ObjectList {
-                no_data: Some(no_data.to_owned()),
-                ..crate::phui::views::ObjectList::default()
-            }
-            .render(resources)
-        });
-        main.push_str(&list_box.render(&mut resources));
+    if allows_children {
+        for (kind, no_data, items) in [
+            (
+                "Subprojects",
+                "This project has no subprojects.",
+                subproject_items,
+            ),
+            (
+                "Milestones",
+                "This project has no milestones.",
+                milestone_items,
+            ),
+        ] {
+            let mut list_box = ObjectBox::new();
+            list_box.header_text = Some(format!("{name} {kind}"));
+            list_box.background = Some("phui-box-blue-property".to_owned());
+            list_box.children = Box::new(move |resources: &mut Resources| {
+                crate::phui::views::ObjectList {
+                    items,
+                    no_data: Some(no_data.to_owned()),
+                    ..crate::phui::views::ObjectList::default()
+                }
+                .render(resources)
+            });
+            main.push_str(&list_box.render(&mut resources));
+        }
+    } else {
+        main.push_str(&crate::phui::layout::info_view_icon(
+            &mut resources,
+            "notice",
+            None,
+            Some("Milestone projects do not support subprojects or milestones."),
+        ));
     }
-    let side = crate::phui::views::curtain(
-        &mut resources,
-        &action_list_id,
-        &actions,
-        &[
-            (
-                "Subprojects".to_owned(),
-                "Subprojects can be created for this project.".to_owned(),
-            ),
-            (
-                "Milestones".to_owned(),
-                "Milestones can be created for this project.".to_owned(),
-            ),
-        ],
-    );
+    let side = crate::phui::views::curtain(&mut resources, &action_list_id, &actions, &panels);
     let header = Header {
         action_list_id: Some(action_list_id),
         icon: Some("fa-sitemap".to_owned()),
@@ -698,9 +760,13 @@ pub(crate) async fn manage<S: WebState>(
     if project.is_archived() {
         return Err(PageError::Fallback("archived projects"));
     }
-    let view_policy = crate::project_profile::project_policy(state, viewer, &project.view_policy)
+    // A milestone has its parent's policies, name and color.
+    let owner = crate::project_profile::member_source(project, menu.parent());
+    let view_policy = crate::project_profile::project_policy(state, viewer, &owner.view_policy)
         .await?
         .ok_or(PageError::Fallback("view policies Rust can't describe"))?;
+    let display_name = project.display_name(menu.parent());
+    let display_color = owner.color.clone();
     // The description field's section (`appendFieldsToPropertyList()`),
     // marked up as the profile marks it up.
     let description = storage::load_description(database, &project.phid).await?;
@@ -769,9 +835,9 @@ pub(crate) async fn manage<S: WebState>(
     // `PHUITwoColumnView`: the property section, the timeline, the
     // curtain, then the header.
     let looks_like = Tag {
-        name: project.name.clone(),
+        name: display_name,
         icon: Some(icon),
-        color: Some(project.color.clone()),
+        color: Some(display_color),
         href: Some(project.uri()),
         ..Tag::default()
     };

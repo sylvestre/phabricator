@@ -110,6 +110,8 @@ pub(crate) struct Engine {
     builtins: Vec<Builtin>,
     /// The item types `shouldEnableForObject()` turns off.
     disabled: &'static [&'static str],
+    /// A project's ancestors, the root first (none for other menus).
+    pub(crate) ancestors: Vec<Project>,
 }
 
 /// A page ID from the route: digits, or the page doesn't exist.
@@ -169,6 +171,7 @@ impl Engine {
                     can_edit,
                     builtins: menu::portal_builtins(),
                     disabled: &[],
+                    ancestors: Vec::new(),
                     owner: Owner::Portal(portal),
                 }
             }
@@ -180,7 +183,7 @@ impl Engine {
                 let project = projects::load_by_id(database, id)
                     .await?
                     .ok_or(PageError::NotFound)?;
-                let visible = project_policy::visible_projects(
+                let (mut visible, graph) = project_policy::visible_projects(
                     database,
                     state.config(),
                     &as_viewer,
@@ -188,12 +191,19 @@ impl Engine {
                     state.now(),
                 )
                 .await
-                .map_err(harbormaster::internal)?
-                .0
-                .pop();
-                let Some(project) = visible else {
+                .map_err(harbormaster::internal)?;
+                let Some(project) = visible.pop() else {
                     return Err(crate::projects::view_rejection(state, &as_viewer, &project).await);
                 };
+                // The ancestors, the root first, for the crumbs
+                // (`buildApplicationCrumbs()`).
+                let mut ancestors: Vec<Project> = graph
+                    .ancestors(&project)
+                    .ok_or(PageError::Fallback("projects whose ancestors don't exist"))?
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                ancestors.reverse();
                 let can_edit = project_edit::has(state, viewer, &project, Capability::EDIT).await?;
                 let milestone = project.is_milestone();
                 let mut builtins = vec![
@@ -217,6 +227,7 @@ impl Engine {
                     } else {
                         &[]
                     },
+                    ancestors,
                     owner: Owner::Project(project),
                 }
             }
@@ -253,6 +264,7 @@ impl Engine {
                     can_edit,
                     builtins,
                     disabled: &[],
+                    ancestors: Vec::new(),
                 }
             }
             MenuRef::Favorites => {
@@ -273,6 +285,7 @@ impl Engine {
                     can_edit,
                     builtins: favorites::builtins(),
                     disabled: &[],
+                    ancestors: Vec::new(),
                 }
             }
         })
