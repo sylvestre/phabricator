@@ -7,9 +7,8 @@
 //!
 //! Left to PHP (`421`): viewers with favorite policy projects (the
 //! `policy.favorites` setting), installs with Spaces (the control's space
-//! menu), members of subprojects, and policies which are neither global,
-//! object, user, project nor custom policies, or which the viewer can't
-//! see.
+//! menu), and policies which are neither global, object, user, project
+//! nor custom policies, or which the viewer can't see.
 
 use phab_app_project::Project;
 use phab_core::{Phid, PhidType};
@@ -84,7 +83,7 @@ enum Spaced {
 }
 
 /// The policies of an object's form.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Policies {
     /// The policies `loadPage()` lists, sorted.
     listed: Vec<Policy>,
@@ -420,16 +419,21 @@ impl Policies {
     }
 }
 
-/// The active projects the viewer is a member of, newest first, up to
+/// The active projects the viewer is a member of, by name (in the column's
+/// collation, `PhabricatorProjectQuery`'s default order), up to
 /// [`DEFAULT_PROJECTS`] the viewer can see.
 async fn default_projects<S: WebState>(
     state: &S,
     viewer: &WebUser,
 ) -> Result<Vec<Project>, PageError> {
     let database = state.database();
+    // `PhabricatorProjectQuery`'s default order: by name, in the
+    // column's collation, which decides which projects the limit keeps.
     let sql = format!(
-        "SELECT src FROM {} WHERE type = ? AND dst = ?",
-        database.table("project", "edge")
+        "SELECT e.src FROM {} e JOIN {} p ON p.phid = e.src \
+         WHERE e.type = ? AND e.dst = ? ORDER BY p.name ASC",
+        database.table("project", "edge"),
+        database.table("project", "project")
     );
     let rows = phab_db::sqlx::query(&sql)
         .bind(phab_db::edges::PROJECT_MATERIALIZED_MEMBER)
@@ -441,12 +445,17 @@ async fn default_projects<S: WebState>(
         .iter()
         .map(|row| phab_db::rows::text(row, "src").map(Phid::new))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut projects = phab_app_project::storage::load_by_phid(database, &phids).await?;
-    if projects.iter().any(|project| project.parent_phid.is_some()) {
-        return Err(PageError::Fallback("members of subprojects"));
+    let mut loaded = phab_app_project::storage::load_by_phid(database, &phids).await?;
+    let mut projects = Vec::with_capacity(loaded.len());
+    for phid in &phids {
+        if let Some(index) = loaded.iter().position(|project| project.phid == *phid) {
+            projects.push(loaded.swap_remove(index));
+        }
     }
+    // Subprojects and their parents are listed as root projects are (a
+    // parent's materialized members are its subprojects'); the policy
+    // query drops those whose ancestors the viewer can't see.
     projects.retain(|project| !project.is_milestone() && !project.is_archived());
-    projects.sort_by_key(|project| std::cmp::Reverse(project.id));
     let (mut projects, _) = phab_app_project::policy::visible_projects(
         database,
         state.config(),

@@ -93,9 +93,10 @@ async fn visible<S: WebState>(
 }
 
 /// The policy exception of a project the viewer can't see, as the
-/// project controllers raise it (`executeOne()`). Subprojects and
-/// milestones, which their parent's policies hide too, go to PHP. A
-/// project in a space the viewer can't see is rejected for its space.
+/// project controllers raise it (`executeOne()`), for subprojects and
+/// milestones with the policy PHP rejects them with (their own, or
+/// their parent's); those in spaces go to PHP. A project in a space the
+/// viewer can't see is rejected for its space.
 pub(crate) async fn view_rejection<S: WebState>(
     state: &S,
     viewer: &Viewer,
@@ -117,18 +118,77 @@ pub(crate) async fn view_rejection_by<S: WebState>(
     project: &Project,
     controller: crate::error_pages::Controller,
 ) -> PageError {
+    let mut view_policy = project.view_policy.clone();
     if project.parent_phid.is_some() {
-        return PageError::Fallback("policy exceptions of subprojects");
+        match hierarchy_rejection_policy(state, viewer, project).await {
+            Ok(Some(policy)) => view_policy = policy,
+            Ok(None) => return PageError::Fallback("policy exceptions of subprojects"),
+            Err(error) => return error,
+        }
     }
     crate::error_pages::view_rejection_in_space(
         state,
         viewer,
         project.space_phid.as_ref(),
-        ("Project", &project.view_policy),
+        ("Project", &view_policy),
         &["Members of a project can always view it."],
         controller,
     )
     .await
+}
+
+/// The policy whose opaque explanation the view exception of a subproject
+/// or a milestone gives: the primary check's (`getPolicy()`: a
+/// subproject's own, a milestone's parent's) if the viewer fails it,
+/// else the parent's (`applyExtendedPolicyChecks()` rejects the object
+/// with the policy of the ancestor it couldn't see). `None` for what PHP
+/// explains otherwise: projects or ancestors in spaces, damaged graphs.
+async fn hierarchy_rejection_policy<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    project: &Project,
+) -> Result<Option<String>, PageError> {
+    let graph = policy::Graph::load(state.database(), std::slice::from_ref(project)).await?;
+    let Some(ancestors) = graph.ancestors(project) else {
+        return Ok(None);
+    };
+    if project.space_phid.is_some()
+        || ancestors
+            .iter()
+            .any(|ancestor| ancestor.space_phid.is_some())
+    {
+        return Ok(None);
+    }
+    let Some(parent) = ancestors.first() else {
+        return Ok(None);
+    };
+    // The primary check, without the extended policy of the parent: the
+    // project (a milestone's parent) as a root project.
+    let owner = if project.is_milestone() {
+        *parent
+    } else {
+        project
+    };
+    let detached = Project {
+        parent_phid: None,
+        milestone_number: None,
+        ..owner.clone()
+    };
+    let primary = policy::has_capability(
+        state.database(),
+        state.config(),
+        viewer,
+        &detached,
+        phab_policy::Capability::VIEW,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    Ok(Some(if primary {
+        parent.view_policy.clone()
+    } else {
+        owner.view_policy.clone()
+    }))
 }
 
 async fn user_items<S: WebState>(state: &S, phids: &[Phid]) -> Result<Vec<Item>, PageError> {

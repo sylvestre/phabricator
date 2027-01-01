@@ -181,7 +181,7 @@ async fn controller_dialog_page<S: WebState>(
     (engine, resources): (&Engine, Resources),
     dialog: &PhuiDialog,
 ) -> Result<Response, PageError> {
-    let (chrome, crumbs) = chrome_and_crumbs(engine)?;
+    let (chrome, crumbs) = chrome_and_crumbs(engine);
     crate::revision_edit_page::application_dialog_page_in(
         state,
         viewer,
@@ -194,9 +194,7 @@ async fn controller_dialog_page<S: WebState>(
 }
 
 /// The menu controller's chrome and crumbs (`buildApplicationCrumbs()`).
-pub(super) fn chrome_and_crumbs(
-    engine: &Engine,
-) -> Result<(&'static Application, Vec<Crumb>), PageError> {
+pub(super) fn chrome_and_crumbs(engine: &Engine) -> (&'static Application, Vec<Crumb>) {
     // The application's crumb, to its base URI.
     let crumb = |application: &Application, href: &str| Crumb {
         name: application.name.to_owned(),
@@ -204,20 +202,10 @@ pub(super) fn chrome_and_crumbs(
         icon: Some(application.icon.to_owned()),
     };
     let (chrome, crumbs) = match &engine.owner {
-        Owner::Project(project) => {
-            if project.parent_phid.is_some() {
-                return Err(PageError::Fallback("the crumbs of subprojects"));
-            }
-            let crumbs = vec![
-                crumb(&crate::project_search::PROJECTS, "/project/"),
-                Crumb {
-                    name: project.name.clone(),
-                    href: Some(format!("/project/profile/{}/", project.id)),
-                    icon: None,
-                },
-            ];
-            (&crate::project_edit_page::PROJECTS_DIALOG, crumbs)
-        }
+        Owner::Project(project) => (
+            &crate::project_edit_page::PROJECTS_DIALOG,
+            crate::project_profile::project_crumbs(project, &engine.ancestors),
+        ),
         Owner::Home => (&HOME_DIALOG, vec![crumb(&crate::home_page::HOME, "/home/")]),
         Owner::Favorites => (
             &FAVORITES_DIALOG,
@@ -241,7 +229,7 @@ pub(super) fn chrome_and_crumbs(
             ],
         ),
     };
-    Ok((chrome, crumbs))
+    (chrome, crumbs)
 }
 
 /// `result`, an invalid CSRF token being the exception of the menu's
@@ -255,9 +243,7 @@ pub(super) async fn in_menu_controller<S: WebState, T>(
     let Err(PageError::InvalidCsrf(None)) = result else {
         return result;
     };
-    let Ok((application, crumbs)) = chrome_and_crumbs(engine) else {
-        return Err(PageError::InvalidCsrf(None));
-    };
+    let (application, crumbs) = chrome_and_crumbs(engine);
     let required = if matches!(engine.owner, Owner::Project(_)) {
         navigation_required(engine, &engine.load_items(state, Mode::Combined).await?)
     } else {

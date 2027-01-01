@@ -2537,3 +2537,18 @@ Fichiers : `rust/crates/phab-web/src/feed_builder.rs`, `feed_search.rs`, `feed.r
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création de jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` et Mercurial hors champ ; `feed.for_email` (décision en attente). Restent à PHP par choix : les vues `html` de `feed.query`, `/feed/transactions/` (non routé), `/notification/?unread=1`, les notifications fantômes.
 
 Pas de question ouverte.
+
+## Ajouts du 1er janvier 2027, projets, sixième passe : sous-projets et jalons (`wip/projects-tail-6`)
+
+Fichiers : `rust/crates/phab-web/src/project_profile.rs`, `project_manage_page.rs`, `project_create_page.rs`, `project_edit_page.rs`, `project_edit.rs`, `project_picture.rs`, `projects.rs`, `project_search.rs`, `policy_control.rs`, `profile_menu/` (partagé : les ancêtres du moteur, `chrome_and_crumbs()` sans `Result`), `diffusion/search.rs` (`builtin_advanced()` rendue `pub(crate)`), `apps/project/src/policy.rs` (`Graph::ancestors()`, ajout pur), `rust/nginx/rust-web.conf` (`/project/edit/nocreate/`). Aucune écriture nouvelle : toutes les pages portées sont des lectures ; les envois de jalons, de sous-projets et de parents restent à PHP.
+
+- **Visibilité des sous-projets et jalons** : chaque page charge le projet sous la politique du lecteur, politique étendue du parent comprise (`visible_projects()`, qui écarte aussi les graphes abîmés ou en boucle) ; les listes du profil et de la page des sous-projets ne montrent que les enfants actifs que le lecteur voit ; les fils d'Ariane nomment des ancêtres que le lecteur voit forcément (la politique étendue l'exige), et un ancêtre absent renvoie la page à PHP.
+- **Exceptions de politique** : Rust rend l'exception de PHP avec la politique qui échoue (celle du projet, celle du parent pour un jalon, sinon celle du parent quand la politique étendue échoue) ; les espaces et les graphes abîmés restent à PHP. Un sous-projet d'un parent caché donne la même page qu'un projet racine caché : rien n'en révèle l'existence de plus que PHP.
+- **Contrôles de politique** : les sous-projets et parents dont le lecteur est membre sont proposés comme chez PHP, filtrés par la politique du lecteur, les cinq premiers par nom (ordre par défaut de `PhabricatorProjectQuery`, dans la collation de la colonne) ; ce ne sont que des choix offerts, l'envoi reste vérifié comme avant.
+- **Formulaires de création** : le parent est chargé avec les capacités de vue et d'édition exigées (les exceptions de PHP sinon), `project.create` vérifié d'abord ; le « jalon précédent » est un enfant du parent, que le lecteur voit puisqu'un jalon a les politiques de son parent ; les dialogues « No Milestones » / « No Subprojects » reprennent l'identifiant tel que donné (ID ou PHID déjà validés, échappé à l'affichage).
+- **Recherche avancée des requêtes prédéfinies** : le formulaire ne sauve rien ; les visiteurs n'y accèdent que pour les requêtes prédéfinies qu'ils ont, comme chez PHP.
+- **`/project/edit/nocreate/`** : les visiteurs reçoivent la page de connexion (`UsersOnly`), les utilisateurs le dialogue de PHP.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création de jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` et Mercurial hors champ. Restent à PHP par choix : les envois de jalons et de sous-projets, la mise en sourdine des jalons et parents, les pages « Manage » des projets archivés, les histoires de flux des transactions de hiérarchie.
+
+Pas de question ouverte.

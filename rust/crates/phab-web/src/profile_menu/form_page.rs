@@ -246,7 +246,7 @@ pub(super) async fn render<S: WebState>(
     action: &str,
     shown: Shown<'_>,
 ) -> Result<Response, PageError> {
-    let (application, mut crumbs) = chrome_and_crumbs(engine)?;
+    let (application, mut crumbs) = chrome_and_crumbs(engine);
     let done = engine.configure_uri(mode);
     let (title, submit) = title_and_submit(&kept);
     if matches!(kept, Kept::Edit(_)) {

@@ -434,7 +434,7 @@ pub(crate) async fn empty_advanced<S: WebState>(
 /// results (`$run_query` is false). Builtins a visitor doesn't have,
 /// builtins the viewer disabled and engines whose builtin forms Rust
 /// doesn't draw are PHP's.
-async fn builtin_advanced<S: WebState>(
+pub(crate) async fn builtin_advanced<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (headers, path): (&HeaderMap, &str),

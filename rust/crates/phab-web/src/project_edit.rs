@@ -701,11 +701,6 @@ async fn policy_fields<S: WebState>(
 /// The project `id` the edit form edits, or why PHP shows the form.
 async fn editable<S: WebState>(state: &S, viewer: &WebUser, id: i64) -> Result<Project, PageError> {
     let project = load(state, viewer, id).await?;
-    if project.is_milestone() {
-        return Err(PageError::Fallback(
-            "milestones, whose form has fewer fields",
-        ));
-    }
     if !has(state, viewer, &project, Capability::EDIT).await? {
         // The edit engine's query requires `CAN_EDIT`: its policy
         // exception.
@@ -1039,6 +1034,13 @@ pub(crate) async fn edit<S: WebState>(
     if method != Method::POST && style == Style::Phabricator {
         return crate::project_edit_page::render(state, &viewer, &headers, &project, None).await;
     }
+    if project.is_milestone() {
+        // Its form has no icon, color nor policies (`willConfigureFields()`):
+        // the modern form and the posts are PHP's.
+        return Err(PageError::Fallback(
+            "milestones, whose form has fewer fields",
+        ));
+    }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if !request.is_post() {
         return Ok(Page(edit_form(state, &viewer, &project, &uri).await?).into_response());
@@ -1182,6 +1184,16 @@ pub(crate) async fn edit<S: WebState>(
 }
 
 /// PHP's routes of the project writes.
+/// `GET|POST /project/edit/nocreate/` (`buildNoCreateResponse()`), which
+/// the create crumb of logged-out visitors opens as a workflow: they get
+/// the login page or dialog from `UsersOnly` (the edit controller isn't
+/// public); users PHP's "No Create Permission" dialog.
+pub(crate) async fn no_create(
+    crate::viewer::UsersOnly(_viewer): crate::viewer::UsersOnly,
+) -> Result<Response, PageError> {
+    Err(PageError::Fallback("the no-create dialog"))
+}
+
 pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
         .route(
@@ -1204,6 +1216,10 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/project/edit/",
             routing::get(crate::project_create_page::create::<S>)
                 .post(crate::project_create_page::create::<S>),
+        )
+        .route(
+            "/project/edit/nocreate/",
+            routing::get(no_create).post(no_create),
         )
         .route(
             "/project/edit/form/{key}/",

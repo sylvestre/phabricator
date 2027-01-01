@@ -3393,3 +3393,85 @@ Ported:
 2. **List values which aren't lists** (`apps/differential/src/edit/lists.rs`): `differential.revision.edit`'s `subscribers.*` and `projects.*` transactions whose value is a string, a number, `null`, a boolean, or a map whose keys aren't 0, 1, … get PHP's exception (`ConduitListParameterType`: "Expected a list, but value is not a list." or "…is an object.", wrapped as "Exception when processing transaction of type …: Error while reading "value": …"), after the revision and every type, as PHP; after an earlier value still to read (`inline`, `inline.done`, an unreadable `ai-change.approve`), whose exception PHP would raise first, PHP answers ("list values which aren't lists after values still to read") (`parity/writes/transactions-tail-4.json` and `-alice.json`, 10 each, all same).
 
 Left to PHP (and why): Conduit's console and human-readable output (by rule: the console posts with the browser's session); unknown methods and methods of removed applications (nginx lists the ported methods; a catch-all for `/api/` would be broader than these 8 requests); calendar forms near a change of the viewer's zone offset (the next hour in the zone would need PHP's DST arithmetic; a new fallback "new events near a change of the zone's offset"), calendar events themselves (their pages, `calendar.event.edit`), the defaults' post; list values of other edit methods (their applications' code).
+
+## Projects' tail 6: subprojects and milestones (`wip/projects-tail-6`)
+
+From 3309880f3f. Census with `fallback-sweep.py --projects` on fresh copies of `cebu-20261216.sql`
+(fab70 private: alice, admin, emilio, valentin; fab71 public: `anonymous`, `nobody`), after
+`seed-projects-tail-6.py`; a warm-up run and the "before" run with 3309880f3f's binary, then the
+"after" run with the branch's, on the same copies (the census creates projects on its first run).
+The census now makes a hierarchy of its own through PHP and asks every project's pages.
+
+| Sweep | URLs falling back | Requests falling back |
+|---|---|---|
+| users, before | 408 of 2,780 | 1,324 of 12,681 |
+| users, after | 75 of 2,772 | 239 of 12,649 |
+| visitors, before | 62 of 1,650 | 124 of 3,300 |
+| visitors, after | 1 of 1,650 | 2 of 3,300 |
+
+| Reason (requests) | before | after |
+|---|---|---|
+| subprojects and milestones (their pages, menus, picture forms; after: subproject edit posts) | 413 | 14 |
+| policy exceptions of subprojects | 270 | 0 |
+| members of subprojects (policy controls) | 200 | 0 |
+| the crumbs of subprojects | 128 | 0 |
+| milestones, whose form has fewer fields (after: the posts) | 112 | 81 |
+| milestones as parents (PHP's dialogs) | 56 | 0 |
+| silencing milestones and parents | 44 | 44 |
+| the advanced search of a builtin query | 16 | 0 |
+| milestone forms with a previous milestone | 12 | 0 |
+| projects with subprojects / with subprojects or milestones (Conduit edits, pages) | 26 | 13 |
+| creation forms PHP shows again (the census's second run) | 8 | 8 |
+| watching a subproject whose parent the viewer watches | 8 | 8 |
+| projects the viewer can't edit, joins the viewer may not make | 8 | 0 |
+| the creation of subprojects and milestones | 4 | 4 |
+| members of parents and milestones | 6 | 6 |
+| edit forms of archived projects | 12 | 12 |
+| builtin images PHP must write (milestones' picture forms, reached now) | 0 | 32 |
+| archived projects (an archived subproject's Manage pages, reached now) | 0 | 12 |
+| feed stories Rust can't render (a parent's profile) | 0 | 4 |
+| policies which exclude the actor | 1 | 1 |
+| total, users | 1,324 | 239 |
+| policy exceptions of subprojects (visitors) | 100 | 0 |
+| subprojects and milestones (visitors) | 18 | 0 |
+| logged out (`/project/edit/nocreate/`, nginx) | 4 | 0 |
+| projects with subprojects or milestones (visitors) | 2 | 0 |
+| feed stories Rust can't render (visitors) | 0 | 2 |
+| total, visitors | 124 | 2 |
+
+Ported:
+
+1. **Crumbs of ancestors** (`project_profile::project_crumbs()`, the profile menu engine's
+   `ancestors`): Projects, the ancestors root first, the project, each to `/project/profile/<id>/`
+   with `getName()`; on every project page, menu page and dialog, and the subproject creation
+   form (the parent's crumbs, then "Subprojects").
+2. **Profiles of parents, subprojects and milestones**: the "Milestones" (by number, newest
+   first) and "Subprojects" (by name, 25, "View All") lists; a milestone's display name, parent's
+   members, policies, and color; "Watching Ancestor".
+3. **Members and subprojects pages**: a milestone's members are its parent's (the note, no join);
+   the subprojects page's lists, curtain and notes (PHP's texts for milestones, subprojects and
+   projects which have neither).
+4. **Milestone edit form** (GET): the engine without icon, color and policies
+   (`willConfigureFields()`).
+5. **Policy exceptions of subprojects and milestones** (`projects::view_rejection_by()`): the
+   project's own policy when it fails (a milestone's is its parent's), else the parent's view
+   policy; spaces and damaged graphs stay PHP's.
+6. **Policy controls of members of subprojects**: subprojects and parents listed as root projects,
+   the first five by name (PHP's default order, `utf8mb4_unicode_ci`).
+7. **Creation forms**: the "Previous Milestone" hint (the parent's milestone of the highest
+   number, its handle drawn after the parent's), and PHP's "No Milestones" / "No Subprojects"
+   dialogs for milestones as parents (crumbs: Projects; cancel to the parameter's subprojects
+   page, ID or PHID as given).
+8. **Advanced search of builtin queries** (`?query=<builtin>`, users and visitors), through
+   Diffusion's `builtin_advanced()`.
+9. **`/project/edit/nocreate/`** for visitors: the login page (`UsersOnly`); nginx sends it to Rust.
+
+Left to PHP (and why): milestone edit posts and subproject/milestone creation posts (the editor's
+milestone and parent transactions aren't ported); silencing milestones and parents, and unwatching
+a subproject whose parent the viewer watches (PHP's dialogs of inherited states); Conduit edits of
+projects with subprojects (member materialization); archived projects' Manage pages; picture forms
+whose builtin images PHP must write; feed stories of hierarchy transactions (feed code, another
+branch's); MFA, passwords, OAuth, tokens and `conduit.connect` by rule.
+
+Evidence: page-compare's `projects-tail-6` (alice, admin: 82 same, 9 PHP's, 0 DIFFERENT) and
+`projects-tail-6-anonymous` (40 same), after `seed-projects-tail-6.py`; tests in `styles.rs`.

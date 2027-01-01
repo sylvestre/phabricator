@@ -1249,7 +1249,7 @@ fn visitor_exception(
     if style != Style::Phabricator {
         viewer.require_logged_in()?;
     }
-    let (application, crumbs) = super::writes::chrome_and_crumbs(engine)?;
+    let (application, crumbs) = super::writes::chrome_and_crumbs(engine);
     let controller = crate::error_pages::Controller {
         application,
         crumbs,

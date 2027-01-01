@@ -18,8 +18,7 @@
 //! spaces, configured forms), query strings other than one `parent` or
 //! `milestone` naming a project by ID or PHID (PHP prefills fields from
 //! the others), parents which don't exist (PHP fails), milestones as
-//! parents (PHP's "No Milestones" and "No Subprojects" dialogs),
-//! subprojects as parents (their ancestors' crumbs), and milestone forms
+//! parents (PHP's "No Milestones" and "No Subprojects" dialogs), and milestone forms
 //! of projects which have milestones (the "Previous Milestone" hint).
 
 use std::sync::Arc;
@@ -92,6 +91,12 @@ pub(crate) async fn create_with_form<S: WebState>(
 struct Parent {
     project: Project,
     milestone: bool,
+    /// The milestone form's "Previous Milestone": the parent's milestone
+    /// of the highest number.
+    previous: Option<Phid>,
+    /// The parent's crumbs (`setProject()`, `buildApplicationCrumbs()`):
+    /// its ancestors and itself.
+    crumbs: Vec<Crumb>,
 }
 
 /// The parent a query string names: `None` without one, an error for
@@ -123,12 +128,13 @@ fn parent_parameter(query: Option<&str>) -> Result<Option<(String, bool)>, PageE
 }
 
 /// The parent's project query (`needImages()`, `CAN_VIEW` and `CAN_EDIT`
-/// required): its policy exceptions as the edit form has them.
+/// required): its policy exceptions as the edit form has them; the dialog
+/// PHP shows instead of the form for a milestone.
 async fn load_parent<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (identifier, milestone): (&str, bool),
-) -> Result<Parent, PageError> {
+) -> Result<Result<Parent, crate::phui::views::Dialog>, PageError> {
     let database = state.database();
     let project = if identifier.starts_with("PHID-") {
         storage::load_by_phid(database, &[Phid::new(identifier)])
@@ -151,18 +157,58 @@ async fn load_parent<S: WebState>(
     if !crate::project_edit::has(state, viewer, &project, phab_policy::Capability::EDIT).await? {
         return Err(crate::project_members::edit_rejection(state, viewer, &project).await);
     }
+    // `supportsMilestones()`, `supportsSubprojects()`: PHP's dialog,
+    // before `setProject()` (the application's crumbs), canceling to the
+    // parameter's subprojects page.
     if project.is_milestone() {
-        return Err(PageError::Fallback("milestones as parents (PHP's dialogs)"));
+        let (title, paragraph) = if milestone {
+            (
+                "No Milestones",
+                "You can not add milestones to this project.",
+            )
+        } else {
+            (
+                "No Subprojects",
+                "You can not add subprojects to this project.",
+            )
+        };
+        return Ok(Err(crate::project_edit_page::new_dialog(
+            title,
+            "/project/edit/",
+            vec![paragraph.to_owned()],
+            None,
+            format!("/project/subprojects/{identifier}/"),
+        )));
     }
-    if project.parent_phid.is_some() {
-        return Err(PageError::Fallback("the crumbs of subprojects"));
+    // `loadNextMilestoneNumber() - 1`, then the milestone of that number
+    // (the "Previous Milestone" hint): a milestone has its parent's
+    // policies, which the viewer passes (they can edit it).
+    let mut previous = None;
+    let number = if milestone {
+        web::max_milestone_number(database, &project).await?
+    } else {
+        0
+    };
+    if number > 0 {
+        let found = storage::load_children(database, &project.phid)
+            .await?
+            .into_iter()
+            .find(|child| child.milestone_number == Some(number));
+        let Some(found) = found else {
+            return Err(PageError::Fallback(
+                "milestone forms whose previous milestone doesn't exist",
+            ));
+        };
+        previous = Some(found.phid);
     }
-    if milestone && web::max_milestone_number(database, &project).await? > 0 {
-        return Err(PageError::Fallback(
-            "milestone forms with a previous milestone",
-        ));
-    }
-    Ok(Parent { project, milestone })
+    let ancestors = crate::project_profile::load_ancestors(state, &project).await?;
+    let crumbs = crate::project_profile::project_crumbs(&project, &ancestors);
+    Ok(Ok(Parent {
+        project,
+        milestone,
+        previous,
+        crumbs,
+    }))
 }
 
 async fn form<S: WebState>(
@@ -203,7 +249,13 @@ async fn form<S: WebState>(
     }
     let parent = match parent_parameter(uri.query())? {
         Some((identifier, milestone)) => {
-            Some(load_parent(state, viewer, (&identifier, milestone)).await?)
+            match load_parent(state, viewer, (&identifier, milestone)).await? {
+                Ok(parent) => Some(parent),
+                Err(dialog) => {
+                    return crate::project_edit_page::dialog(state, viewer, headers, &dialog, None)
+                        .await;
+                }
+            }
         }
         None => None,
     };
@@ -526,9 +578,11 @@ async fn render<S: WebState>(
         }
     }
     let handles = match parent {
-        Some(parent) => Some(
-            PageHandles::load(state, viewer, std::slice::from_ref(&parent.project.phid)).await?,
-        ),
+        Some(parent) => {
+            let mut phids = vec![parent.project.phid.clone()];
+            phids.extend(parent.previous.iter().cloned());
+            Some(PageHandles::load(state, viewer, &phids).await?)
+        }
         None => None,
     };
     let chunk_threshold = phab_app_files::storage::Engines::from_config(config)
@@ -625,34 +679,56 @@ async fn render<S: WebState>(
     let action = action.to_owned();
     // The parent's field comes first (`parent`, `milestone`), its handle
     // drawn with the form, as PHP draws it.
+    let parent_crumbs = parent
+        .as_ref()
+        .map(|parent| (parent.crumbs.clone(), parent.project.id));
     let parent_field = parent.map(|parent| {
         let (label, name) = if parent.milestone {
             ("Milestone Of", "milestone")
         } else {
             ("Parent", "parent")
         };
-        (label, name, parent.project.phid.clone())
+        (
+            label,
+            name,
+            parent.project.phid.clone(),
+            parent.previous.clone(),
+        )
     });
-    if let (Some((_, _, phid)), Some(handles)) = (&parent_field, &handles)
-        && handles.visible(phid).is_none()
+    if let (Some((_, _, phid, previous)), Some(handles)) = (&parent_field, &handles)
+        && (handles.visible(phid).is_none()
+            || previous
+                .as_ref()
+                .is_some_and(|previous| handles.visible(previous).is_none()))
     {
         return Err(PageError::Fallback("handles Rust can't render"));
     }
     form_box.children = Box::new(move |resources: &mut Resources| {
         let mut controls = controls;
-        if let (Some((label, name, phid)), Some(handles)) = (&parent_field, &handles) {
+        if let (Some((label, name, phid, previous)), Some(handles)) = (&parent_field, &handles) {
+            // `milestone.previous` follows `milestone`, its handle drawn
+            // after the parent's.
             let list = handles
                 .list(resources, std::slice::from_ref(phid), false)
                 .unwrap_or_default();
-            controls.insert(
-                0,
-                Control::LabeledHandles {
-                    label: (*label).to_owned(),
-                    name: (*name).to_owned(),
-                    values: vec![phid.as_str().to_owned()],
+            let mut fields = vec![Control::LabeledHandles {
+                label: (*label).to_owned(),
+                name: (*name).to_owned(),
+                values: vec![phid.as_str().to_owned()],
+                list,
+            }];
+            if let Some(previous) = previous {
+                let list = handles
+                    .list(resources, std::slice::from_ref(previous), false)
+                    .unwrap_or_default();
+                fields.push(Control::LabeledHandles {
+                    label: "Previous Milestone".to_owned(),
+                    name: "milestone.previous".to_owned(),
+                    values: vec![previous.as_str().to_owned()],
                     list,
-                },
-            );
+                });
+            }
+            controls.splice(0..0, fields);
         }
         crate::phui::form::form_view_with(
             resources,
@@ -670,16 +746,11 @@ async fn render<S: WebState>(
         href: Some("/project/".to_owned()),
         icon: Some(PROJECTS.icon.to_owned()),
     }];
-    if let Some(parent) = parent {
-        // `setProject()`, then `buildApplicationCrumbs()`.
-        crumbs.push(Crumb {
-            name: parent.project.name.clone(),
-            href: Some(format!("/project/profile/{}/", parent.project.id)),
-            icon: None,
-        });
+    if let Some((parent_crumbs, parent_id)) = parent_crumbs {
+        crumbs = parent_crumbs;
         crumbs.push(Crumb {
             name: "Subprojects".to_owned(),
-            href: Some(format!("/project/subprojects/{}/", parent.project.id)),
+            href: Some(format!("/project/subprojects/{parent_id}/")),
             icon: None,
         });
     }

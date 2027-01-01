@@ -147,10 +147,12 @@ async fn respond<S: WebState>(
     let engine = Engine::load(state, viewer, menu).await?;
     let image = match &engine.owner {
         Owner::Project(project) => {
-            if project.parent_phid.is_some() {
-                return Err(PageError::Fallback("subprojects and milestones"));
-            }
-            if project.space_phid.is_some() {
+            if project.space_phid.is_some()
+                || engine
+                    .ancestors
+                    .iter()
+                    .any(|ancestor| ancestor.space_phid.is_some())
+            {
                 return Err(PageError::Fallback("projects in spaces"));
             }
             Some(
@@ -242,7 +244,7 @@ async fn respond<S: WebState>(
             ),
         };
         let nav = crate::project_profile::menu_list_items(resolved, highlighted, image.as_deref())?;
-        let (application, mut crumbs) = application_crumbs(&engine.owner);
+        let (application, mut crumbs) = application_crumbs(&engine);
         match &edit_items {
             Some((mode, _, _)) if modes.len() > 1 => {
                 crumbs.push(crumb(
@@ -394,7 +396,7 @@ async fn respond<S: WebState>(
     let nav = crate::project_profile::menu_list_items(resolved, highlighted, image.as_deref())?;
     // `buildApplicationCrumbsForEditEngine()`, then the item's name; the
     // home menu shows no crumbs on its pages.
-    let (application, mut crumbs) = application_crumbs(&engine.owner);
+    let (application, mut crumbs) = application_crumbs(&engine);
     if matches!(engine.owner, Owner::Home) {
         crumbs.clear();
     }
@@ -425,8 +427,8 @@ async fn respond<S: WebState>(
 
 /// `buildApplicationCrumbsForEditEngine()` of the menu's controller, and
 /// its application.
-fn application_crumbs(owner: &Owner) -> (&'static Application, Vec<Crumb>) {
-    match owner {
+fn application_crumbs(engine: &Engine) -> (&'static Application, Vec<Crumb>) {
+    match &engine.owner {
         Owner::Home => (
             &crate::home_page::HOME,
             vec![crumb(
@@ -452,18 +454,7 @@ fn application_crumbs(owner: &Owner) -> (&'static Application, Vec<Crumb>) {
         ),
         Owner::Project(project) => (
             &crate::project_search::PROJECTS,
-            vec![
-                crumb(
-                    crate::project_search::PROJECTS.name,
-                    Some("/project/".to_owned()),
-                    Some(crate::project_search::PROJECTS.icon),
-                ),
-                crumb(
-                    &project.name,
-                    Some(format!("/project/profile/{}/", project.id)),
-                    None,
-                ),
-            ],
+            crate::project_profile::project_crumbs(project, &engine.ancestors),
         ),
     }
 }

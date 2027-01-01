@@ -117,6 +117,17 @@ fn compose_color(color: &str) -> &str {
     }
 }
 
+/// `getDisplayColor()`: a milestone's is its parent's `getColor()`, which
+/// is "disabled" for archived projects.
+pub(crate) fn display_color<'a>(project: &'a Project, parent: Option<&'a Project>) -> &'a str {
+    let display = crate::project_profile::member_source(project, parent);
+    if display.is_archived() {
+        "disabled"
+    } else {
+        &display.color
+    }
+}
+
 /// What the form shows: its pictures in PHP's order, whether the first is
 /// the current one, and the "Use Icon and Color" form's icon, color and
 /// picture.
@@ -130,12 +141,10 @@ async fn pictures<S: WebState>(
     state: &S,
     viewer: &WebUser,
     project: &Project,
+    parent: Option<&Project>,
 ) -> Result<Pictures, PageError> {
     let database = state.database();
     let config = state.config();
-    if project.is_milestone() {
-        return Err(PageError::Fallback("milestones' picture form"));
-    }
     let key = |name: &str| {
         projects::builtin_file_key(name)
             .map_err(|_| PageError::Fallback("builtin image keys Rust can't compute"))
@@ -154,7 +163,7 @@ async fn pictures<S: WebState>(
     let Some(serde_json::Value::String(compose_icon)) = icons.display_icon(project) else {
         return Err(PageError::Fallback("a project icon which is not a string"));
     };
-    let compose_color = compose_color(&project.color).to_owned();
+    let compose_color = compose_color(display_color(project, parent)).to_owned();
     let compose_key = projects::compose_icon_file_key(&compose_icon, &compose_color)
         .map_err(|_| PageError::Fallback("builtin image keys Rust can't compute"))?;
     keys.push(default_key.clone());
@@ -228,7 +237,7 @@ pub(crate) async fn form<S: WebState>(
         choices,
         has_current,
         compose: (compose_icon, compose_color, compose_uri),
-    } = pictures(state, viewer, project).await?;
+    } = pictures(state, viewer, project, menu.parent()).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     resources.require("people-profile-css");
@@ -452,6 +461,32 @@ mod tests {
         assert_eq!(list_builtins(&dir), None);
         assert_eq!(list_builtins(&dir.join("none")), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn archived_projects_and_their_milestones_display_as_disabled() {
+        let project = |id: i64, status: &str, color: &str, milestone: Option<i64>| Project {
+            id,
+            phid: phab_core::Phid::new(format!("PHID-PROJ-{id}")),
+            name: format!("P{id}"),
+            status: status.to_owned(),
+            icon: "project".to_owned(),
+            color: color.to_owned(),
+            view_policy: "users".to_owned(),
+            edit_policy: "users".to_owned(),
+            join_policy: "users".to_owned(),
+            parent_phid: milestone.map(|_| phab_core::Phid::new("PHID-PROJ-1")),
+            milestone_number: milestone,
+            primary_slug: None,
+            space_phid: None,
+        };
+        let parent = project(1, "100", "blue", None);
+        assert_eq!(display_color(&parent, None), "disabled");
+        let milestone = project(2, "0", "red", Some(1));
+        assert_eq!(display_color(&milestone, Some(&parent)), "disabled");
+        let active = project(1, "0", "blue", None);
+        assert_eq!(display_color(&milestone, Some(&active)), "blue");
+        assert_eq!(display_color(&active, None), "blue");
     }
 
     #[test]

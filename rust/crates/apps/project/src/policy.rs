@@ -78,6 +78,17 @@ impl Graph {
             .and_then(|parent| self.projects.get(parent))
     }
 
+    /// The ancestors of a project, its parent first
+    /// (`getAncestorProjects()`), or `None` if one is missing or the chain
+    /// loops.
+    pub fn ancestors(&self, project: &Project) -> Option<Vec<&Project>> {
+        let chain = self.ancestry(project)?;
+        chain[1..]
+            .iter()
+            .map(|phid| self.projects.get(phid))
+            .collect()
+    }
+
     /// The project and its ancestors, or `None` if one is missing (a
     /// damaged graph, see T13484) or the chain loops.
     fn ancestry(&self, project: &Project) -> Option<Vec<Phid>> {
