@@ -1776,7 +1776,8 @@ DIFFERENTIAL_TAIL_8_VISITOR_PAGES = [
 # `wip/differential-tail-9`: the builtin queries' "Edit Query" pages, the
 # changesets' advanced search (which saves the empty query, once) and
 # saved queries, D6's "Edit Related Commits" dialog (a commit of each
-# author, as alice and admin see them): `--viewer-pages differential-tail-9
+# author, as alice and admin see them), the history's "Base" link
+# (`?id=`): `--viewer-pages differential-tail-9
 # <phsid>`, as alice and admin. The selector's searches (by filter and by
 # commit name, JSON) and the edit form posted unchanged are
 # `parity/web-writes/differential-tail-9-alice.json`.
@@ -1787,12 +1788,15 @@ DIFFERENTIAL_TAIL_9_PAGES = [
     "/differential/diff/9165/changesets/query/advanced/",
     "/differential/diff/9165/changesets/query/edit/",
     "/search/rel/revision.has-commit/PHID-DREV-shlou4tossmnyewccrq2/",
+    "/D9112?id=", "/D50?id=",
 ]
 # The same for a logged-out visitor of a public install: "All Revisions"'
-# "Edit Query". After `seed-public-install.sh`: `--viewer-pages
+# "Edit Query", the changesets' advanced search, the "Base" link. After `seed-public-install.sh`: `--viewer-pages
 # differential-tail-9-anonymous`.
 DIFFERENTIAL_TAIL_9_VISITOR_PAGES = [
     "/differential/query/advanced/?query=all",
+    "/differential/diff/9165/changesets/query/advanced/",
+    "/D9112?id=",
 ]
 
 # `wip/files-tail-4`, after `seed-files-tail-4.py`, as alice and admin:

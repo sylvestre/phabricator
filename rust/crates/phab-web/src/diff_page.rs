@@ -848,10 +848,7 @@ pub(crate) async fn changeset_query<S: WebState>(
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
-    if style == Style::Phabricator
-        && !viewer.is_anonymous()
-        && matches!(key.as_str(), "advanced" | "edit")
-    {
+    if style == Style::Phabricator && matches!(key.as_str(), "advanced" | "edit") {
         return changeset_query_pages(
             state.as_ref(),
             &viewer,
@@ -882,7 +879,8 @@ pub(crate) async fn changeset_query<S: WebState>(
     changeset_list(state.as_ref(), &viewer, &id, &uri, query.as_deref()).await
 }
 
-/// A user's `query/advanced/` and `query/edit/` of a diff's changesets
+/// `query/advanced/` and `query/edit/` of a diff's changesets, users' and
+/// visitors'
 /// (`wip/differential-tail-9`): the empty query's form PHP saves, then
 /// the "Saved Queries" page, as the other engines draw them
 /// ([`crate::diffusion::search::empty_advanced()`],

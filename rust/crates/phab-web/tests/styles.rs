@@ -16113,6 +16113,32 @@ async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
     let response =
         get_logged_out(&test_db, "/differential/query/advanced/?query=active", None).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // The changesets' advanced search and saved queries, visitors' too.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public' WHERE id = 20; \
+             UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' WHERE id = 2",
+        )
+        .await;
+    for (path, title) in [
+        (
+            "/differential/diff/20/changesets/query/advanced/",
+            "Query: Advanced Search",
+        ),
+        (
+            "/differential/diff/20/changesets/query/edit/",
+            "Saved Queries",
+        ),
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path} {reason:?}");
+        let page = text(response).await;
+        assert!(
+            page.contains(&format!("<title>\u{2699} {title}</title>")),
+            "{page}"
+        );
+    }
 
     // Bob's "Manage" page: every action disabled, flags too, and no "Edit
     // Queries..." in the navigation.
