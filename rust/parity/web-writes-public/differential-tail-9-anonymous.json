@@ -1,0 +1,48 @@
+[
+ {
+  "name": "visitor: differential tail 9: the Edit Child Revisions dialog from the curtain (Login Required)",
+  "path": "/search/rel/revision.has-child/PHID-DREV-5fgap3ce554j55iyper7/",
+  "method": "POST",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritydifftail9visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 9: the Edit Related Commits dialog from the curtain (Login Required)",
+  "path": "/search/rel/revision.has-commit/PHID-DREV-5fgap3ce554j55iyper7/",
+  "method": "POST",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritydifftail9visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 9: the parent selector's search (Login Required)",
+  "path": "/search/source/revision.has-parent/PHID-DREV-5fgap3ce554j55iyper7/",
+  "method": "POST",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D1",
+   "filter": "all"
+  },
+  "cookies": "phsid=A/paritydifftail9visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 9: the Edit Related Commits dialog (the login page)",
+  "path": "/search/rel/revision.has-commit/PHID-DREV-5fgap3ce554j55iyper7/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail9visitor",
+  "csrf_page": "/D9113"
+ }
+]

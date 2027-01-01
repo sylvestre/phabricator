@@ -3475,3 +3475,54 @@ branch's); MFA, passwords, OAuth, tokens and `conduit.connect` by rule.
 
 Evidence: page-compare's `projects-tail-6` (alice, admin: 82 same, 9 PHP's, 0 DIFFERENT) and
 `projects-tail-6-anonymous` (40 same), after `seed-projects-tail-6.py`; tests in `styles.rs`.
+
+## Differential's tail 9: commit relationships, changeset queries, unchanged edit forms (`wip/differential-tail-9`)
+
+From `rust-port` dd4e2aa32d, on fresh copies of the dump (`cebu-20261216.sql`), release builds, the same steps before (dd4e2aa32d's binary) and after (the branch's): a private copy (`fallback-sweep.py --viewers alice,admin,emilio,valentin --ajax`, then `--differential`) and a copy made public by `seed-public-install.sh` (`--viewers anonymous --ajax`, then `--differential`). The census's write phase changes its copy (the `differential.*` writes, the edit form posts), so each side ran on copies created fresh from the dump (fab67 and fab68, destroyed and created again between the two sides).
+
+The `--differential` census is wider than at `wip/differential-tail-8` (36,465 requests for users, 4,818 for visitors), which is why the "before" column isn't 302 and 0: it follows the links and workflow links of every page it asks (two rounds, the pages a viewer can reach from the revisions, diffs and lists: "Edit Query", the changesets' queries, the relationship dialogs, the history's links...), posts the workflow links as `JX.Workflow` does, searches the commit selector of the first 40 revisions (with nothing, a commit's monogram, its PHID and a word of its summary, under each filter) and posts every revision's edit form unchanged as each user sees it.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| users `--ajax` | 0 of 12,429 | 0 of 12,429 |
+| users `--differential` | 5,959 of 45,243 | 153 of 45,242 |
+| visitors `--ajax` | 0 of 3,201 | 0 of 3,201 |
+| visitors `--differential` | 337 of 5,591 | 0 of 5,591 |
+
+| Reason (users `--differential`) | before | after |
+|---|---|---|
+| commit relationships (the "Edit Related Commits" dialog a revision's curtain opens, and its selector's searches) | 4,293 | 0 |
+| saved changeset queries (a diff's changesets' `query/advanced/` and `query/edit/`) | 1,178 | 0 |
+| a query string (the history's "Base" link, `/D<id>?id=`) | 243 | 0 |
+| empty test plans (the edit form of a revision stored without a test plan, posted unchanged) | 176 | 0 |
+| edits without effect (the edit form posted unchanged) | 53 | 0 |
+| the advanced search of a builtin query ("Edit Query" of `active`, `authored`, `all`) | 12 | 0 |
+| Bugzilla bug IDs of users without a BMO account (emilio's and valentin's unchanged forms, which now reach the bug field's check) | 0 | 102 |
+| Bugzilla bug IDs BMO doesn't confirm (alice's unchanged forms, which now reach it) | 1 | 50 |
+| internal error (MySQL deadlocks between the census's own concurrent `differential.revision.edit` calls) | 3 | 1 |
+
+| Reason (visitors `--differential`) | before | after |
+|---|---|---|
+| logged out (the relationship dialogs' workflow posts from a revision's curtain; "Edit Query" of `all`) | 151 | 0 |
+| saved changeset queries | 136 | 0 |
+| a query string (`/D<id>?id=`) | 50 | 0 |
+
+Ported:
+
+1. **"Edit Related Commits"** (`relationships.rs`): the dialog of a revision in the Phabricator style, its page and the curtain's `JX.Workflow` opening (`DiffusionCommitRelationshipSource::getFilters()` drops "Assigned to Me", "Created By Me" selected; related commits the viewer can't see are "Restricted Diffusion Commit"), and its selector (`/search/source/revision.has-commit/<D>/`): the commit the query names (`queryObjectNames()` with the commit type only: a commit PHID, or what `canLoadNamedObject()` accepts, looked up as `DiffusionCommitQuery::withIdentifiers()`, an ambiguous hash naming nothing; not excluded), then the Ferret engine's commit documents the filter selects (newest first without a query), as `PhabricatorHandleObjectSelectorDataView` data. PHP's pattern `(^A|B|C$)` isn't anchored but at its ends: a name it accepts which isn't a whole commit name ("fix abcdef0") goes to PHP. nginx routes `revision.has-commit` (the dialog's form posts were Rust's since `wip/commits-hg`, tested by `relationships-commits-alice.json`, but nginx sent them to PHP); a commit's own dialog (`commit.has-revision`) stays PHP's.
+2. **The changesets' queries** (`diff_page.rs`): `query/advanced/` (the empty query `{"diffPHIDs":[],"ids":[],"phids":[],"order":null}` saved as PHP saves it, its form "Order By" without a selection) and `query/edit/` (Saved Queries), through the shared engine pages (`empty_advanced()`, `manage_page()`) under the revision's and the diff's crumbs; `search_page.rs` gives `DifferentialChangesetSearchEngine` the revisions' queries as its application menu (`DifferentialController`'s). Users and visitors. A diff without a revision (PHP fails on its crumbs) stays PHP's.
+3. **"Edit Query" of a builtin query** (`revision_list.rs`): `/differential/query/advanced/?query=<builtin>`, the named query's page with the form hidden and no results (`$run_query` false), for the builtins the viewer has (visitors: `all`) and hasn't disabled.
+4. **The edit form posted unchanged** (`revision_edit.rs`): the custom fields' transactions alone, which the editor drops, then saves the revision and queues its publish task, as PHP's editor continuing on no effect (`Source::EditForm`); and PHP's error for a required test plan left empty ("You must provide a test plan. Describe the actions you performed to verify the behavior of this change.", after the commit message fields' errors), posted or stored so.
+5. **The history's "Base" link** (`revision_view/mod.rs`): `?id=` reads as `getInt()` does, 0: the active diff, the empty value kept in the download link.
+6. **Visitors' relationship dialogs and selectors** (`relationships.rs`, `UsersOnly`): PHP's login page for a `GET`, the "Login Required" dialog for a workflow request, as `PhabricatorSearchRelationshipController` doesn't allow public.
+7. **"Referenced Files"**: the raw diffs downloaded from `/D<id>/new/` are named `D<id>/new/.<epoch>.diff` (the request's path); `FileTypeIcon` reads the base name's extension, `diff`, as for the others (found by the census's link prototype, which downloaded them).
+
+What stays PHP's, and why:
+
+- Bugzilla bug IDs BMO doesn't confirm or of users without a BMO account (Mozilla's field asks BMO; the census's fake BMO answers these).
+- The census's concurrent writes (a deadlock between two of its own requests).
+- A commit's "Edit Revisions" dialog and its revision selector; the modern style's commit dialogs; a diff without a revision's changeset queries.
+- Viewers with another postprocessor (dark and color-blind themes): every page of theirs goes to PHP (`phui/page.rs`, a cross-cutting change left for another branch).
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope; Mercurial (commit names are only read from the database).
+
+Evidence: `parity/web-writes/differential-tail-9-alice.json` (11: the edit form posted unchanged, with the bug ID's spaces, without a test plan; D6's commit selector by filter, exclusion, name, PHID, hash and short hash; the dialog's workflow opening), `parity/web-writes-public/differential-tail-9-anonymous.json` (4: visitors' Login Required dialogs and login page), page-compare's `differential-tail-9` and `differential-tail-9-anonymous`; tests `relationships.rs` (`the_commit_source_lists_commits_like_php`, `the_commit_dialog_is_phps`, `reads_commit_names_like_php`), `revision_edit.rs` (`a_form_posted_unchanged_saves_the_revision_as_php_does`), `styles.rs` (builtin "Edit Query", changeset queries for users and visitors, the test plan's error), `anonymous.rs` (the Login Required dialogs), unit tests of `revision_view` (`raw_diffs_are_named_like_phps`, `diff_parameters_are_plain_ids`). No seed script.

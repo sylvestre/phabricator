@@ -1678,7 +1678,8 @@ pub(crate) async fn manage_page<S: WebState>(
 /// (`buildApplicationMenu()`): `HeraldWebhookController`'s is Herald's,
 /// the rules' engine and its utilities.
 /// `PhabricatorConduitLogController`'s is Conduit's: the methods' engine
-/// and the call logs.
+/// and the call logs. `DifferentialChangesetListController`'s is the
+/// revisions'.
 fn controller_menu_of(engine: &Engine<'_>, frame: &Frame) -> Option<Vec<ListItem>> {
     match engine.class {
         "HeraldWebhookSearchEngine" => {
@@ -1686,6 +1687,10 @@ fn controller_menu_of(engine: &Engine<'_>, frame: &Frame) -> Option<Vec<ListItem
         }
         "PhabricatorConduitLogSearchEngine" => {
             Some(crate::system::phabricator_lists::CONDUIT_ENGINE.frame_navigation(frame, None))
+        }
+        // `DifferentialController`'s: the revisions' queries.
+        "DifferentialChangesetSearchEngine" => {
+            Some(crate::revision_list::ENGINE.frame_navigation(frame, None))
         }
         _ => None,
     }

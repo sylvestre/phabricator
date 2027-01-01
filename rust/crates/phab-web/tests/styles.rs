@@ -876,6 +876,46 @@ async fn revision_form_errors_render_in_the_phabricator_style() {
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
+    // An empty test plan, required, after the summary's error and before
+    // the title's (`wip/differential-tail-9`).
+    let form = revision_form(
+        &token,
+        &[
+            ("title", ""),
+            ("summary", "Reviewers: bob"),
+            ("testPlan", ""),
+        ],
+    );
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let page = text(response).await;
+    let summary = page
+        .find("The value you have entered in &quot;Summary&quot; can not be parsed")
+        .expect(&page);
+    let test_plan = page
+        .find(
+            "You must provide a test plan. Describe the actions you performed to verify the \
+             behavior of this change.",
+        )
+        .expect(&page);
+    let title = page.find("Revisions must have a title.").unwrap();
+    assert!(summary < test_plan && test_plan < title, "{page}");
+    // Stored without one, the form posted unchanged: the same error.
+    test_db
+        .execute("UPDATE `{ns}_differential`.differential_revision SET testPlan = '' WHERE id = 1")
+        .await;
+    let form = revision_form(&token, &[("testPlan", "")]);
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let page = text(response).await;
+    assert!(page.contains("You must provide a test plan."), "{page}");
+    assert!(!page.contains("Revisions must have a title."), "{page}");
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET testPlan = 'Ran it.' \
+             WHERE id = 1",
+        )
+        .await;
     // A policy which doesn't exist excludes Alice: no one could see the
     // revision but its author, and she is it, so PHP explains.
     let form = revision_form(&token, &[("policy.edit", "PHID-PLCY-nope")]);
@@ -4186,6 +4226,59 @@ async fn the_settings_pages_render_in_both_styles() {
         let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
         assert_both_styles(&test_db, path, title, &expected).await;
     }
+    test_db.drop_databases().await;
+}
+
+/// `PhabricatorNotificationQuery`'s cursor query has no `withUserPHIDs()`:
+/// a story the viewer may see, which someone else was notified of, is a
+/// valid cursor for her list; a key nobody was notified of is not.
+#[tokio::test]
+async fn notification_cursors_are_anyones_notifications() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_revision_stories(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_feed`.feed_storynotification (userPHID, primaryObjectPHID, \
+               chronologicalKey, hasViewed) \
+             SELECT '{BOB_PHID}', 'PHID-DREV-one', chronologicalKey, 0 \
+             FROM `{{ns}}_feed`.feed_storydata"
+        ))
+        .await;
+    let sql = format!(
+        "SELECT MAX(chronologicalKey) FROM {}",
+        test_db.database().table("feed", "feed_storydata")
+    );
+    let key: u64 = phab_db::sqlx::query_scalar::<_, u64>(&sql)
+        .fetch_one(test_db.database().pool())
+        .await
+        .unwrap();
+    let error =
+        "does not identify a valid object in query &quot;PhabricatorNotificationQuery&quot;";
+    for path in [
+        format!("/notification/?after={key}"),
+        format!("/notification/query/all/?before={key}"),
+        format!("/notification/query/unread/?after={key}"),
+    ] {
+        let response = get(&test_db, &path, Some(ALICE)).await;
+        let status = response.status();
+        let page = text(response).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        assert!(!page.contains(error), "{path}: {page}");
+        assert!(page.contains("You have no"), "{path}: {page}");
+    }
+    let response = get(
+        &test_db,
+        &format!("/notification/?after={}", key + 1),
+        Some(ALICE),
+    )
+    .await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(error), "{page}");
     test_db.drop_databases().await;
 }
 
@@ -11651,6 +11744,86 @@ async fn the_authors_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // The changesets' advanced search, which saves the empty query, and
+    // their saved queries (`wip/differential-tail-9`).
+    assert_page_contains(
+        &test_db,
+        "/differential/diff/30/changesets/query/advanced/",
+        &[
+            "<title>\u{2699} Query: Advanced Search</title>",
+            r#"<a href="/differential/diff/30/" class="phui-crumb-view"><span class="phui-crumb-name"> Diff 30</span> </a>"#,
+            r#"<form class="" action="/differential/diff/30/changesets/query/advanced/" method="POST">"#,
+            r#"<select name="order" id="UQ0_0"><option value="newest">Creation (Newest First)</option><option value="oldest">Creation (Oldest First)</option></select>"#,
+            r"\u003ca href=\&quot;\/differential\/query\/active\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eActive Revisions",
+        ],
+    )
+    .await;
+    let saved = rows(
+        &test_db,
+        "SELECT CAST(parameters AS CHAR) AS line FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'DifferentialChangesetSearchEngine'",
+    )
+    .await;
+    assert_eq!(
+        saved,
+        [r#"{"diffPHIDs":[],"ids":[],"phids":[],"order":null}"#]
+    );
+    assert_page_contains(
+        &test_db,
+        "/differential/diff/30/changesets/query/edit/",
+        &[
+            "<title>\u{2699} Saved Queries</title>",
+            r#"<span class="phui-crumb-name"> Diff 30</span>"#,
+            r#"<span class="phui-header-header">Global Saved Queries</span>"#,
+            r#"<a href="/search/default/all/DifferentialChangesetSearchEngine/""#,
+        ],
+    )
+    .await;
+    // A builtin query's "Edit Query": its page, the form hidden, no
+    // results (`wip/differential-tail-9`); disabled, PHP's.
+    assert_page_contains(
+        &test_db,
+        "/differential/query/advanced/?query=active",
+        &[
+            "<title>\u{2699} Query: Active Revisions</title>",
+            r#"<span class="phui-crumb-name"> Active Revisions</span>"#,
+            r#"<span class="phui-header-header">Active Revisions</span>"#,
+            r#"href="/differential/query/advanced/?query=active" role="button" id="UQ0_0" data-sigil="reveal-content""#,
+            r#"<div class="phui-object-box-hidden-content" id="UQ0_2" style="display: none;"><form class="" action="/differential/query/advanced/" method="POST">"#,
+        ],
+    )
+    .await;
+    let page = text(
+        get(
+            &test_db,
+            "/differential/query/advanced/?query=active",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        !page.contains("class=\"phui-oi-list-view phui-oi-list-flush \""),
+        "{page}"
+    );
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_namedquery (userPHID, engineClassName, queryName, \
+               queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES \
+             ('scope.global', 'DifferentialRevisionSearchEngine', 'Active', 'active', 1, 1, 1, \
+               1, 0)",
+        )
+        .await;
+    let response = get(
+        &test_db,
+        "/differential/query/advanced/?query=active",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the advanced search of a disabled builtin query"
+    );
     assert_page_contains(
         &test_db,
         "/differential/revision/attach/31/to/1/",
@@ -11732,6 +11905,51 @@ async fn the_authors_pages_render_in_the_phabricator_style() {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
     }
+    // The saved queries of a diff of a revision alice can't see: PHP's
+    // policy page, nothing saved, the revision unnamed.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (33, 'Bobs secret', 'PHID-DREV-thirtythree', 'needs-review', '', '', \
+               '{BOB_PHID}', 1, 1, '{{}}', 'k', '{BOB_PHID}', '{BOB_PHID}', '{{}}', \
+               'PHID-DIFF-thirtythree'); \
+             INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (33, 'PHID-DIFF-thirtythree', 33, '{BOB_PHID}', 0, 0, 3, 1, 1, 'users')"
+        ))
+        .await;
+    let saved_before = rows(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    for path in [
+        "/differential/diff/33/changesets/query/advanced/",
+        "/differential/diff/33/changesets/query/edit/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        let status = response.status();
+        let page = text(response).await;
+        assert!(
+            (status == StatusCode::OK
+                && page.contains("You do not have permission to view this object."))
+                || status == StatusCode::NOT_FOUND,
+            "{path}: {status} {page}"
+        );
+        assert!(!page.contains("D33"), "{path}: {page}");
+        assert!(!page.contains("Bobs secret"), "{path}: {page}");
+    }
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+        )
+        .await,
+        saved_before
+    );
     let response = get(&test_db, "/differential/diff/create/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
@@ -16017,6 +16235,45 @@ async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // A visitor's builtin query, "All Revisions"; "Active Revisions" is
+    // a user's.
+    let response = get_logged_out(&test_db, "/differential/query/advanced/?query=all", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>\u{2699} Query: All Revisions</title>"),
+        "{page}"
+    );
+    let response =
+        get_logged_out(&test_db, "/differential/query/advanced/?query=active", None).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // The changesets' advanced search and saved queries, visitors' too.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public' WHERE id = 20; \
+             UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' WHERE id = 2",
+        )
+        .await;
+    for (path, title) in [
+        (
+            "/differential/diff/20/changesets/query/advanced/",
+            "Query: Advanced Search",
+        ),
+        (
+            "/differential/diff/20/changesets/query/edit/",
+            "Saved Queries",
+        ),
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path} {reason:?}");
+        let page = text(response).await;
+        assert!(
+            page.contains(&format!("<title>\u{2699} {title}</title>")),
+            "{page}"
+        );
+    }
 
     // Bob's "Manage" page: every action disabled, flags too, and no "Edit
     // Queries..." in the navigation.

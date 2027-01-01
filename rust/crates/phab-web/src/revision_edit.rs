@@ -28,11 +28,15 @@
 //! (Ajax) requests, invalid CSRF tokens, viewers who can't edit the
 //! revision, configured revision forms or `differential.fields` which add
 //! or remove fields of the form, revisions with an uplift request (which
-//! PHP's form clears), validation errors PHP shows on the form (empty
-//! titles and test plans, texts which read as commit message fields),
-//! subscriber and tag changes which both add and remove (the reviewers'
-//! are one `reviewers.edit` transaction), edits without effect, and every
-//! edit the editor leaves to PHP.
+//! PHP's form clears), validation errors Rust doesn't draw like PHP (an
+//! empty test plan on a new revision), subscriber and tag changes which
+//! both add and remove (the reviewers' are one `reviewers.edit`
+//! transaction), and every edit the editor leaves to PHP.
+//!
+//! PHP's form errors (an empty title, a required test plan left empty, texts
+//! which read as commit message fields) are drawn on the form, as PHP draws
+//! them; a form posted unchanged saves the revision and queues its publish
+//! task, as PHP's editor continuing on no effect.
 //!
 //! Without JavaScript tokenizers, the Rust form lists the tokens as
 //! checkboxes and adds names typed in its own `rust.add.*` inputs: a post
@@ -549,9 +553,7 @@ fn transactions(
     let required = config
         .value("differential.require-test-plan-field")
         .is_none_or(php::is_truthy);
-    if required && test_plan.is_empty() {
-        return Err(fallback("empty test plans"));
-    }
+    let test_plan_required = required && test_plan.is_empty();
     for (index, (field, name, text)) in [
         ("summary", "Summary", summary),
         ("testPlan", "Test Plan", test_plan),
@@ -570,6 +572,21 @@ fn transactions(
                 short: "Invalid",
             });
         }
+    }
+    // `DifferentialRevisionTestPlanTransaction::validateTransactions()`:
+    // after the commit message fields' errors, the required field's
+    // (`wip/differential-tail-9`; a revision stored without a test plan
+    // whose form is posted unchanged gets it too).
+    if test_plan_required {
+        valid[1] = false;
+        errors.push(FormError {
+            order: 1,
+            field: "testPlan",
+            message: "You must provide a test plan. Describe the actions you performed to \
+                      verify the behavior of this change."
+                .to_owned(),
+            short: "Required",
+        });
     }
 
     let mut transactions = Vec::new();
@@ -615,14 +632,10 @@ fn transactions(
         }
     }
     let bug_id = format_bug_id(form.bug_id.as_deref().unwrap_or_default());
-    // An update always has an effect.
-    if errors.is_empty()
-        && transactions.is_empty()
-        && stored.bug_id.as_deref() == Some(bug_id.as_str())
-    {
-        // PHP still saves and publishes the revision.
-        return Err(fallback("edits without effect"));
-    }
+    // A form posted unchanged: the custom fields' transactions alone, which
+    // have no effect; the editor drops them, then saves and publishes the
+    // revision all the same, as PHP's editor does when it continues on no
+    // effect (`Source::EditForm`, `wip/differential-tail-9`).
     let order = custom_field_order(config).map_err(fallback)?;
     for key in order {
         transactions.push(if key == BUG_ID {

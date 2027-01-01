@@ -82,7 +82,7 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
-use crate::viewer::WebUser;
+use crate::viewer::{UsersOnly, WebUser};
 use crate::{datasource, revision_edit, system, transactions, web_edit};
 
 /// Why the editor leaves an edit which makes a cycle of dependencies to PHP.
@@ -746,7 +746,7 @@ async fn refusal<S: WebState>(
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn dialog<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     style: Style,
     Path((key, phid)): Path<(String, String)>,
     method: Method,
@@ -764,9 +764,8 @@ pub(crate) async fn dialog<S: WebState>(
         Subject::Revision(revision) => Some(revision.as_ref()),
         Subject::Commit { .. } => None,
     };
-    if !is_form_post && (relationship.target != PhidType::REVISION || revision.is_none()) {
-        // The commits' dialog (its source finds commits), the commit's,
-        // and Rust's own forms.
+    if !is_form_post && revision.is_none() {
+        // The commit's dialog ("Edit Revisions" of commit pages).
         return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
     }
     let only_revision = || revision.ok_or(PageError::Fallback(COMMIT_RELATIONSHIPS));
@@ -885,6 +884,10 @@ pub(crate) async fn dialog<S: WebState>(
     if style == Style::Phabricator {
         return Err(PageError::Fallback("posts without the form"));
     }
+    // The modern page lists and names revisions only.
+    if relationship.target != PhidType::REVISION {
+        return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
+    }
     if !request.is_post() {
         // `canUndoRelationship()`: the current revisions are selected.
         let current: Vec<String> = edges::load_destination_phids(
@@ -944,6 +947,16 @@ const FILTERS: [(&str, &str); 4] = [
     ("all", "All Objects"),
 ];
 
+/// The filters of the relationship's source (`getFilters()`):
+/// `DiffusionCommitRelationshipSource` drops "Assigned to Me".
+fn filters(relationship: Relationship) -> &'static [(&'static str, &'static str)] {
+    if relationship.target == PhidType::COMMIT {
+        &FILTERS[1..]
+    } else {
+        &FILTERS
+    }
+}
+
 /// The related objects' data for the selector
 /// (`PhabricatorHandleObjectSelectorDataView`), in the edges' order: the
 /// revisions the viewer can't see are restricted, without a URI.
@@ -975,6 +988,9 @@ async fn selector_handles<S: WebState>(
             Some(uri) => (handle.full_name.clone(), json!(uri)),
             None if phid.phid_type() == PhidType::REVISION && existing.contains(phid) => {
                 ("Restricted Differential Revision".to_owned(), Value::Null)
+            }
+            None if phid.phid_type() == PhidType::COMMIT && existing.contains(phid) => {
+                ("Restricted Diffusion Commit".to_owned(), Value::Null)
             }
             None => return Err(PageError::Fallback("related objects which don't exist")),
         };
@@ -1042,7 +1058,7 @@ async fn dialog_phabricator<S: WebState>(
         form_id,
     ] = std::array::from_fn(|_| resources.unique_id());
     resources.require("phabricator-object-selector-css");
-    let options: String = FILTERS
+    let options: String = filters(relationship)
         .iter()
         .map(|(value, label)| {
             phutil_tag(
@@ -1328,7 +1344,7 @@ async fn ferret_page<S: WebState>(
 /// `GET|POST /search/source/{relationshipKey}/{sourcePHID}/`.
 pub(crate) async fn source<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     style: Style,
     Path((key, phid)): Path<(String, String)>,
     RawQuery(query): RawQuery,
@@ -1337,15 +1353,13 @@ pub(crate) async fn source<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let parameters: HashMap<String, String> = datasource::parameters(query.as_deref(), &body);
-    match load(state, &viewer, (&key, &phid)).await {
-        // `DiffusionCommitRelationshipSource`, which finds commits.
-        Ok((subject, relationship))
-            if relationship.target != PhidType::REVISION
-                || matches!(subject, Subject::Commit { .. }) =>
-        {
+    let finds_commits = match load(state, &viewer, (&key, &phid)).await {
+        // The revisions a commit's dialog finds.
+        Ok((Subject::Commit { .. }, _)) => {
             return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
         }
-        Ok(_) => {}
+        // `DiffusionCommitRelationshipSource`, which finds commits.
+        Ok((_, relationship)) => relationship.target == PhidType::COMMIT,
         // A revision which doesn't exist (`Aphront404Response`) or which
         // the viewer can't see or edit (`executeOne()`'s policy
         // exception), in the Phabricator style: the error pages draw PHP's
@@ -1368,11 +1382,20 @@ pub(crate) async fn source<S: WebState>(
             return Err(PageError::Fallback("relationships which don't load"));
         }
         Err(other) => return Err(other),
-    }
+    };
     let viewer_phid = viewer.user.phid.to_string();
     let constraints =
         filter_constraints(parameters.get("filter").map(String::as_str), &viewer_phid);
     let exclude = parameters.get("exclude");
+    if finds_commits {
+        let query = parameters.get("query").map_or("", String::as_str);
+        let payload = commit_results(state, &viewer, query, constraints, exclude).await?;
+        let body = format!(
+            "for (;;);{}",
+            phab_conduit::json::encode(&json!({"error": null, "payload": payload}))
+        );
+        return Ok(datasource::ajax_response(state, &headers, body));
+    }
     if let Some(query) = parameters.get("query").filter(|query| !query.is_empty()) {
         let payload = query_results(state, &viewer, query, constraints, exclude).await?;
         let body = format!(
@@ -1475,6 +1498,188 @@ async fn query_results<S: WebState>(
         listed.push(phid);
     }
     Ok(payload)
+}
+
+/// The commits the "Edit Commits" dialog's selector finds
+/// (`DiffusionCommitRelationshipSource`): the commit the query names
+/// (`queryObjectNames()`, [`named_commit()`]), then those the Ferret
+/// engine finds among the commits' documents the filter selects
+/// ([`system::fulltext::selector_results()`]; every document without a
+/// query), but the excluded object; each once, in that order, as
+/// `PhabricatorHandleObjectSelectorDataView` renders their handles.
+async fn commit_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: &str,
+    (author, owner, open): (Option<&str>, Option<&str>, bool),
+    exclude: Option<&String>,
+) -> Result<Vec<Value>, PageError> {
+    let filter = phab_app_search::fulltext::DocumentFilter {
+        authors: author.map(str::to_owned).into_iter().collect(),
+        owners: owner.map(str::to_owned).into_iter().collect(),
+        is_closed: open.then_some(false),
+        ..Default::default()
+    };
+    let found = system::fulltext::selector_results(
+        state,
+        viewer,
+        (query, filter),
+        &["CMIT"],
+        exclude.map(String::as_str),
+        SOURCE_LIMIT,
+    )
+    .await?;
+    let mut payload: Vec<Value> = Vec::new();
+    let mut listed: Vec<String> = Vec::new();
+    if let Some((phid, name, uri)) = named_commit(state, viewer, query).await? {
+        payload.push(json!({"phid": phid, "name": name, "uri": uri}));
+        listed.push(phid);
+    }
+    for (phid, name, uri) in found {
+        if listed.contains(&phid) {
+            continue;
+        }
+        payload.push(json!({"phid": phid, "name": name, "uri": uri}));
+        listed.push(phid);
+    }
+    Ok(payload)
+}
+
+/// `PhabricatorObjectQuery` of the query as a name, of commits only: a
+/// commit's PHID (`PHID-` first), or what
+/// `PhabricatorRepositoryCommitPHIDType::canLoadNamedObject()` accepts,
+/// looked up as `DiffusionCommitQuery::withIdentifiers()` does, which the
+/// viewer sees: `(phid, full name, uri)` of its handle. The pattern PHP
+/// matches isn't anchored but at its ends (`(^a|b|c$)`): a query it
+/// accepts which isn't a plain commit name goes to PHP.
+async fn named_commit<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: &str,
+) -> Result<Option<(String, String, String)>, PageError> {
+    let commit = if query.is_empty() || query.starts_with("PHID-") {
+        let phid = Phid::new(query);
+        if phid.phid_type() != PhidType::COMMIT {
+            return Ok(None);
+        }
+        visible_commits(state, viewer, std::slice::from_ref(&phid))
+            .await?
+            .remove(&phid)
+    } else {
+        match commit_name(query) {
+            CommitName::Not => return Ok(None),
+            CommitName::Loose => {
+                return Err(PageError::Fallback("commit names Rust doesn't look up"));
+            }
+            CommitName::Plain => {}
+        }
+        phab_app_differential::commit::load_visible_by_identifiers(
+            state.database(),
+            state.config(),
+            &viewer.user.viewer(),
+            &[query.to_owned()],
+            state.now(),
+        )
+        .await
+        .map_err(internal)?
+        .remove(query)
+    };
+    let Some(commit) = commit else {
+        return Ok(None);
+    };
+    let rewritten =
+        phab_app_differential::commit::rewritten_to(state.database(), [&commit]).await?;
+    let (_, full_name) = commit.handle_names(rewritten.get(&commit.phid).map(String::as_str));
+    Ok(Some((commit.phid.to_string(), full_name, commit.uri())))
+}
+
+/// How `PhabricatorRepositoryCommitPHIDType::canLoadNamedObject()` reads a
+/// name.
+#[derive(Debug, PartialEq, Eq)]
+enum CommitName {
+    /// Not a commit's name.
+    Not,
+    /// `rXYZ123`, `rXYZ:abcde…`, `R12:abcde…` or a bare hash of 7 to 40
+    /// characters, the whole name.
+    Plain,
+    /// A name PHP's unanchored alternatives accept (it begins with the
+    /// first, contains the second or ends with the third) which isn't one.
+    Loose,
+}
+
+/// [`CommitName`] of `name`: `(^A|B|C$)` with `A` = `(?:r[A-Z]+:?|R[0-9]+:)[1-9]\d*`,
+/// `B` = `(?:r[A-Z]+:?|R[0-9]+:)[a-f0-9]{5,40}` and `C` = `[a-f0-9]{7,40}`.
+fn commit_name(name: &str) -> CommitName {
+    let hex = |text: &[u8]| {
+        text.iter()
+            .take_while(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            .count()
+    };
+    // The length of a repository prefix at the start of `text`.
+    let prefix = |text: &[u8]| -> Option<usize> {
+        match text.first()? {
+            b'r' => {
+                let letters = text[1..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_uppercase())
+                    .count();
+                (letters > 0)
+                    .then(|| 1 + letters + usize::from(text.get(1 + letters) == Some(&b':')))
+            }
+            b'R' => {
+                let digits = text[1..].iter().take_while(|b| b.is_ascii_digit()).count();
+                (digits > 0 && text.get(1 + digits) == Some(&b':')).then_some(2 + digits)
+            }
+            _ => None,
+        }
+    };
+    let bytes = name.as_bytes();
+    // The whole name, one of the three.
+    let plain = match prefix(bytes) {
+        Some(length) => {
+            let rest = &bytes[length..];
+            let numeric = rest.first().is_some_and(|b| matches!(b, b'1'..=b'9'))
+                && rest.iter().all(u8::is_ascii_digit);
+            numeric || ((5..=40).contains(&rest.len()) && hex(rest) == rest.len())
+        }
+        None => (7..=40).contains(&bytes.len()) && hex(bytes) == bytes.len(),
+    };
+    if plain {
+        return CommitName::Plain;
+    }
+    // A begins the name: its prefix, then a digit other than 0.
+    let begins = prefix(bytes)
+        .is_some_and(|length| bytes.get(length).is_some_and(|b| matches!(b, b'1'..=b'9')));
+    // B somewhere in the name.
+    let contains = (0..bytes.len()).any(|start| {
+        let text = &bytes[start..];
+        match text.first() {
+            Some(b'r') => {
+                let letters = text[1..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_uppercase())
+                    .count();
+                letters > 0 && {
+                    let after = &text[1 + letters..];
+                    hex(after) >= 5 || (after.first() == Some(&b':') && hex(&after[1..]) >= 5)
+                }
+            }
+            Some(b'R') => prefix(text).is_some_and(|length| hex(&text[length..]) >= 5),
+            _ => false,
+        }
+    });
+    // C ends the name.
+    let trailing = bytes
+        .iter()
+        .rev()
+        .take_while(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        .count();
+    // `$` matches before a final newline too.
+    if begins || contains || trailing >= 7 || name.ends_with('\n') {
+        CommitName::Loose
+    } else {
+        CommitName::Not
+    }
 }
 
 /// `PhabricatorObjectQuery` of the query as a name, of revisions only:
@@ -1600,6 +1805,39 @@ mod tests {
                 relationship(key, subject),
                 Err(PageError::NotFound)
             ));
+        }
+    }
+
+    #[test]
+    fn reads_commit_names_like_php() {
+        for name in [
+            "rVCT123",
+            "rVCT:123",
+            "R2:123",
+            "R2:abcde",
+            "rVCTabcde",
+            "rVCT:abcdef0",
+            "abcdef0",
+            "0123456789abcdef0123456789abcdef01234567",
+        ] {
+            assert_eq!(commit_name(name), CommitName::Plain, "{name:?}");
+        }
+        for name in [
+            "", "abcdef", "R2", "D12", "fix", "rvct123", "R2abcde", "r", "ABCDEF0", "rVCT0123",
+        ] {
+            assert_eq!(commit_name(name), CommitName::Not, "{name:?}");
+        }
+        // What PHP's unanchored alternatives accept: a name beginning with
+        // the first, containing the second, ending with the third.
+        for name in [
+            "rVCT12 fix",
+            "see rVCTabcde",
+            "x R2:abcdef y",
+            "fix abcdef0",
+            "abcdef0\n",
+            "R2:abcdef0123456789abcdef0123456789abcdef012",
+        ] {
+            assert_eq!(commit_name(name), CommitName::Loose, "{name:?}");
         }
     }
 

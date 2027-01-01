@@ -1080,6 +1080,13 @@ fn diff_parameters(query: Option<&str>) -> Result<Option<String>, PageError> {
             seen.push(key);
             continue;
         }
+        // The history table's "Base" row links to `?id=`, which
+        // `getInt()` reads as 0: the active diff, the empty value kept in
+        // the request URI.
+        if key == "id" && value.is_empty() && !seen.contains(&key) {
+            seen.push(key);
+            continue;
+        }
         if !matches!(key, "id" | "vs")
             || seen.contains(&key)
             || value.is_empty()
@@ -2846,20 +2853,13 @@ async fn referenced_files<S: WebState>(
     .map_err(DbError::from)?;
     let mut files = Vec::new();
     for row in rows.iter().take(VISIBLE_FILES) {
-        // "D123.1692295858.diff": `FileTypeIcon` has no icon for `diff`.
-        let raw_diff = |name: &str| {
-            name.rsplit_once('.')
-                .is_some_and(|(_, extension)| extension == "diff")
-                && !name.contains('/')
-                && name.starts_with('D')
-        };
         match (
             rows::text(row, "attachmentMode")?.as_str(),
             rows::opt_int(row, "id")?,
             rows::opt_text(row, "name")?,
             rows::opt_int(row, "isDeleted")?,
         ) {
-            ("attach", Some(id), Some(name), Some(0)) if raw_diff(&name) => {
+            ("attach", Some(id), Some(name), Some(0)) if is_raw_diff(&name) => {
                 files.push(ReferencedFile {
                     id,
                     name,
@@ -2873,6 +2873,27 @@ async fn referenced_files<S: WebState>(
         visible: files,
         loaded: rows.len(),
     })
+}
+
+/// The name of a raw diff "Download Raw Diff" stores: "D123.1692295858.diff",
+/// or "D123/new/.1692295858.diff" from the new changes' page (the
+/// request's path), which `FileTypeIcon` gives no icon (`diff`, the
+/// extension `pathinfo()` reads from the base name).
+fn is_raw_diff(name: &str) -> bool {
+    let name = match name.split_once("/new/") {
+        Some((revision, rest))
+            if revision.strip_prefix('D').is_some_and(|id| {
+                !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+            }) =>
+        {
+            format!("{revision}{rest}")
+        }
+        _ => name.to_owned(),
+    };
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension == "diff")
+        && !name.contains('/')
+        && name.starts_with('D')
 }
 
 /// What the curtain shows.
@@ -3486,6 +3507,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn raw_diffs_are_named_like_phps() {
+        for name in ["D12.1692295858.diff", "D12/new/.1692295858.diff"] {
+            assert!(is_raw_diff(name), "{name}");
+        }
+        for name in [
+            "D12.1692295858.txt",
+            "a.diff",
+            "D12/old/.1.diff",
+            "Dx/new/.1.diff",
+            "D12/new/a/b.diff",
+            "/D12/new/.1.diff",
+        ] {
+            assert!(!is_raw_diff(name), "{name}");
+        }
+    }
+
+    #[test]
     fn request_uris_are_encoded_like_phutil_uri() {
         assert_eq!(request_uri("/D1", None), "/D1");
         assert_eq!(request_uri("/D1", Some("")), "/D1");
@@ -3505,6 +3543,8 @@ mod tests {
             Some(Some("34".to_owned()))
         );
         assert_eq!(diff_parameters(Some("vs=12")).ok(), Some(None));
+        // The history's "Base" row: the active diff.
+        assert_eq!(diff_parameters(Some("id=")).ok(), Some(None));
         // The history form's Base radio.
         assert_eq!(
             diff_parameters(Some("vs=on&id=34")).ok(),
@@ -3515,7 +3555,7 @@ mod tests {
             "vs=1&vs=2",
             "vs=on&vs=1",
             "vs=o%6E",
-            "id=",
+            "id=&id=",
             "large=a&large=b",
             "id=1&",
             "vs=-1",

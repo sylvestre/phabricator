@@ -255,8 +255,10 @@ fn story_row(row: &phab_db::sqlx::mysql::MySqlRow) -> Result<StoryRow, DbError> 
 /// notifications, newest first by default.
 #[derive(Debug, Clone, Copy)]
 pub struct NotificationPage<'a> {
-    /// `withUserPHIDs()`.
-    pub user: &'a Phid,
+    /// `withUserPHIDs()`; `None` for the cursor's query, which PHP builds
+    /// without it (`applyExternalCursorConstraintsToQuery()` only sets
+    /// `withKeys()`): any user's notification of the story.
+    pub user: Option<&'a Phid>,
     /// `withUnread(true)`: only the notifications not viewed yet.
     pub unread: bool,
     /// Only rows past this chronological key, in `order`.
@@ -277,7 +279,10 @@ pub async fn load_notification_page(
     database: &Database,
     page: NotificationPage<'_>,
 ) -> Result<Vec<(StoryRow, bool)>, DbError> {
-    let mut conditions = vec!["notification.userPHID = ?"];
+    let mut conditions = Vec::new();
+    if page.user.is_some() {
+        conditions.push("notification.userPHID = ?");
+    }
     if page.unread {
         conditions.push("notification.hasViewed = 0");
     }
@@ -295,14 +300,19 @@ pub async fn load_notification_page(
         "SELECT story.id, story.phid, story.chronologicalKey, story.storyType, \
          story.storyData, story.authorPHID, story.dateCreated, notification.hasViewed \
          FROM {} notification JOIN {} story \
-         ON notification.chronologicalKey = story.chronologicalKey WHERE {} \
+         ON notification.chronologicalKey = story.chronologicalKey{}{} \
          ORDER BY notification.chronologicalKey {direction} LIMIT {}",
         database.table("feed", "feed_storynotification"),
         database.table("feed", "feed_storydata"),
+        if conditions.is_empty() { "" } else { " WHERE " },
         conditions.join(" AND "),
         page.limit,
     );
-    let query = phab_db::sqlx::query(&sql).bind(page.user.as_str());
+    let query = phab_db::sqlx::query(&sql);
+    let query = match page.user {
+        Some(user) => query.bind(user.as_str()),
+        None => query,
+    };
     let rows = phab_db::bind_all(query, page.after.into_iter().chain(page.newer_than))
         .fetch_all(database.pool())
         .await?;

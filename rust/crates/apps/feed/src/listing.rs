@@ -120,7 +120,7 @@ impl Source<'_> {
                 let rows = story::load_notification_page(
                     database,
                     NotificationPage {
-                        user,
+                        user: Some(user),
                         unread,
                         after,
                         order,

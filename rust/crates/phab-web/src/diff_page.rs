@@ -848,6 +848,16 @@ pub(crate) async fn changeset_query<S: WebState>(
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    if style == Style::Phabricator && matches!(key.as_str(), "advanced" | "edit") {
+        return changeset_query_pages(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            (&id, &key, uri.path()),
+            query.as_deref(),
+        )
+        .await;
+    }
     if key != "all" {
         return Err(PageError::Fallback("saved changeset queries"));
     }
@@ -867,6 +877,101 @@ pub(crate) async fn changeset_query<S: WebState>(
         );
     }
     changeset_list(state.as_ref(), &viewer, &id, &uri, query.as_deref()).await
+}
+
+/// `query/advanced/` and `query/edit/` of a diff's changesets, users' and
+/// visitors'
+/// (`wip/differential-tail-9`): the empty query's form PHP saves, then
+/// the "Saved Queries" page, as the other engines draw them
+/// ([`crate::diffusion::search::empty_advanced()`],
+/// [`crate::search_page::manage_page()`]), under the revision's and the
+/// diff's crumbs, the revisions' queries as the application menu. A diff
+/// without a revision (whose crumbs PHP fails on) and other queries are
+/// PHP's.
+async fn changeset_query_pages<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (id, key, path): (&str, &str, &str),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let id = parse_id(id)?;
+    let diff = load_diff(state, viewer, id).await?;
+    let Some(revision) = diff.revision_id.filter(|id| *id != 0) else {
+        return Err(PageError::Fallback(
+            "saved changeset queries of a diff without revision",
+        ));
+    };
+    let base = format!("/differential/diff/{}/changesets/", diff.id);
+    let crumbs = [
+        (format!("D{revision}"), format!("/D{revision}")),
+        (
+            format!("Diff {}", diff.id),
+            format!("/differential/diff/{}/", diff.id),
+        ),
+    ];
+    let crumbs: Vec<(&str, &str)> = crumbs
+        .iter()
+        .map(|(name, href)| (name.as_str(), href.as_str()))
+        .collect();
+    let engine = crate::search_page::Engine {
+        class: "DifferentialChangesetSearchEngine",
+        base: &base,
+        application_uri: "/differential/",
+        parent_crumbs: &crumbs,
+        application: &DIFFERENTIAL,
+        builtins: &[("all", "All Changesets")],
+        can_export: false,
+        can_use_in_panel: false,
+        menu_crumb_actions: false,
+        application_crumb: None,
+        more_navigation: &[],
+    };
+    if key == "edit" {
+        return crate::search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &engine,
+            (query, Vec::new()),
+        )
+        .await;
+    }
+    // `buildSavedQueryFromRequest()` without parameters: the diffs' PHIDs,
+    // the IDs and PHIDs, the order.
+    let mut empty = serde_json::Map::new();
+    for name in ["diffPHIDs", "ids", "phids"] {
+        empty.insert(name.to_owned(), serde_json::json!([]));
+    }
+    empty.insert("order".to_owned(), serde_json::Value::Null);
+    let controls = vec![
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: vec![
+                ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+                ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+            ],
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ];
+    crate::diffusion::search::empty_advanced(
+        state,
+        viewer,
+        (headers, path, query),
+        &engine,
+        crate::diffusion::search::Advanced {
+            empty,
+            controls,
+            builtin_controls: None,
+            crumb_actions: Vec::new(),
+            navigation: Vec::new(),
+        },
+    )
+    .await
 }
 
 #[cfg(test)]

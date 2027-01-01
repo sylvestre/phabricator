@@ -1773,6 +1773,34 @@ DIFFERENTIAL_TAIL_8_VISITOR_PAGES = [
     "/search/source/revision.has-parent/PHID-DREV-doesnotexist0000/?query=D1",
 ]
 
+# `wip/differential-tail-9`: the builtin queries' "Edit Query" pages, the
+# changesets' advanced search (which saves the empty query, once) and
+# saved queries, D6's "Edit Related Commits" dialog (a commit of each
+# author, as alice and admin see them), the history's "Base" link
+# (`?id=`): `--viewer-pages differential-tail-9
+# <phsid>`, as alice and admin. The selector's searches (by filter and by
+# commit name, JSON) and the edit form posted unchanged are
+# `parity/web-writes/differential-tail-9-alice.json`.
+DIFFERENTIAL_TAIL_9_PAGES = [
+    "/differential/query/advanced/?query=active",
+    "/differential/query/advanced/?query=authored",
+    "/differential/query/advanced/?query=all",
+    "/differential/diff/9165/changesets/query/advanced/",
+    "/differential/diff/9165/changesets/query/edit/",
+    "/search/rel/revision.has-commit/PHID-DREV-shlou4tossmnyewccrq2/",
+    "/D9112?id=", "/D50?id=",
+]
+# The same for a logged-out visitor of a public install: "All Revisions"'
+# "Edit Query", the changesets' advanced search, the "Base" link, a
+# relationship dialog's login page. After `seed-public-install.sh`: `--viewer-pages
+# differential-tail-9-anonymous`.
+DIFFERENTIAL_TAIL_9_VISITOR_PAGES = [
+    "/differential/query/advanced/?query=all",
+    "/differential/diff/9165/changesets/query/advanced/",
+    "/D9112?id=",
+    "/search/rel/revision.has-child/PHID-DREV-5fgap3ce554j55iyper7/",
+]
+
 # `wip/files-tail-4`, after `seed-files-tail-4.py`, as alice and admin:
 # F9401's timeline (view policies, subscribers, a name) through its source
 # and hexdump engines and its edit form; the detach dialogs of files which
@@ -3212,6 +3240,11 @@ VIEWER_PAGES = {
     "differential-tail-8": DIFFERENTIAL_TAIL_8_PAGES,
     # The pages of `wip/differential-tail-8` for a logged-out visitor.
     "differential-tail-8-anonymous": DIFFERENTIAL_TAIL_8_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/differential-tail-9`, as alice and
+    # admin.
+    "differential-tail-9": DIFFERENTIAL_TAIL_9_PAGES,
+    # The pages of `wip/differential-tail-9` for a logged-out visitor.
+    "differential-tail-9-anonymous": DIFFERENTIAL_TAIL_9_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/files-tail-4`, after
     # `seed-files-tail-4.py`, as alice and admin.
     "files-tail-4": FILES_TAIL_4_PAGES,
@@ -3520,7 +3553,8 @@ def listed_pages(args):
                                                       ["diffusion-tail-7-anonymous"],
                                                       ["herald-tail-4-anonymous"],
                                                       ["herald-tail-5-anonymous"],
-                                                      ["feed-tail-4-anonymous"]):
+                                                      ["feed-tail-4-anonymous"],
+                                                      ["differential-tail-9-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         pages = VIEWER_PAGES[args[1]]

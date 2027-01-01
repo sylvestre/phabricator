@@ -421,6 +421,10 @@ async fn login_required_dialogs_of_visitors() {
         "/project/lock/1/",
         "/people/invite/",
         "/people/invite/query/all/",
+        // The relationship dialogs and selectors (`wip/differential-tail-9`).
+        "/search/rel/revision.has-child/PHID-DREV-1/",
+        "/search/rel/revision.has-commit/PHID-DREV-1/",
+        "/search/source/revision.has-parent/PHID-DREV-1/",
     ] {
         let response = post_form(&test_db, true, path, (Some(SESSION), WORKFLOW), &[VIA]).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
