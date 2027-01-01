@@ -10620,3 +10620,15 @@ tables ("Feed and notifications 4").
   3267 / 158 / 0; against the tag (1816 / 60 / 0, 3221 / 158 / 0) the only changes are the new
   corpora, `writes/feed-tail-4-text-alice` 37 same and `web-writes/feed-tail-4-alice` 46 same;
   no other scenario changed verdict.
+
+## 2027-01-01 (Differential, ninth pass: commit relationships, changeset queries, unchanged edit forms)
+
+Branch `wip/differential-tail-9`, from `rust-port` dd4e2aa32d; rust/FALLBACK_AUDIT.md has the tables ("Differential's tail 9").
+
+- **Census widened** (`fallback-sweep.py --differential`): the links and workflow links of every page it asks (two rounds), the workflow links posted as `JX.Workflow` does, the commit selector of the first 40 revisions, every revision's edit form posted unchanged. It found 5,959 requests of users and 337 of visitors which the narrower census (0 at `wip/differential-tail-8`) never made.
+- **Ported**: the "Edit Related Commits" dialog of a revision (page and workflow opening, Phabricator style) and its commit selector (the commit the query names, then the Ferret engine's commit documents; nginx now routes `revision.has-commit`, whose form posts were already Rust's); the changesets' `query/advanced/` and `query/edit/` (users and visitors); "Edit Query" of the revision list's builtin queries; the edit form posted unchanged (saved and published without a transaction, as PHP's editor continuing on no effect) and the required test plan's error; the history's "Base" link (`/D<id>?id=`); visitors' relationship dialogs and selectors (PHP's login page and "Login Required" dialog); raw diffs downloaded from `/D<id>/new/` in "Referenced Files".
+- **Census** (fresh copies of `cebu-20261216.sql` for each side, dd4e2aa32d's release binary then the branch's): users `--differential` 5,959 → 153 of 45,243 (what remains: 152 unchanged forms reaching Mozilla's Bugzilla field check, which asks BMO, and 1 deadlock between two of the census's own writes); users `--ajax` 0 → 0 of 12,429; visitors `--differential` 337 → 0 of 5,591; visitors `--ajax` 0 → 0 of 3,201.
+- **Left to PHP**: Bugzilla bug IDs BMO doesn't confirm or of users without a BMO account; a commit's own relationship dialog and selector; changeset queries of diffs without a revision; viewers with another postprocessor (dark and color-blind themes: every page goes to PHP, a cross-cutting change in `phui/page.rs`); the census's concurrent writes; MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- **Shared code** (minimal): `search_page.rs` (the changesets' engine gets the revisions' queries as its application menu; `revision_list::ENGINE` made `pub(crate)`), `nginx/rust-web.conf` (the relationship route takes `has-commit`). No edit-engine, transaction or feed code changed.
+- New: `parity/web-writes/differential-tail-9-alice.json` (11), `parity/web-writes-public/differential-tail-9-anonymous.json` (4), page-compare lists `differential-tail-9` and `differential-tail-9-anonymous`, nginx checks; tests in `relationships.rs`, `revision_edit.rs`, `styles.rs`, `anonymous.rs` and `revision_view`. No seed script.
+- **Checks**: CHECKS_PLACEHOLDER
