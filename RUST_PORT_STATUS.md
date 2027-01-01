@@ -10708,3 +10708,67 @@ Branch `wip/differential-tail-9`, from `rust-port` dd4e2aa32d; rust/FALLBACK_AUD
 - **Notification cursors** (with the coordinator's leave to touch feed code): `PhabricatorNotificationQuery`'s cursor query (`applyExternalCursorConstraintsToQuery()`: `withKeys()` alone, no `withUserPHIDs()`) loads anyone's notification of the story, so `?after=`/`?before=` with the key of a story the viewer may see but wasn't notified of is a valid cursor; Rust looked for the viewer's own notification and showed "Cursor ... does not identify a valid object" (`/notification/?after=7710881926747863418`, `/notification/query/all/?before=7707755249476607387`, `/notification/query/unread/?after=7710881968825828876` of common, as admin). `feed/story.rs`'s notification page takes an optional user; the pre-check and the pager's cursor row drop it.
 - **After the review and the cursor fix** (3236ae16f0, fresh fab67): page-compare common 65 / 14 / 0, alice 870 / 0 / 0, admin 934 / 4 / 0 (a first alice run right after the copy's creation had 31 revision pages one metadata block apart, which the same pages fetched again and a second run didn't reproduce). `parity-all.sh` on fresh fab67 and fab68: writes 1873 / 60 / 0, web-writes 3286 / 159 / 0; against `rust-port` dd4e2aa32d (1873 / 60 / 0, 3275 / 159 / 0) the only change is the new corpus `web-writes/differential-tail-9-alice`, 11 same; no other scenario changed verdict.
 - **The dump's markup cache expires** (data left as it is, the GC left running): `cebu-20261216.sql` has 737 `cache_markupcache` rows, dated 2026-12-01 to 2026-12-06; `PhabricatorCacheMarkupGarbageCollector` keeps them 30 days, and the trigger daemon of each fresh copy (`./bin/phd start` in the PHP container) deletes them once they are older. D9115's comment was cached on 2026-12-02 at 16:16:39 CET, so from 2027-01-01 16:16 CET PHP renders its stored `?` (the import's 3-byte connection) as Rust does, and D9115's emoji DIFFERENTs disappear (alice 870 / 0 / 0 and admin 934 / 4 / 0 instead of 866 / 0 / 4 and 930 / 4 / 4). Page-list baselines on this dump may shift until about 2027-01-06, as the other rows expire. The transient metadata differences of a first run right after a copy's creation possibly come from the GC deleting rows during that run.
+
+
+## 2027-01-01 (Dashboards, panels, portals and menus, fourth pass)
+
+Branch `wip/dashboards-tail-4`, from `rust-port` 2149a6ac51 (`fabrique-20270101.2`);
+rust/FALLBACK_AUDIT.md has the tables ("Dashboards, panels, portals and menus, fourth pass").
+
+- **Census widened**: `fallback-sweep.py --dashboards` now also posts each user's edit forms
+  (the dashboards and panels they wrote, the portals all users edit) with the tags replaced by
+  another project and the view and edit policies given to the user's first team, each undone
+  after, then asks the written pages again ("after the edit form posts"); `--no-writes` skips
+  it. The new `seed-dashboards-tail-4.php` makes what teams do with dashboards: tags swapped,
+  policies set to a project and set back, an administrators-only dashboard, a team's text panel
+  and portal. On the dump alone nothing falls back before or after (0 of 3,561 private, 0 of
+  1,269 public): the dump's users wrote no dashboard.
+- **Ported**: tag changes adding and removing projects at once ("edited projects, added ...;
+  removed ..."); pages with a project view policy (the header's project name and icon) or with
+  administrators' (`fa-eye`, "Administrators"); policy transactions naming projects (the
+  project's link and "(Project)", "Restricted Project (Project)" without a link for one the
+  viewer can't see) and "Public (No Login Required)"; layout modes changed from none (the first
+  edit form post of a dashboard which stored none); the dashboard view's policy exception with
+  the profile controller's bordered crumbs; the edit and create forms of dashboards, panels and
+  portals setting view and edit policies to a project the actor keeps the capability with
+  (`requireCapabilityWithForcedPolicy()`) and "public" as a view policy of public installs.
+- **Census** (fresh fab72 private and fab73 public, the tag's release binary then the branch's on
+  the same copies, after `seed-wide-dashboards.php`, `seed-dashboards-tail-2.php`,
+  `seed-dashboards-tail-3.php` and `seed-dashboards-tail-4.php`): users 106 → 3 of 6,260
+  requests (51 → 1 URL; left: `/portal/edit/2/` for viewers who can't edit that portal, PHP's
+  policy exception), visitors and alice on the public copy 73 → 0 of 3,107 (51 → 0 URLs; a
+  first after-run had 57 fewer link requests, PHP's pages read for links timing out while the
+  two censuses ran at once, and the rerun alone had 3,107 as before).
+- **Kept with PHP**: projects the actor can't see, milestones and policies which would exclude
+  the actor (PHP's errors), "public" as an edit policy, view policy changes of objects with
+  attached files PHP would scramble (`scrambleFileSecrets`), nonexistent projects in policy
+  transactions, tags posted both as a list and as the tokenizer's text input (PHP keeps the
+  last one; Rust read the list, so this is now PHP's), the edit form's policy exception for
+  viewers who can't edit a portal.
+- **Shared code, minimal**: `project_profile::ProjectPolicy` gained the project's URI;
+  `error_pages::Controller` and `Rejection` carry `crumbs_border` (false everywhere but the
+  dashboard view), passed to `revision_edit_page::application_dialog_html_with()`.
+- **Seed order**: `seed-dashboards-tail-4.php` runs inside the PHP container
+  (`docker exec -i <php container> php -- < rust/scripts/seed-dashboards-tail-4.php`), after
+  the other dashboard seeds if they run (it needs none of them), after `seed-herald-tail.py`
+  and the realdata list (like `seed-dashboards-tail-3.php`); it stops if its dashboards exist.
+- **Census script fixes**: the edit form posts leave out the tokenizer's disabled text input
+  (posted after the tags, PHP read it as no tags and the policy posts removed the tags), and
+  the tag undo posts the replaced tags as `projectPHIDs.initial[]` (else it changed nothing).
+- New: page-compare lists `dashboards-tail-4` and `dashboards-tail-4-anonymous`; tests in
+  `styles.rs` (`dashboards_shared_with_a_project_render_in_the_phabricator_style`, the mixed
+  tag change in `dashboards_with_tags_render_in_the_phabricator_style`) and `dashboard_edit.rs`
+  (`project_policies_are_set_from_the_web`), each failing on the tag's code; no new parity
+  corpus (the writes are the existing policy transactions, compared by the tests and by
+  PHP's replay in the census).
+- **Checks** (release build of 8fcaefd47f, fresh copies; the page lists before the census on a release build without the last fix): page-compare alice
+  839 / 0 / 31 (the 31 the tag's first runs have: data-meta numbering on revision pages PHP
+  renders without a markup cache), admin 934 / 4 / 0, common 65 / 14 / 0, realdata 522 / 31 / 0
+  (after `seed-herald-tail.py`), anonymous 61 / 0 / 0, realdata-anonymous 760 / 12 / 31 (the
+  same data-meta numbering, one page more than the tag's first run); after the census on the
+  seeded copies dashboards-tail-4 14 / 0 / 0 as alice and 13 / 1 / 0 as admin (`/portal/edit/2/`,
+  the policy exception above), dashboards 202 / 6 / 0, dashboards-tail-3 29 / 6 / 0 as alice
+  and 32 / 3 / 0 as admin, dashboards-tail-4-anonymous 8 / 0 / 0, dashboards-tail-2-anonymous
+  195 / 0 / 0. Workspace tests with MySQL (13320) 2420 passed / 0 failed; the dashboard tests
+  again after the last fix; nginx routing 581 ok / 0 other; `test_page_compare.py` OK;
+  `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
