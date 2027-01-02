@@ -66,7 +66,13 @@ run() {
 for path in "$RUST"/parity/ajax/*.json; do
   corpus=$(basename "$path" .json)
   if [ "$mode" = public ]; then
-    [[ " $(echo $VISITOR_CORPORA) " == *" $corpus "* ]] && run "$corpus" none none
+    if [[ " $VISITOR_ONLY " == *" $corpus "* ]]; then
+      # Recorded with PHP's anonymous session (`A/<token>`, the cookie a
+      # visitor gets on their first page): its dialogs post a CSRF token.
+      run "$corpus" none "A/$(tr -dc a-z < /dev/urandom | head -c 20)"
+    elif [[ " $(echo $VISITOR_CORPORA) " == *" $corpus "* ]]; then
+      run "$corpus" none none
+    fi
   else
     [[ " $VISITOR_ONLY " == *" $corpus "* ]] && continue
     run "$corpus" alice "${PARITY_ALICE_PHSID:?}"

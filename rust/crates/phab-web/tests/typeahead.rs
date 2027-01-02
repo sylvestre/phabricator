@@ -1183,12 +1183,25 @@ async fn build_and_document_type_typeaheads() {
                properties) VALUES \
              (1, 'PHID-HMCP-zeta', 'Zeta', 'active', 1, 1, NULL, 'users', 'users', '{}'), \
              (2, 'PHID-HMCP-alpha', 'alpha build', 'disabled', 1, 1, NULL, 'users', 'users', '{}'), \
-             (3, 'PHID-HMCP-hidden', 'Hidden', 'active', 1, 1, NULL, 'no-one', 'no-one', '{}')",
+             (3, 'PHID-HMCP-hidden', 'Hidden', 'active', 1, 1, NULL, 'no-one', 'no-one', '{}'), \
+             (4, 'PHID-HMCP-auto', 'arcanist', 'active', 1, 1, 'arcanist', 'users', 'users', '{}')",
         )
         .await;
     let plans = payload(&test_db, "HarbormasterBuildPlanDatasource", "__ajax__=1").await;
-    assert_eq!(phids(&plans), ["PHID-HMCP-alpha", "PHID-HMCP-zeta"]);
+    assert_eq!(
+        phids(&plans),
+        ["PHID-HMCP-alpha", "PHID-HMCP-auto", "PHID-HMCP-zeta"]
+    );
     assert!(plans.contains(r#""Disabled""#), "{plans}");
+    // An autoplan is ordered by its stored name and named by its
+    // application (`getName()`), as `arc` creates them.
+    assert!(
+        plans.contains(r#"["arc lint + arc unit",null,"PHID-HMCP-auto","#),
+        "{plans}"
+    );
+    test_db
+        .execute("DELETE FROM `{ns}_harbormaster`.harbormaster_buildplan WHERE id = 4")
+        .await;
     assert_eq!(
         phids(
             &payload(

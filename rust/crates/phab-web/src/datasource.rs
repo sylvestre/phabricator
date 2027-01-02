@@ -1394,8 +1394,10 @@ impl<S: WebState> Run<'_, S> {
                 for (key, phid) in keyed {
                     let item = match visible.get(&phid) {
                         Some(plan) => {
+                            // Ordered by the stored name, named by
+                            // `getName()` (autoplans by their application).
                             let item = Item {
-                                name: plan.name.clone(),
+                                name: phab_app_harbormaster::web::plan_name(plan),
                                 phid: phid.as_str().to_owned(),
                                 closed: (plan.status == "disabled").then_some("Disabled"),
                                 default_icon: Some("fa-cubes"),
