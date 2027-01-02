@@ -10906,3 +10906,82 @@ rust/FALLBACK_AUDIT.md has the tables ("Search, flags and subscriptions, seventh
 - **Review** (coordinator, read-only, of 359db21078): no high or medium issue; one low finding, the application gates had no tests. Now tested: the identity cards of a viewer who can't use Diffusion are PHP's ("plain hovercards of applications the viewer can't use", shown to fail when the gate is removed). Feed and Transactions can't be uninstalled, so PHP ignores a configured view policy for them (`getCustomPolicySetting()` checks `isCapabilityEditable()`). The tests pin that too: with "no-one" configured, the transaction logs' pages render and save as usual, and the Object Types typeahead answers as usual.
 - **Checks** (release build of 359db21078; later commits change only tests and docs; fresh copies, first runs): page-compare alice 870 / 0 / 0, admin 934 / 4 / 0, common 65 / 14 / 0, realdata 522 / 31 / 0 (after `seed-herald-tail.py`), realdata-anonymous 790 / 12 / 1. The 1 DIFFERENT was `/D9120/new/`, a `Set-Cookie` Max-Age off by one second (the clock ticked between the two answers); it was same on three reruns. search-tail-7 6 / 0 / 0 as alice and as admin, search-tail-7-anonymous 5 / 0 / 0, `search-tail-7-ajax.json` 10 / 1 / 0 as alice, admin and a visitor. Workspace tests with MySQL (13320) 2424 passed / 0 failed; nginx routing 587 ok / 0 other; `test_page_compare.py` OK; `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
 - **Write parity** (release build of 359db21078, fresh fab72 and fab73): full `parity-all.sh`: writes 1873 / 60 / 0 (1933), web-writes 3286 / 159 / 0 (3445), as at the tag, verdicts == scenarios. There is no delta: the branch adds no write corpus, and its only write (the transaction logs' empty advanced query, a GET) is compared by `styles.rs`.
+
+## 2027-01-02 (Files, fifth pass: thumbnails of thumbnails, the pager of searches from parameters)
+
+Branch `wip/files-tail-5`, from `rust-port` e3689caf2f, with `rust-port` 100ab14f2a merged
+(wip/search-tail-7); rust/FALLBACK_AUDIT.md has the tables ("Files' tail 5").
+
+- **Census** (the tag's release build of e3689caf2f before, the branch's after, each on fresh
+  copies; `--files`, then `--files --thumbnails`, then `--file-ajax`, in that order): users
+  (alice, admin, emilio, valentin) `--files` 1,416 of 11,699 both; `--thumbnails` 5,316 of
+  37,464 → 4,464 of 38,304; `--file-ajax` 281 → 40 of 27,644. Visitors (`anonymous`, `nobody`,
+  public copy) `--files` 666 of 1,848 both; `--thumbnails` 2,184 → 1,998 of 7,176;
+  `--file-ajax` 110 → 0 of 13,150. What is left is thumbnails not made yet (GD) and
+  Mercurial.
+- **Ported**: thumbnails of thumbnails (the previews, thumbgrids and profile images PHP makes of
+  the favicons it composes, themselves transforms of builtins, which the file list shows): a
+  thumbnail is visible when its original is, down the chain, as `PhabricatorFileQuery::loadPage()`
+  loads originals through `PhabricatorObjectQuery`: the PHIDs an object query asked are "in
+  flight" and aren't loaded again (a thumbnail whose chain of originals comes back to one is
+  rejected: on a list page with F53 and its builtin, F53's preview is hidden; a loop hides its
+  files), and the originals a query's pages loaded stay in its workspace for the next pages (the
+  cursor's file has a query of its own). File handles (the transforms page) load as an object
+  query, with the handles asked in flight. `file.info`, `file.download` and the file page of a
+  thumbnail of a file the viewer can't see answer PHP's policy exception with the thumbnail's own
+  `getPolicy(CAN_VIEW)` (the most open policy for builtins and profile images). The search
+  worker indexes thumbnails of thumbnails (chains up to four originals). The pager of a file
+  search built from parameters (`/file/?createdStart=7%20days%20ago`) writes its links as
+  `PhutilURI` writes them again (`urldecode()` then `rawurlencode()`, `after` appended).
+- **Left to PHP**: thumbnails not made yet (GD writes them: zlib and libpng bytes, no unsafe
+  code), chains deeper than four originals, remarkup embeds of thumbnails of thumbnails, pager
+  parameters without `=` or with names other than `[A-Za-z0-9_.-]`, S3, Mercurial;
+  `FileDeletionWorker` and the garbage collection of thumbnails of thumbnails (not ported).
+- **Shared code** (minimal): `remarkup.rs`: `visible_files()` sends an embed to PHP when a
+  thumbnail's original is itself a thumbnail (`original_files()`; before, the original's own
+  original wasn't followed). `harbormaster/mod.rs`: file handles through
+  `files::visible_objects_with_logs()`.
+- **Seed order**: `seed-files-tail-5.py` (F9501 to F9508: the preview of the favicon F53, its
+  thumbgrid and profile image, admin's `secret.png` with a preview and its thumbgrid, two files
+  each the preview of the other) runs at the end of the private run, before the `files-tail-5`
+  lists (alice, admin), and at the end of the public run after `seed-public-install.sh`, before
+  `files-tail-5-anonymous`. It changes only the file list's first page (`/file/`,
+  `/file/query/all/`), which other lists compare before it, and writes no chain deeper than
+  Rust follows. It stops unless `PARITY_COPY` names a copy whose port file matches the proxy and
+  whose database is `<copy>-db`.
+- New: page-compare's `files-tail-5` (22 pages) and `files-tail-5-anonymous` (20);
+  `fallback-sweep.py --files --thumbnails` (asks PHP, through the copy's proxy, for the
+  previews, thumbgrids and profile images of the listed images, as browsers do when they load
+  the file list, before the census); worker-parity's search scenarios for the preview of a
+  composed favicon, its thumbnail, and a thumbnail of a thumbnail of a file which is gone (`--search
+  1`: 27 same, 1 PHP, 0 DIFFERENT). Tests: `thumbnails_of_thumbnails_follow_their_chain`
+  (apps/files search), `refuses_uploads_like_php` (thumbnails of hidden files), `indexes_files`
+  (phab-worker), `thumbnails_of_thumbnails` (phab-web files: list, transforms handles, loop),
+  `embeds_of_thumbnails_of_thumbnails_go_to_php` (remarkup), `request_bases_are_written_as_phutil_uri_writes_them`; each fails on the tag's code.
+- **`seed-feed-tail-3.py`** (main's request): in the tag's order it ran after
+  `seed-files-tail-4.py`, whose F9401 it also wrote, and failed (duplicate key), so the
+  feed-tail-3 lists ran unseeded. Its files now take the next free IDs (`LAST_INSERT_ID()`), the
+  edits post to the IDs they got, and it has the copy guard (`PARITY_COPY`, the port file, the
+  database, `curl -q --noproxy ''`). On a fresh copy in the tag's order (herald seed, realdata,
+  files-tail-4 seed and lists, feed-tail-3 seed and lists): feed-tail-3 13 / 0 / 0 as alice and
+  as admin. The first-run DIFFERENT the earlier tag run had on `/feed/query/all/` (data-meta
+  0_599 / 0_595) was not reproduced. `seed-files-tail-5.py` writes F95001 to F95008 for the
+  same reason, well above the IDs page renders and other seeds take.
+- **Checks** (release build of 2bd0e47630; fresh fab65 private, fab66 public; first runs; same
+  / PHP / DIFFERENT): alice 870 / 0 / 0, admin 934 / 4 / 0, common 65 / 14 / 0, realdata
+  522 / 31 / 0 (after `seed-herald-tail.py`), files-tail-4 22 / 1 / 0 (alice, admin),
+  feed-tail-3 13 / 0 / 0 (alice, admin), files-tail-5 15 / 7 / 0 (alice, admin);
+  realdata-anonymous 791 / 12 / 0, files-tail-5-anonymous 13 / 7 / 0. The 7 are redirects
+  (`/file/info/`, `/file/xform/` of thumbnails made already): Rust serves them (checked against
+  the Rust service directly: the same `Location` as PHP's), but page-compare can't tell who
+  served a redirect. nginx routing exit 0, 587 ok / 0 other; `test_page_compare.py` OK (55
+  tests); `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean;
+  workspace tests with MySQL (13319) 2429 passed, 0 failed (210 binaries).
+- **Review** (read-only, another agent; no high or medium, two low, fixed in 7f5b90781f):
+  `fallback-sweep.py --thumbnails` checks the parity copy (`parity_copy()`) before any read or
+  request; `seed-files-tail-5.py` refuses existing blobs and writes in one transaction. Tests
+  in `test_page_compare.py` fail on the old scripts.
+- **Parity-all** (release build of 2bd0e47630, fresh fab65 and fab66): writes 1873 / 60 / 0
+  (1933), web-writes 3286 / 159 / 0 (3445), verdicts == scenarios: the tag's totals exactly (no
+  corpus added or changed). Output in `/home/sylvestre/parity-runs/files-tail-5`. The review
+  fixes after it touch scripts only.
