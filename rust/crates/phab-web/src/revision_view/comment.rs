@@ -369,7 +369,7 @@ fn ai_change_checkbox(label: &str, group: &str, diff: i64) -> Value {
 
 /// `PhabricatorTypeaheadTokenView::getWireFormat()` of an object's token
 /// (`newFromHandle()`).
-fn token(handles: &Handles, phid: &Phid) -> Result<Value, PageError> {
+pub(crate) fn token(handles: &Handles, phid: &Phid) -> Result<Value, PageError> {
     let unsupported = || PageError::Fallback("tokens Rust can't render");
     let (name, icon, color) = match phid.phid_type() {
         PhidType::USER => {
