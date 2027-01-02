@@ -10841,5 +10841,5 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 8").
   anonymous 61 / 0 / 0, diffusion-tail-7-anonymous 8 / 0 / 0 (before and after the seed),
   diffusion-tail-8-anonymous 4 / 0 / 0: the tag's numbers. nginx routing 581 ok / 0 other;
   `test_page_compare.py` OK (50 tests); `cargo +nightly fmt --check` and clippy `--workspace
-  --all-targets -D warnings` clean; WORKSPACE_TESTS.
+  --all-targets -D warnings` clean; workspace tests with MySQL (13319) 2420 passed, 0 failed (210 binaries).
 - **Parity-all**: PARITY_ALL.
