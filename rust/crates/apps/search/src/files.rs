@@ -7,7 +7,8 @@
 //! Uploads queue these tasks (`saveAndIndex()`), so they are the most
 //! common search tasks after revisions'. Files `PhabricatorFileQuery`
 //! would reject for the omnipotent viewer (thumbnails of files which are
-//! gone) don't load, as in PHP; thumbnails of thumbnails are unsupported.
+//! gone) don't load, as in PHP, down a chain of thumbnails of thumbnails;
+//! chains deeper than four are unsupported.
 
 use phab_core::hash::digest_for_index;
 use phab_db::sqlx::{self, Row};
@@ -20,6 +21,9 @@ pub const NGRAMS: &str = "ngrams";
 /// `PhabricatorPHIDConstants::PHID_VOID`: the original of builtin
 /// thumbnails.
 const PHID_VOID: &str = "PHID-VOID-00000000000000000000";
+/// How many originals of thumbnails [`load`] follows before it leaves the
+/// file to PHP.
+const THUMBNAIL_DEPTH: usize = 4;
 /// Rows per statement when Rust splits a long list.
 const CHUNK: usize = 4096;
 
@@ -64,41 +68,44 @@ pub async fn load(database: &Database, phid: &str) -> Result<Option<File>, Error
     };
     // `loadPage()`: builtins skip the transforms; a thumbnail loads with
     // its original (`mpull()`: the last row wins), and not at all when the
-    // original doesn't.
+    // original doesn't. The original loads through `PhabricatorFileQuery`
+    // again, so a thumbnail of a thumbnail needs the whole chain; a chain
+    // longer than `THUMBNAIL_DEPTH` (one which loops) is left to PHP.
     if rows::opt_text(&row, "builtinKey")?.is_some() {
         return Ok(Some(file));
     }
     let transforms = database.table("file", "file_transformedfile");
-    let original = sqlx::query(&format!(
-        "SELECT originalPHID FROM {transforms} WHERE transformedPHID = ? ORDER BY id DESC LIMIT 1"
-    ))
-    .bind(phid)
-    .fetch_optional(database.pool())
-    .await?;
-    let Some(original) = original else {
-        return Ok(Some(file));
-    };
-    let original = rows::text(&original, "originalPHID")?;
-    if original == PHID_VOID {
-        return Ok(Some(file));
-    }
-    let found = sqlx::query(&format!(
-        "SELECT f.builtinKey, t.originalPHID FROM {table} f LEFT JOIN {transforms} t \
-         ON t.transformedPHID = f.phid WHERE f.phid = ? LIMIT 1"
-    ))
-    .bind(&original)
-    .fetch_optional(database.pool())
-    .await?;
-    match found {
-        None => Ok(None),
-        Some(found)
-            if rows::opt_text(&found, "builtinKey")?.is_none()
-                && rows::opt_text(&found, "originalPHID")?.is_some() =>
-        {
-            Err(Error::unsupported("thumbnails of thumbnails"))
+    let mut current = file.phid.clone();
+    for _ in 0..=THUMBNAIL_DEPTH {
+        let original = sqlx::query(&format!(
+            "SELECT originalPHID FROM {transforms} WHERE transformedPHID = ? \
+             ORDER BY id DESC LIMIT 1"
+        ))
+        .bind(&current)
+        .fetch_optional(database.pool())
+        .await?;
+        let Some(original) = original else {
+            return Ok(Some(file));
+        };
+        let original = rows::text(&original, "originalPHID")?;
+        if original == PHID_VOID {
+            return Ok(Some(file));
         }
-        Some(_) => Ok(Some(file)),
+        let found = sqlx::query(&format!(
+            "SELECT builtinKey FROM {table} WHERE phid = ? LIMIT 1"
+        ))
+        .bind(&original)
+        .fetch_optional(database.pool())
+        .await?;
+        match found {
+            None => return Ok(None),
+            Some(found) if rows::opt_text(&found, "builtinKey")?.is_some() => {
+                return Ok(Some(file));
+            }
+            Some(_) => current = original,
+        }
     }
+    Err(Error::unsupported("thumbnails of thumbnails, too deep"))
 }
 
 /// `getIndexVersion()`: the hash of `serialize(array('filename' =>

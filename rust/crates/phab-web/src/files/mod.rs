@@ -466,6 +466,26 @@ pub(crate) async fn visible_all_with_logs<S: WebState>(
     scope: &Scope,
     candidates: Vec<File>,
 ) -> Result<Vec<File>, PageError> {
+    visible_with_logs_as(state, scope, candidates, false).await
+}
+
+/// [`visible_all_with_logs()`] as `PhabricatorObjectQuery` loads files
+/// (handles): `candidates` are in flight while their originals load.
+pub(crate) async fn visible_objects_with_logs<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    candidates: Vec<File>,
+) -> Result<Vec<File>, PageError> {
+    visible_with_logs_as(state, scope, candidates, true).await
+}
+
+/// [`visible_all_with_logs()`], as an object query when `as_objects`.
+async fn visible_with_logs_as<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    candidates: Vec<File>,
+    as_objects: bool,
+) -> Result<Vec<File>, PageError> {
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
@@ -487,20 +507,24 @@ pub(crate) async fn visible_all_with_logs<S: WebState>(
             .map(|log| log.phid)
             .collect(),
     };
-    files::search::visible_files_with(&request, candidates, &others)
-        .await
-        .map_err(method_error)
+    if as_objects {
+        files::search::visible_objects_with(&request, candidates, &others).await
+    } else {
+        files::search::visible_files_with(&request, candidates, &others).await
+    }
+    .map_err(method_error)
 }
 
 /// The policy exception of a file the viewer can't see, as the file
 /// controllers raise it (`executeOne()`; `willFilterPage()` rejects the
-/// transforms of files the viewer can't see the same way). Builtin files
-/// and profile images, which everyone sees, never get here.
+/// transforms of files the viewer can't see the same way, with their own
+/// `getPolicy(CAN_VIEW)`: the most open policy for a profile image made
+/// of a file the viewer can't see).
 async fn view_rejection<S: WebState>(state: &S, file: &File) -> PageError {
     crate::error_pages::view_rejection(
         state,
         "File",
-        &file.view_policy,
+        file.view_policy_of(state.config()),
         &[
             "The user who uploaded a file can always view and edit it.",
             "Files attached to objects are visible to users who can view those objects.",

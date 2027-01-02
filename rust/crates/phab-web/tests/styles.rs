@@ -13791,6 +13791,32 @@ async fn file_transforms_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // `wip/files-tail-5`: F2 made from F4 too. The handles of F4 and F3 are
+    // in flight while PHP's object query loads F3's original F2, whose own
+    // original F4 isn't loaded again: F3 is "Restricted File", whose lock
+    // takes the page's first metadata ID.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES \
+             ('PHID-FILE-text', 'preview', 'PHID-FILE-pixel', 1, 1)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/file/transforms/2/",
+        &[
+            r#"<tr><td>preview</td><td class="wide"><a href="/F4" class="phui-handle">F4: notes.txt</a></td></tr>"#,
+            r#"<td>preview</td><td>Yes</td><td><span class="phui-handle"><span class="visual-only phui-icon-view phui-font-fa fa-lock lightgreytext" data-meta="0_0" aria-hidden="true"></span>Restricted File</span></td>"#,
+            r#"fa-arrows-alt phui-header-icon" data-meta="0_1" aria-hidden="true">"#,
+        ],
+    )
+    .await;
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_file`.file_transformedfile WHERE transformedPHID = 'PHID-FILE-pixel'",
+        )
+        .await;
     // `wip/logged-out-8`: a visitor of a public install gets the page of a
     // public file with the Files menu PHP draws for them (no "Authored",
     // no "Edit Queries"), and the login page in the modern style.

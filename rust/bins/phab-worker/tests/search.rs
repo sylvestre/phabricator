@@ -672,38 +672,56 @@ async fn missing_objects_fail_only_in_strict_mode() {
     fixture.finish().await;
 }
 
+/// The files of [`indexes_files()`]: names, thumbnails of files which are
+/// gone, of a composed favicon, a loop.
+const INDEXED_FILES: &str = "INSERT INTO `{ns}_file`.file (id, phid, name, byteSize, storageEngine, \
+       storageFormat, storageHandle, dateCreated, dateModified, metadata, mailKey, \
+       viewPolicy, isDeleted) VALUES \
+     (1, 'PHID-FILE-one', 'Screen Shot 10.png', 1, 'blob', 'raw', '1', 1, 1, '{}', \
+       'k', 'users', 0), \
+     (2, 'PHID-FILE-thumb', 'thumb.png', 1, 'blob', 'raw', '2', 1, 1, '{}', 'k', \
+       'users', 0), \
+     (3, 'PHID-FILE-thumb2', 'thumb2.png', 1, 'blob', 'raw', '3', 1, 1, '{}', 'k', \
+       'users', 0), \
+     (4, 'PHID-FILE-caps', '\u{c9}T\u{c9}.png', 1, 'blob', 'raw', '4', 1, 1, '{}', \
+       'k', 'users', 0), \
+     (5, 'PHID-FILE-favicon', 'favicon', 1, 'blob', 'raw', '5', 1, 1, '{}', 'k', \
+       'users', 0), \
+     (6, 'PHID-FILE-preview', 'preview-favicon', 1, 'blob', 'raw', '6', 1, 1, '{}', \
+       'k', 'users', 0), \
+     (7, 'PHID-FILE-loop1', 'loop1.png', 1, 'blob', 'raw', '7', 1, 1, '{}', 'k', \
+       'users', 0), \
+     (8, 'PHID-FILE-loop2', 'loop2.png', 1, 'blob', 'raw', '8', 1, 1, '{}', 'k', \
+       'users', 0); \
+     INSERT INTO `{ns}_file`.file (id, phid, name, byteSize, storageEngine, \
+       storageFormat, storageHandle, dateCreated, dateModified, metadata, mailKey, \
+       viewPolicy, isDeleted, builtinKey) VALUES \
+     (9, 'PHID-FILE-builtin', 'favicon.png', 1, 'blob', 'raw', '9', 1, 1, '{}', 'k', \
+       'public', 0, 'builtin:favicon.png'); \
+     INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+       transformedPHID, dateCreated, dateModified) VALUES \
+     ('PHID-FILE-gone', 'thumb-280x210', 'PHID-FILE-thumb', 1, 1), \
+     ('PHID-FILE-thumb', 'thumb-160x120', 'PHID-FILE-thumb2', 1, 1), \
+     ('PHID-FILE-builtin', 'favicon(x,y,8)', 'PHID-FILE-favicon', 1, 1), \
+     ('PHID-FILE-favicon', 'preview', 'PHID-FILE-preview', 1, 1), \
+     ('PHID-FILE-loop2', 'preview', 'PHID-FILE-loop1', 1, 1), \
+     ('PHID-FILE-loop1', 'preview', 'PHID-FILE-loop2', 1, 1); \
+     INSERT INTO `{ns}_file`.file_filename_ngrams (objectID, ngram) VALUES \
+       (1, 'old')";
+
 /// Files (`PhabricatorNgramsIndexEngineExtension`): the name's term
 /// ngrams replace the file's rows, then the `ngrams` version (the hash of
 /// `serialize(array('filename' => $name))`) is saved; a current version is
 /// left alone unless forced; a thumbnail whose original is gone doesn't
-/// load (PHP's query rejects it); a thumbnail of a thumbnail, and a name
-/// with capitals beyond ASCII, go to PHP.
+/// load (PHP's query rejects it), nor its own thumbnails; a thumbnail of a
+/// composed favicon (a thumbnail of a builtin) loads; a loop of thumbnails,
+/// and a name with capitals beyond ASCII, go to PHP.
 #[tokio::test]
 async fn indexes_files() {
     let Some(fixture) = fixture().await else {
         return;
     };
-    fixture
-        .execute(
-            "INSERT INTO `{ns}_file`.file (id, phid, name, byteSize, storageEngine, \
-               storageFormat, storageHandle, dateCreated, dateModified, metadata, mailKey, \
-               viewPolicy, isDeleted) VALUES \
-             (1, 'PHID-FILE-one', 'Screen Shot 10.png', 1, 'blob', 'raw', '1', 1, 1, '{}', \
-               'k', 'users', 0), \
-             (2, 'PHID-FILE-thumb', 'thumb.png', 1, 'blob', 'raw', '2', 1, 1, '{}', 'k', \
-               'users', 0), \
-             (3, 'PHID-FILE-thumb2', 'thumb2.png', 1, 'blob', 'raw', '3', 1, 1, '{}', 'k', \
-               'users', 0), \
-             (4, 'PHID-FILE-caps', '\u{c9}T\u{c9}.png', 1, 'blob', 'raw', '4', 1, 1, '{}', \
-               'k', 'users', 0); \
-             INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
-               transformedPHID, dateCreated, dateModified) VALUES \
-             ('PHID-FILE-gone', 'thumb-280x210', 'PHID-FILE-thumb', 1, 1), \
-             ('PHID-FILE-thumb', 'thumb-160x120', 'PHID-FILE-thumb2', 1, 1); \
-             INSERT INTO `{ns}_file`.file_filename_ngrams (objectID, ngram) VALUES \
-               (1, 'old')",
-        )
-        .await;
+    fixture.execute(INDEXED_FILES).await;
     let ngrams = "`{ns}_file`.file_filename_ngrams";
     succeeded(
         &fixture
@@ -748,24 +766,28 @@ async fn indexes_files() {
             .await,
     );
     assert_eq!(fixture.count(ngrams).await, expected.len());
-    // A thumbnail of a file which is gone: not indexed.
-    succeeded(
-        &fixture
-            .index("PHID-FILE-thumb", json!([]), Config::default())
-            .await,
-    );
-    assert_eq!(
-        fixture
-            .rows(
-                "SELECT id FROM `{ns}_search`.search_indexversion \
-                 WHERE objectPHID = 'PHID-FILE-thumb'"
-            )
-            .await
-            .len(),
-        0
-    );
+    // A thumbnail of a file which is gone, and its thumbnail: not indexed;
+    // a thumbnail of a composed favicon: indexed.
+    for (phid, indexed) in [
+        ("PHID-FILE-thumb", 0),
+        ("PHID-FILE-thumb2", 0),
+        ("PHID-FILE-preview", 1),
+    ] {
+        succeeded(&fixture.index(phid, json!([]), Config::default()).await);
+        assert_eq!(
+            fixture
+                .rows(&format!(
+                    "SELECT id FROM `{{ns}}_search`.search_indexversion \
+                     WHERE objectPHID = '{phid}'"
+                ))
+                .await
+                .len(),
+            indexed,
+            "{phid}"
+        );
+    }
     // Left to PHP before the lease.
-    for phid in ["PHID-FILE-thumb2", "PHID-FILE-caps"] {
+    for phid in ["PHID-FILE-loop1", "PHID-FILE-caps"] {
         let id = fixture
             .schedule(&json!({"documentPHID": phid, "parameters": []}))
             .await;

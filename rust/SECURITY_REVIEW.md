@@ -2636,3 +2636,18 @@ Fichiers : `rust/crates/phab-web/src/router.rs` et `harbormaster/mod.rs` (pages 
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; Mercurial ; `/config/` hors champ.
 
 Pas de question ouverte.
+
+## Ajouts du 2 janvier 2027, fichiers, cinquième passe (`wip/files-tail-5`)
+
+Fichiers : `rust/crates/apps/files/src/search.rs` et `lib.rs` (visibilité des vignettes de vignettes, exception de politique), `rust/crates/apps/search/src/files.rs` (indexation), `rust/crates/phab-web/src/files/mod.rs`, `files/search.rs` (liens du pager), `harbormaster/mod.rs` (poignées de fichiers), `rust/crates/phab-web/src/remarkup.rs` (code partagé, changement minimal), `rust/scripts/seed-files-tail-5.py`, `fallback-sweep.py`, `page-compare.py`, `worker-parity.py`.
+
+- **Vignettes de vignettes** : une vignette n'est visible que si son original l'est, en remontant toute la chaîne comme `PhabricatorFileQuery::loadPage()` (les originaux chargés par une requête d'objets). Les PHID « en vol » ne sont pas rechargés, comme chez PHP : une vignette dont la chaîne revient à un fichier déjà demandé est refusée, ce qui termine aussi les boucles. Le lecteur ne voit jamais plus que chez PHP : un original absent, caché ou en vol refuse la vignette. Les chaînes de plus de quatre originaux repartent chez PHP. L'espace de travail de la requête (originaux visibles déjà chargés) n'est partagé qu'entre les pages d'une même requête ; le curseur a le sien, comme chez PHP.
+- **Exception de politique d'une vignette d'un fichier caché** : le texte est celui de PHP, avec la politique de la vignette elle-même (la plus ouverte pour les fichiers intégrés et les images de profil, comme `getPolicy(CAN_VIEW)`). Aucun détail sur l'original n'est révélé.
+- **Poignées de fichiers** (pages des transformations) : chargées comme une requête d'objets, donc avec les PHID demandés en vol ; le résultat ne peut que masquer davantage (« Restricted File »).
+- **Remarkup (code partagé)** : un seul ajout, l'intégration `{F…}` d'une vignette dont l'original est lui-même une vignette repart chez PHP. Avant, l'original de l'original n'était pas suivi, ce qui aurait pu montrer à un visiteur l'aperçu d'un fichier qu'il ne voit pas.
+- **Liens du pager** : les paramètres de la requête sont décodés puis réencodés (`rawurlencode()`) et échappés en HTML ; seuls les noms simples (`[A-Za-z0-9_.-]`) avec `=` sont acceptés, le reste repart chez PHP. `after` et `before` sont remplacés, jamais recopiés.
+- **Graine `seed-files-tail-5.py`** : elle n'écrit que dans une copie de parité. `PARITY_COPY` doit nommer une copie `fab<n>`, le proxy doit être celui de `/tmp/parity-<copie>/port` et la base `<copie>-db`, sinon elle s'arrête avant toute écriture. Elle refuse aussi une copie déjà semée (fichiers ou blobs déjà présents) et écrit tout dans une seule transaction : une ligne en double ne laisse rien derrière elle. `fallback-sweep.py --files --thumbnails` fait la même vérification de copie (`parity_copy()` : `PARITY_COPY`, fichier de port égal au proxy, base `<copie>-db`, conteneur PHP `<copie>-php`) dès la lecture des arguments, avant les sessions, le favicon et le recensement, donc avant toute écriture ; les miniatures passent ensuite par le proxy de la copie (`curl -q --noproxy ''`). Ces deux points viennent de la revue de sécurité (constats faibles), chacun avec un test qui échoue sur l'ancien code (`test_page_compare.py`).
+
+Restent à PHP : les vignettes pas encore faites (GD), S3, Mercurial ; par règle, MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ.
+
+Pas de question ouverte.

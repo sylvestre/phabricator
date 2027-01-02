@@ -384,6 +384,39 @@ async fn refuses_uploads_like_php() {
              users who can view the original file."
         )
     );
+    // Thumbnails of the hidden file (`wip/files-tail-5`): rejected with
+    // their original, the exception explains their own policy, even one
+    // Bob passes; a profile image's is the most open one.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, isPartial, \
+               isDeleted) VALUES \
+             (103, 'PHID-FILE-preview', 'preview-hidden.txt', 'image/png', 6, 'blob', 'raw', '7', \
+               1, 1, NULL, 'key00000000000000003', NULL, '{}', 'm', 'users', 0, 0, 0), \
+             (104, 'PHID-FILE-profile', 'profile', 'image/png', 6, 'blob', 'raw', '7', 1, 1, \
+               NULL, 'key00000000000000004', NULL, '{\"profile\":true}', 'm', 'PHID-USER-bob', \
+               0, 0, 0); \
+             INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES \
+             ('PHID-FILE-hidden', 'preview', 'PHID-FILE-preview', 1, 1), \
+             ('PHID-FILE-preview', 'profile', 'PHID-FILE-profile', 1, 1)",
+        )
+        .await;
+    for phid in ["PHID-FILE-preview", "PHID-FILE-profile"] {
+        assert_eq!(
+            error(&context, "file.info", json!({"phid": phid})).await,
+            core(
+                "[You Shall Not Pass: Restricted File] (Can View) You do not have permission \
+                 to view this object. // Logged in users can take this action. The user who \
+                 uploaded a file can always view and edit it. Files attached to objects are \
+                 visible to users who can view those objects. Thumbnails are visible only to \
+                 users who can view the original file."
+            ),
+            "{phid}"
+        );
+    }
     assert_eq!(
         error(&context, "file.info", json!({"phid": "PHID-FILE-hidden"})).await,
         core(

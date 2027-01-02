@@ -98,11 +98,28 @@ async fn transformed_files(
 }
 
 /// `PHUIHandleView` of a handle (`renderHandle()`): its link, without a
-/// hovercard; objects the viewer can't see go to PHP.
-fn handle_view(handle: &harbormaster::Handle) -> Result<String, PageError> {
-    let uri = handle.uri.as_deref().ok_or(PageError::Fallback(
-        "a transform of a file the viewer can't see",
-    ))?;
+/// hovercard; a file the viewer can't see (PHP's object query rejects the
+/// thumbnails whose chain of originals comes back to a handle asked) is
+/// "Restricted File" with its lock.
+fn handle_view(
+    resources: &mut crate::phui::Resources,
+    phid: &Phid,
+    handle: &harbormaster::Handle,
+) -> Result<String, PageError> {
+    let Some(uri) = handle.uri.as_deref() else {
+        // A file which doesn't exist ("Unknown Object") is PHP's.
+        if phid.phid_type() != phab_core::PhidType::FILE || handle.full_name != "Restricted File" {
+            return Err(PageError::Fallback(
+                "a transform of a file the viewer can't see",
+            ));
+        }
+        return Ok(crate::page_handles::restricted_link(
+            resources,
+            phid,
+            "Restricted File",
+            false,
+        ));
+    };
     let mut classes = String::from("phui-handle");
     if handle.closed {
         classes.push_str(" handle-status-closed");
@@ -121,14 +138,13 @@ fn phabricator_page<S: WebState>(
     (chrome, viewer): (&crate::phui::page::Chrome, &crate::viewer::WebUser),
     headers: &HeaderMap,
     (file, title): (&File, &str),
-    source_rows: Vec<Vec<String>>,
-    transform_rows: Vec<Vec<String>>,
+    (source_rows, transform_rows): (Vec<Vec<String>>, Vec<Vec<String>>),
+    mut resources: crate::phui::Resources,
 ) -> Result<Response, PageError> {
     use crate::phui::layout::Table;
     use crate::phui::page::{self, Page as PhuiPage};
     use crate::phui::views::{Crumb, Header, ObjectBox, two_column_footer};
 
-    let mut resources = crate::phui::Resources::new(0);
     let header = Header {
         icon: Some("fa-arrows-alt".to_owned()),
         ..Header::new(title)
@@ -248,41 +264,42 @@ pub(crate) async fn transforms<S: WebState>(
     }
     let handles = harbormaster::load_handles(state, &Scope::new(state, &viewer), &phids).await?;
 
-    let link = |phid: &Phid| -> Result<String, PageError> {
+    // The rows' handles take the page's first metadata IDs (the locks of
+    // restricted files).
+    let mut resources = crate::phui::Resources::new(0);
+    let mut link = |phid: &Phid| -> Result<String, PageError> {
         let handle = harbormaster::handle(&handles, phid);
         if phabricator {
-            handle_view(handle)
+            handle_view(&mut resources, phid, handle)
         } else {
             Ok(handle.link_html())
         }
     };
-    let source_rows = sources
-        .iter()
-        .map(|(transform, phid)| Ok(vec![escape(transform), link(phid)?]))
-        .collect::<Result<Vec<_>, PageError>>()?;
+    let mut source_rows = Vec::new();
+    for (transform, phid) in &sources {
+        source_rows.push(vec![escape(transform), link(phid)?]);
+    }
     let supported = can_transform(&file, config);
-    let transform_rows = TRANSFORMS
-        .iter()
-        .map(|(name, key)| {
-            let (can_apply, view) = if supported {
-                let href = format!("{}?regenerate=true", file.transform_uri(config, key));
-                (
-                    "Yes".to_owned(),
-                    format!(
-                        "<a class=\"small button button-grey\" href=\"{}\">Regenerate</a>",
-                        escape(&href)
-                    ),
-                )
-            } else {
-                ("<em>No</em>".to_owned(), "<em>None</em>".to_owned())
-            };
-            let made = match made_by_key.iter().find(|(known, _)| known == key) {
-                Some((_, phid)) => link(phid)?,
-                None => "<em>None</em>".to_owned(),
-            };
-            Ok(vec![escape(name), escape(key), can_apply, made, view])
-        })
-        .collect::<Result<Vec<_>, PageError>>()?;
+    let mut transform_rows = Vec::new();
+    for (name, key) in TRANSFORMS {
+        let (can_apply, view) = if supported {
+            let href = format!("{}?regenerate=true", file.transform_uri(config, key));
+            (
+                "Yes".to_owned(),
+                format!(
+                    "<a class=\"small button button-grey\" href=\"{}\">Regenerate</a>",
+                    escape(&href)
+                ),
+            )
+        } else {
+            ("<em>No</em>".to_owned(), "<em>None</em>".to_owned())
+        };
+        let made = match made_by_key.iter().find(|(known, _)| known == key) {
+            Some((_, phid)) => link(phid)?,
+            None => "<em>None</em>".to_owned(),
+        };
+        transform_rows.push(vec![escape(name), escape(key), can_apply, made, view]);
+    }
 
     let title = format!("{} Transforms", file.name);
     if phabricator {
@@ -292,8 +309,8 @@ pub(crate) async fn transforms<S: WebState>(
             (&chrome, &viewer),
             &headers,
             (&file, &title),
-            source_rows,
-            transform_rows,
+            (source_rows, transform_rows),
+            resources,
         );
     }
     Ok(PageBuilder::new(title)

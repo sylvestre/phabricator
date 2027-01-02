@@ -1870,6 +1870,38 @@ FILES_TAIL_4_PAGES = FILES_TAIL_4_COMMON_PAGES + [
 # install (after `seed-public-install.sh`; the seed is optional): the
 # login page for the objects visitors can't see, PHP's 404s.
 FILES_TAIL_4_VISITOR_PAGES = FILES_TAIL_4_COMMON_PAGES
+# `wip/files-tail-5`, after `seed-files-tail-5.py`: thumbnails of
+# thumbnails (the preview of the favicon F53, its own thumbnails,
+# thumbnails of a file alice can't see, two files each the thumbnail of the
+# other), their pages, transforms and the redirects of the transforms
+# made, and the file list whose newest files they are, and searches whose
+# pager writes their parameters again. As alice and admin (for alice,
+# F95006's original is hidden: the policy exception). PHP loads originals
+# with an object query which doesn't load the PHIDs in flight again: the
+# list hides F95001 (its original F53 and F53's are on the same page), the
+# transforms pages' handles hide the thumbnails whose original's own
+# original is among them, the loop hides F95007 and F95008.
+FILES_TAIL_5_COMMON_PAGES = [
+    "/F95001", "/F95002", "/F95003", "/F95005", "/F95006", "/F95007", "/F95008",
+    "/file/info/PHID-FILE-paritytail5000095001/",
+    "/file/info/PHID-FILE-paritytail5000095002/",
+    "/file/info/PHID-FILE-paritytail5000095003/",
+    "/file/info/PHID-FILE-paritytail5000095007/",
+    "/file/transforms/53/", "/file/transforms/95001/", "/file/transforms/95002/",
+    "/file/xform/preview/PHID-FILE-4namtmkuazl6ee44a4ws/ujylftwqntenhqjwru4c/",
+    "/file/xform/thumbgrid/PHID-FILE-paritytail5000095001/paritykey500095001xx/",
+    "/file/xform/profile/PHID-FILE-paritytail5000095001/paritykey500095001xx/",
+    "/file/xform/thumbgrid/PHID-FILE-paritytail5000095005/paritykey500095005xx/",
+    # Searches built from parameters PhutilURI writes again in the pager's
+    # links (`rawurlencode()`): every file since ten years, so a second
+    # page.
+    "/file/?createdStart=3650%20days%20ago", "/file/?createdStart=3650+days+ago&order=oldest",
+]
+FILES_TAIL_5_PAGES = FILES_TAIL_5_COMMON_PAGES + ["/file/", "/file/query/all/"]
+# The same for a logged-out visitor of a public install (after
+# `seed-public-install.sh` and `seed-files-tail-5.py`): the thumbnails of
+# files visible to users only answer the login page; transforms redirect.
+FILES_TAIL_5_VISITOR_PAGES = FILES_TAIL_5_COMMON_PAGES
 # `wip/feed-tail-3`: feeds with stories about users (a rename, a
 # promotion, a demotion) and files (names, alternate texts, subscribers, a
 # file hidden from all but its author), the notifications of a subscriber
@@ -3359,6 +3391,11 @@ VIEWER_PAGES = {
     "files-tail-4": FILES_TAIL_4_PAGES,
     # The pages of `wip/files-tail-4` for a logged-out visitor.
     "files-tail-4-anonymous": FILES_TAIL_4_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/files-tail-5`, after
+    # `seed-files-tail-5.py`, as alice and admin.
+    "files-tail-5": FILES_TAIL_5_PAGES,
+    # The pages of `wip/files-tail-5` for a logged-out visitor.
+    "files-tail-5-anonymous": FILES_TAIL_5_VISITOR_PAGES,
     # Not a viewer: stories about users and files, after
     # `seed-feed-tail-3.py`, as alice and admin.
     "feed-tail-3": FEED_TAIL_3_PAGES,

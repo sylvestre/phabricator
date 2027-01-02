@@ -361,6 +361,20 @@ impl File {
         Some((php_float(x), php_float(y)))
     }
 
+    /// `getPolicy(CAN_VIEW)`: the most open policy for builtins and
+    /// profile images, else the file's view policy.
+    pub fn view_policy_of(&self, config: &Config) -> &str {
+        if self.is_builtin() || self.metadata_truthy("profile") {
+            if config.allow_public() {
+                POLICY_PUBLIC
+            } else {
+                POLICY_USER
+            }
+        } else {
+            &self.view_policy
+        }
+    }
+
     /// The file as a policy object (`getPolicy()` and
     /// `hasAutomaticCapability()`); `attached_visible` says whether the
     /// viewer can see an object the file is attached to, or the file it
@@ -371,13 +385,8 @@ impl File {
         viewer: &Viewer,
         attached_visible: bool,
     ) -> PolicySubject {
-        let most_open = if config.allow_public() {
-            POLICY_PUBLIC
-        } else {
-            POLICY_USER
-        };
         let view = if self.is_builtin() || self.metadata_truthy("profile") {
-            most_open.to_owned()
+            self.view_policy_of(config).to_owned()
         } else if attached_visible && viewer.phid.is_none() && config.allow_public() {
             // `hasAutomaticCapability()` grants the view of a file attached
             // to a visible object (or a thumbnail of a visible file) to

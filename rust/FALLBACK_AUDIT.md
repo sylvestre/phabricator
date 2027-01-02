@@ -3664,3 +3664,35 @@ What stays PHP's, and why:
 Shared code touched: `router.rs`, `search_page.rs` (one engine in `LOGGED_OUT_ENGINES`), `datasource.rs` (one class, one application checked per request), `hovercard.rs` (identity handles, the plain card's image), `system/policy.rs` (`RulesView`). Nothing in the edit-engine, transaction, remarkup or feed code.
 
 Evidence: page-compare's `search-tail-7` (6 pages, as alice and as admin) and `search-tail-7-anonymous` (5 pages, on a public copy); `parity/ajax/search-tail-7-ajax.json` (11: 10 same, the identity which doesn't exist left to PHP, as alice, admin and a visitor); tests `styles.rs` (`transaction_log_searches_and_diff_queries`, `custom_policy_rules_name_projects_which_dont_exist`), `hovercard.rs` (`identity_cards_are_php_answers`; `hovercards_are_php_answers` now names a paste for "hovercards of other objects"), `typeahead.rs` (`transaction_object_type_typeaheads`), `anonymous.rs` (`harbormaster_engines_without_pages_of_visitors` with the diffs' pages); nginx routing checks.
+
+## Files' tail 5: thumbnails of thumbnails, the pager of searches from parameters (`wip/files-tail-5`)
+
+From `rust-port` e3689caf2f (`rust-port` 100ab14f2a merged). On the dump alone, `--files` leaves only the thumbnails GD hasn't made. But browsers that load the file list ask PHP for the previews, thumbgrids and profile images of the listed images, and PHP then writes thumbnails of thumbnails: the favicons it composes are transforms of builtins, and their previews are transforms of those. The new `--thumbnails` option of `fallback-sweep.py --files` does the same before the census, through the copy's proxy. Each census ran on fresh copies in the same order: `--files`, then `--files --thumbnails`, then `--file-ajax`. Users were alice, admin, emilio and valentin on a private copy. Visitors were `anonymous` and `nobody` on a copy made public by `seed-public-install.sh`. The tag's release build ran before, the branch's after, each on copies of its own.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--files`, users | 1,416 of 11,699 | 1,416 of 11,699 |
+| `--files --thumbnails`, users | 5,316 of 37,464 | 4,464 of 38,304 |
+| `--file-ajax`, users | 281 of 27,644 | 40 of 27,644 |
+| `--files`, visitors | 666 of 1,848 | 666 of 1,848 |
+| `--files --thumbnails`, visitors | 2,184 of 7,176 | 1,998 of 7,176 |
+| `--file-ajax`, visitors | 110 of 13,150 | 0 of 13,150 |
+
+The 840 more requests of the users' `--thumbnails` census after the change are pages Rust now renders: the file list's pages and the transforms of the thumbnails it lists.
+
+| Reason | before users / visitors | after users / visitors |
+|---|---|---|
+| a transform not made yet (`--files`; GD writes it) | 1,416 / 666 | 1,416 / 666 |
+| a transform not made yet (`--thumbnails`) | 4,464 / 1,998 | 4,464 / 1,998 |
+| thumbnails of thumbnails (`--thumbnails`: `file.info`, `file.download`, `file.search`, `/F`, `/file/transforms/`, `/file/info/`) | 828 / 186 | 0 / 0 |
+| thumbnails of files the viewer can't see (`--thumbnails`: `file.info` of others' drop thumbnails) | 24 / 0 | 0 / 0 |
+| thumbnails of thumbnails (`--file-ajax`: file pages and lists) | 241 / 110 | 0 / 0 |
+| Mercurial repositories (`--file-ajax`) | 40 / 0 | 40 / 0 |
+
+Still left to PHP:
+- thumbnails not made yet (GD's zlib and libpng bytes, no unsafe code);
+- chains deeper than four originals;
+- remarkup embeds of a thumbnail whose original is a thumbnail;
+- pager parameters without `=` or with names other than `[A-Za-z0-9_.-]`;
+- S3 and Mercurial;
+- the deletion worker and the garbage collection of thumbnails of thumbnails (not ported).

@@ -9,14 +9,14 @@
 //! (Harbormaster's build logs), and thumbnails of visible files. Left to
 //! PHP: names with more than 16 ngrams (PHP joins 16 of them, chosen at
 //! random) or text Rust doesn't lowercase as PHP, files attached to other
-//! objects or thumbnails of thumbnails. Saved and
+//! objects or chains of thumbnails deeper than four. Saved and
 //! builtin queries and the vectors of the builtin orders are ported.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use phab_app_differential::{repository, storage};
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
@@ -337,21 +337,23 @@ pub const VIEW_SPECIAL_RULES: [&str; 3] = [
 /// The `PhabricatorPolicyException` `executeOne()` raises for a file the
 /// viewer can't see, which Conduit answers with its message: the handle
 /// of a hidden file ("Restricted File"), the opaque explanation of its
-/// view policy and the file's special rules. Thumbnails (rejected with
-/// their original) and policies Rust can't explain are left to PHP.
+/// view policy and the file's special rules. A thumbnail rejected with
+/// its original (`loadPage()`'s `didRejectResult()`) gets the same
+/// exception, about the thumbnail's own policy (`rejectObject()` with
+/// `getPolicy(CAN_VIEW)`), even one which would let the viewer see it.
+/// Policies Rust can't explain are left to PHP.
 pub async fn view_exception(request: &ApiRequest<'_>, file: &File) -> MethodError {
     let database = &request.context.database;
-    match crate::originals(database, std::slice::from_ref(file)).await {
-        Ok(originals) if originals.is_empty() => {}
-        Ok(_) => return MethodError::Unsupported("thumbnails of files the viewer can't see"),
-        Err(error) => return error.into(),
-    }
-    let explanation =
-        match phab_conduit::edit::opaque_policy_explanation(database, &file.view_policy).await {
-            Ok(Some(explanation)) => explanation,
-            Ok(None) => return MethodError::Unsupported("view policies Rust can't explain"),
-            Err(error) => return error,
-        };
+    let explanation = match phab_conduit::edit::opaque_policy_explanation(
+        database,
+        file.view_policy_of(&request.context.config),
+    )
+    .await
+    {
+        Ok(Some(explanation)) => explanation,
+        Ok(None) => return MethodError::Unsupported("view policies Rust can't explain"),
+        Err(error) => return error,
+    };
     let mut details = vec![explanation.as_str()];
     details.extend(VIEW_SPECIAL_RULES);
     phab_conduit::edit::policy_exception(
@@ -363,40 +365,6 @@ pub async fn view_exception(request: &ApiRequest<'_>, file: &File) -> MethodErro
         ),
         &details,
     )
-}
-
-/// The files the viewer can see among `files`, granted by an attached
-/// object they can see, without following thumbnails.
-async fn visible_by_attachment(
-    request: &ApiRequest<'_>,
-    files: Vec<File>,
-    others: &OtherObjects,
-) -> Result<Vec<File>, MethodError> {
-    let database = &request.context.database;
-    let attachments = crate::attached_objects(database, &files).await?;
-    let mut objects: Vec<Phid> = attachments.values().flatten().cloned().collect();
-    objects.sort();
-    objects.dedup();
-    let visible = visible_objects(request, &objects, others).await?;
-    let granted: HashSet<Phid> = files
-        .iter()
-        .filter(|file| {
-            attachments
-                .get(&file.phid)
-                .is_some_and(|objects| objects.iter().any(|phid| visible.contains(phid)))
-        })
-        .map(|file| file.phid.clone())
-        .collect();
-    crate::visible(
-        database,
-        &request.context.config,
-        &request.viewer,
-        files,
-        &granted,
-        request.now,
-    )
-    .await
-    .map_err(MethodError::internal)
 }
 
 /// `PhabricatorEmbedFileRemarkupRule::loadObjects()` for the editor: the
@@ -427,6 +395,11 @@ pub async fn visible_files(
     visible_files_with(request, candidates, &OtherObjects::default()).await
 }
 
+/// How many thumbnails of thumbnails [`visible_files_with()`] follows
+/// before it leaves the file to PHP (a file which is a transform of
+/// itself, through others, would never end).
+const THUMBNAIL_DEPTH: usize = 4;
+
 /// [`visible_files()`], with attached objects of other applications the
 /// caller checked.
 pub async fn visible_files_with(
@@ -434,25 +407,151 @@ pub async fn visible_files_with(
     candidates: Vec<File>,
     others: &OtherObjects,
 ) -> Result<Vec<File>, MethodError> {
-    let database = &request.context.database;
-    let originals = crate::originals(database, &candidates).await?;
-    let original_phids: Vec<Phid> = originals
-        .values()
-        .filter(|phid| phid.phid_type() != PhidType::VOID)
-        .cloned()
-        .collect();
-    let original_files = crate::load_by_phids(database, &original_phids).await?;
-    if !crate::originals(database, &original_files)
-        .await?
-        .is_empty()
-    {
-        return Err(MethodError::Unsupported("thumbnails of thumbnails"));
+    let workspace = Workspace::default();
+    visible_files_at(request, candidates, others, &HashSet::new(), &workspace, 0).await
+}
+
+/// [`visible_files_with()`] as `PhabricatorObjectQuery` loads files, for
+/// handles: the PHIDs it asks are "in flight" while `PhabricatorFileQuery`
+/// loads them, so the thumbnails whose chain of originals comes back to one
+/// of them are rejected (the original isn't loaded again).
+pub async fn visible_objects_with(
+    request: &ApiRequest<'_>,
+    candidates: Vec<File>,
+    others: &OtherObjects,
+) -> Result<Vec<File>, MethodError> {
+    let in_flight: HashSet<Phid> = candidates.iter().map(|file| file.phid.clone()).collect();
+    let workspace = Workspace::default();
+    visible_files_at(request, candidates, others, &in_flight, &workspace, 0).await
+}
+
+/// The files `PhabricatorObjectQuery` put in the query workspace of one
+/// `PhabricatorFileQuery` (the originals of thumbnails its pages loaded and
+/// the viewer sees): a later page's thumbnails find them there, whatever is
+/// in flight.
+#[derive(Default)]
+pub struct Workspace(Mutex<HashSet<Phid>>);
+
+impl Workspace {
+    fn contains(&self, phid: &Phid) -> bool {
+        self.0.lock().is_ok_and(|loaded| loaded.contains(phid))
     }
-    let visible_originals: HashSet<Phid> = visible_by_attachment(request, original_files, others)
+
+    fn extend(&self, phids: impl IntoIterator<Item = Phid>) {
+        if let Ok(mut loaded) = self.0.lock() {
+            loaded.extend(phids);
+        }
+    }
+}
+
+/// [`visible_files_with()`] for thumbnails `depth` transforms below the
+/// files asked. PHP loads a thumbnail's original through
+/// `PhabricatorObjectQuery`, that is with `PhabricatorFileQuery` again:
+/// the original of a thumbnail which is itself a thumbnail (the previews
+/// of the favicons PHP composes, thumbnails of thumbnails the file list
+/// shows) is visible only when its own original is, and so on; an
+/// original the viewer can't see rejects its thumbnails. An original
+/// already in the workspace is visible; one `in_flight` (asked by an
+/// object query above, the originals of the same page among them) isn't
+/// loaded again, so its thumbnails are rejected.
+fn visible_files_at<'a>(
+    request: &'a ApiRequest<'a>,
+    candidates: Vec<File>,
+    others: &'a OtherObjects,
+    in_flight: &'a HashSet<Phid>,
+    workspace: &'a Workspace,
+    depth: usize,
+) -> Pin<Box<dyn Future<Output = Result<Vec<File>, MethodError>> + Send + 'a>> {
+    Box::pin(async move {
+        let (originals, visible_originals) =
+            visible_originals(request, &candidates, others, in_flight, workspace, depth).await?;
+        visible_with_originals(request, candidates, others, &originals, &visible_originals).await
+    })
+}
+
+/// The originals of `candidates`' thumbnails (by thumbnail) and those of
+/// them the viewer sees, as `loadPage()` loads them: from the workspace,
+/// else with an object query (not those in flight).
+async fn visible_originals<'a>(
+    request: &'a ApiRequest<'a>,
+    candidates: &[File],
+    others: &'a OtherObjects,
+    in_flight: &'a HashSet<Phid>,
+    workspace: &'a Workspace,
+    depth: usize,
+) -> Result<(HashMap<Phid, Phid>, HashSet<Phid>), MethodError> {
+    let database = &request.context.database;
+    let originals = crate::originals(database, candidates).await?;
+    let mut visible_originals = HashSet::new();
+    let mut to_load: Vec<Phid> = Vec::new();
+    for phid in originals.values() {
+        if phid.phid_type() == PhidType::VOID || to_load.contains(phid) {
+            continue;
+        }
+        if workspace.contains(phid) {
+            visible_originals.insert(phid.clone());
+        } else if !in_flight.contains(phid) {
+            to_load.push(phid.clone());
+        }
+    }
+    let original_files = crate::load_by_phids(database, &to_load).await?;
+    if !original_files.is_empty() {
+        if depth >= THUMBNAIL_DEPTH {
+            return Err(MethodError::Unsupported(
+                "thumbnails of thumbnails, too deep",
+            ));
+        }
+        let mut deeper = in_flight.clone();
+        deeper.extend(to_load);
+        let loaded: Vec<Phid> = visible_files_at(
+            request,
+            original_files,
+            others,
+            &deeper,
+            workspace,
+            depth + 1,
+        )
         .await?
         .into_iter()
         .map(|file| file.phid)
         .collect();
+        workspace.extend(loaded.iter().cloned());
+        visible_originals.extend(loaded);
+    }
+    Ok((originals, visible_originals))
+}
+
+/// `loadPage()`'s own rejections: the thumbnails of `rows` whose original
+/// the viewer can't see leave the page before the policy filter, so the
+/// page `execute()` counts (and pages after) is shorter.
+async fn without_rejected_thumbnails(
+    request: &ApiRequest<'_>,
+    rows: Vec<File>,
+    workspace: &Workspace,
+) -> Result<Vec<File>, MethodError> {
+    let others = OtherObjects::default();
+    let (originals, visible) =
+        visible_originals(request, &rows, &others, &HashSet::new(), workspace, 0).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|file| {
+            originals.get(&file.phid).is_none_or(|original| {
+                original.phid_type() == PhidType::VOID || visible.contains(original)
+            })
+        })
+        .collect())
+}
+
+/// The rest of [`visible_files_at()`], once the originals the viewer can
+/// see are known.
+async fn visible_with_originals(
+    request: &ApiRequest<'_>,
+    candidates: Vec<File>,
+    others: &OtherObjects,
+    originals: &HashMap<Phid, Phid>,
+    visible_originals: &HashSet<Phid>,
+) -> Result<Vec<File>, MethodError> {
+    let database = &request.context.database;
     let mut kept = Vec::new();
     let mut thumbnails = HashSet::new();
     for file in candidates {
@@ -521,6 +620,7 @@ struct Files<'a> {
     request: &'a ApiRequest<'a>,
     filters: Filters,
     order: IdOrder,
+    workspace: Workspace,
 }
 
 impl PolicyAwareQuery for Files<'_> {
@@ -577,10 +677,30 @@ impl PolicyAwareQuery for Files<'_> {
             .into_iter()
             .map(|file| (file.id, file))
             .collect();
-        Ok(page.iter().filter_map(|id| loaded.remove(id)).collect())
+        let rows: Vec<File> = page.iter().filter_map(|id| loaded.remove(id)).collect();
+        if ids.is_some() {
+            // The cursor's row: `filter_cursor()` rejects it.
+            return Ok(rows);
+        }
+        without_rejected_thumbnails(self.request, rows, &self.workspace).await
     }
 
     async fn filter(&self, rows: Vec<File>) -> Result<Vec<File>, MethodError> {
+        let others = OtherObjects::default();
+        visible_files_at(
+            self.request,
+            rows,
+            &others,
+            &HashSet::new(),
+            &self.workspace,
+            0,
+        )
+        .await
+    }
+
+    /// The cursor's file, with a workspace of its own (PHP's cursor query
+    /// is another `PhabricatorFileQuery`).
+    async fn filter_cursor(&self, rows: Vec<File>) -> Result<Vec<File>, MethodError> {
         visible_files(self.request, rows).await
     }
 }
@@ -695,6 +815,7 @@ impl Method for FileSearch {
                 request,
                 filters,
                 order,
+                workspace: Workspace::default(),
             };
             let (start, direction) = paging.start();
             let found = pager::execute(&query, start, direction, paging.size.value + 1).await?;
