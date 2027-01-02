@@ -288,6 +288,33 @@ async fn files_rules_repositories_and_commits_resolve_under_policy() {
     assert!(html.contains(" {PHID-REPO-secret} "), "{html}");
     assert!(html.contains(">F4: mine.txt</a>"), "{html}");
 
+    // F5, a thumbnail of F6, itself a thumbnail of F1 (`wip/files-tail-5`):
+    // PHP follows the chain, Rust's embeds leave it to PHP.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy) VALUES \
+             (5, 'PHID-FILE-thumb2', 'thumb2.png', 'image/png', 10, 'blob', 'raw', '1', 1, 1, \
+               NULL, 'secret5xxxxxxxxxxxxx', '{}', 'k', 'users'), \
+             (6, 'PHID-FILE-thumb1', 'thumb1.png', 'image/png', 10, 'blob', 'raw', '1', 1, 1, \
+               NULL, 'secret6xxxxxxxxxxxxx', '{}', 'k', 'users'); \
+             INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES \
+             ('PHID-FILE-public', 'preview', 'PHID-FILE-thumb1', 1, 1), \
+             ('PHID-FILE-thumb1', 'preview', 'PHID-FILE-thumb2', 1, 1)",
+        )
+        .await;
+    assert!(render("{F6}").await.contains("thumb1.png"));
+    let refused = phab_web::remarkup::render(&state, &as_alice, "{F5}", Mode::Html)
+        .await
+        .map(|_| ())
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("embedded thumbnails of thumbnails"),
+        "{refused:?}"
+    );
+
     test_db.drop_databases().await;
 }
 

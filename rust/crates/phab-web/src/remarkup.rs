@@ -1737,10 +1737,18 @@ pub(crate) async fn visible_files<S: WebState>(
             .map(|revision| revision.phid)
             .collect();
     let originals = files::originals(database, &candidates).await?;
-    // A thumbnail goes with its original; an original's own originals
-    // are not followed.
+    // A thumbnail goes with its original. PHP follows an original's own
+    // original too (the previews of composed favicons, whose originals
+    // are builtins every viewer sees): those embeds are PHP's.
     let original_files =
         files::load_by_phids(database, &originals.values().cloned().collect::<Vec<_>>()).await?;
+    if files::originals(database, &original_files)
+        .await?
+        .values()
+        .any(|phid| phid.phid_type() != PhidType::VOID)
+    {
+        return Err(PageError::Fallback("embedded thumbnails of thumbnails"));
+    }
     let original_attachments = files::attached_objects(database, &original_files).await?;
     let original_revisions: Vec<Phid> = original_attachments
         .values()

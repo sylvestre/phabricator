@@ -15,9 +15,10 @@ favicon's, a real PNG):
   image: the most open policy);
 - F9504 (`secret.png`, admin's, visible to administrators), F9505 its
   `preview` and F9506 the `thumbgrid` of F9505 (which alice can't see:
-  their original is hidden from her);
-- F9507 to F9512, a chain of six thumbnails of F9501 each of the one
-  before (deeper than Rust follows: PHP's).
+  their original is hidden from her).
+
+No chain deeper than Rust follows (four originals): the file list
+showing one would be PHP's, and other lists compare `/file/`.
 
     eval "$(rust/scripts/parity-copy.sh env fab65)"
     rust/scripts/seed-files-tail-5.py
@@ -77,8 +78,8 @@ def phid(fid):
 
 def main():
     database = copy_database(os.environ)
-    if mysql(database, "SELECT COUNT(*) FROM phabricator_file.file WHERE id BETWEEN 9501 AND 9512") != "0":
-        raise SystemExit("the copy has files F9501 to F9512 already: seed a fresh copy")
+    if mysql(database, "SELECT COUNT(*) FROM phabricator_file.file WHERE id BETWEEN 9501 AND 9506") != "0":
+        raise SystemExit("the copy has files F9501 to F9506 already: seed a fresh copy")
     source = mysql(database, "SELECT storageHandle, contentHash, byteSize FROM "
                    f"phabricator_file.file WHERE phid = '{FAVICON}'")
     if not source:
@@ -93,10 +94,6 @@ def main():
         (9505, "preview-secret.png", None, "admin", False, phid(9504), "preview"),
         (9506, "thumbgrid-preview-secret.png", None, "admin", False, phid(9505), "thumbgrid"),
     ]
-    previous = phid(9501)
-    for fid in range(9507, 9513):
-        files.append((fid, f"preview-{fid - 1}", None, "users", False, previous, "preview"))
-        previous = phid(fid)
     sql = [f"INSERT INTO phabricator_file.file_storageblob (id, data, dateCreated, dateModified) "
            f"SELECT {999500 + fid}, data, {WHEN}, {WHEN} FROM phabricator_file.file_storageblob "
            f"WHERE id = {int(handle)};" for fid, *_ in files]
@@ -119,7 +116,7 @@ def main():
                 f"transformedPHID, dateCreated, dateModified) VALUES ('{original}', "
                 f"'{transform}', '{phid(fid)}', {WHEN + fid}, {WHEN + fid});")
     mysql(database, "\n".join(sql))
-    print("F9501 to F9512 written: thumbnails of the favicon F53's thumbnail and of a hidden file")
+    print("F9501 to F9506 written: thumbnails of the favicon F53's thumbnail and of a hidden file")
 
 
 if __name__ == "__main__":
