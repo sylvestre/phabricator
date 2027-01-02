@@ -3664,3 +3664,28 @@ What stays PHP's, and why:
 Shared code touched: `router.rs`, `search_page.rs` (one engine in `LOGGED_OUT_ENGINES`), `datasource.rs` (one class, one application checked per request), `hovercard.rs` (identity handles, the plain card's image), `system/policy.rs` (`RulesView`). Nothing in the edit-engine, transaction, remarkup or feed code.
 
 Evidence: page-compare's `search-tail-7` (6 pages, as alice and as admin) and `search-tail-7-anonymous` (5 pages, on a public copy); `parity/ajax/search-tail-7-ajax.json` (11: 10 same, the identity which doesn't exist left to PHP, as alice, admin and a visitor); tests `styles.rs` (`transaction_log_searches_and_diff_queries`, `custom_policy_rules_name_projects_which_dont_exist`), `hovercard.rs` (`identity_cards_are_php_answers`; `hovercards_are_php_answers` now names a paste for "hovercards of other objects"), `typeahead.rs` (`transaction_object_type_typeaheads`), `anonymous.rs` (`harbormaster_engines_without_pages_of_visitors` with the diffs' pages); nginx routing checks.
+
+## The tag order's first-visit fallbacks (`wip/tag-order-1`)
+
+From `fabrique-20270102.2` (ea59f12599). In the tag run, `diffusion-tail-7-alice` gave 16 / 6 / 0, `diffusion-tail-8-alice` 0 / 4 / 0 and `-admin` 2 / 2 / 0, against 22 / 0 / 0 and 4 / 0 / 0 on fresh copies. Reproduced in the tag order on a fresh copy with the tag's release build. The reasons below were read from the Rust service itself: nginx doesn't pass `X-Phab-Fallback` on to the client, so page-compare's "(PHP serves it)" never names one.
+
+| Reason | Who | From | Commits |
+|---|---|---|---|
+| the paths panel shown | alice | `seed-differential-tail-4.py` (alice's `nav-collapsed`) | R2's three seeded commits, both URIs |
+| commits with audits | alice, admin | `seed-feed-tail-4.py` (accepts R2's second commit, makes alice its auditor, raises a concern on the third) | R2:a0b1c2d3e4f5, R2:b1c2d3e4f5a6 |
+
+Ported:
+
+1. **The paths panel's settings on commit pages** (`diffusion/commit_page.rs`): `DifferentialFileTreeEngine` reads `nav-collapsed` and `filetree.width` only when it draws the panel (`newView()` returns the content alone when the panel is disabled). A commit without changes (empty, gone, or unpublished) now renders whatever the viewer chose. A commit with changes draws the panel open for a viewer who chose to show it (`isVisible`, the flank and resizer cells without `display: none`), as the revision page does. A logged-out visitor whose global default shows the panel goes to PHP ("a global default showing visitors the paths panel"), as on revision pages.
+
+What stays PHP's, and why:
+
+- Commits with audits (status, auditors, accept, concern and auditor transactions, and the comment form's audit actions): not ported (`wip/diffusion-tail-8`'s leftovers). In the tag order, the fix is where the lists run: `seed-diffusion-tail-8.py` and the `diffusion-tail-8` lists now run before `seed-feed-tail-4.py`. The `diffusion-tail-7` lists already did. The `tag-order-1` lists hold no audited commit.
+
+Found by `ajax-all.sh` (every Ajax corpus after the tag order's seeds), Rust's:
+
+- The build plan typeahead named an autoplan by its stored name ("arcanist"), where PHP names it through `getName()` ("arc lint + arc unit"). The autoplan is the one `seed-harbormaster-tail-2.py`'s `arcanist` targets create. Fixed (`datasource.rs`).
+- The project typeaheads gave an archived project its stored color, where `getColor()` gives "disabled" ("Tail6 Archived Sub", from `seed-projects-tail-6.py`, in 13 results of 7 corpora). Fixed (`datasource.rs`).
+- The feed's "Tags" query (`viewerProjects`, on `/feed/query/projects/` and in feed panels) read the viewer's direct memberships, where `withMemberPHIDs()` reads the materialized members. So milestones of the viewer's projects ("Tail6 Sprint 1" and "2") and parents through subprojects were missing. Fixed (`feed.rs`, with `load_materialized_member_projects()` in the project crate).
+
+Evidence: page-compare's `tag-order-1` (3 pages, alice and admin, the same early and late in the tag order) and `tag-order-1-anonymous` (3); `diffusion-tail-7` 22 / 0 / 0 and `diffusion-tail-8` 4 / 0 / 0 in the tag order.

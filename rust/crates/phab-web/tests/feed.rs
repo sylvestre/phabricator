@@ -271,7 +271,8 @@ async fn builtin_queries_and_single_stories() {
              INSERT INTO `{{ns}}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
                ('PHID-USER-alice', 14, 'PHID-PROJ-build', 1, 0); \
              INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
-               ('PHID-PROJ-build', 13, 'PHID-USER-alice', 1, 0); \
+               ('PHID-PROJ-build', 13, 'PHID-USER-alice', 1, 0), \
+               ('PHID-PROJ-build', 60, 'PHID-USER-alice', 1, 0); \
              INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
              VALUES ('PHID-PROJ-build', {key})",
             key = chronological_key(1),
@@ -280,6 +281,32 @@ async fn builtin_queries_and_single_stories() {
     let (_, page) = get(&test_db, "/feed/query/projects/").await;
     assert!(page.contains("bob</a> accepted"), "{page}");
     assert!(!page.contains("retitled"), "{page}");
+    // `withMemberPHIDs()` reads the materialized members: a milestone of
+    // a project alice is a member of (no member edge of its own) counts.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project (name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             ('Sprint', 'PHID-PROJ-sprint', 'x', 1, 1, '0', 'users', 'users', 'users', 'fa-x', \
+               'blue', 'k', 0, 0, 0, 'b', 0, 'k002', '{{}}', 'default', 'sprint'); \
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+               ('PHID-PROJ-sprint', 60, 'PHID-USER-alice', 1, 0); \
+             INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
+             VALUES ('PHID-PROJ-sprint', {key})",
+            key = chronological_key(3),
+        ))
+        .await;
+    let (_, page) = get(&test_db, "/feed/query/projects/").await;
+    assert!(page.contains("bob</a> accepted"), "{page}");
+    assert!(page.contains("retitled"), "{page}");
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_project`.edge WHERE src = 'PHID-PROJ-sprint'; \
+             DELETE FROM `{ns}_feed`.feed_storyreference WHERE objectPHID = 'PHID-PROJ-sprint'",
+        )
+        .await;
     let (_, page) = get(&test_db, "/feed/query/all/").await;
     assert!(page.contains("<h1>All Stories</h1>"), "{page}");
     assert!(page.contains("retitled"), "{page}");

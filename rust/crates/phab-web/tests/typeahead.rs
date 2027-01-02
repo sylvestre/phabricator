@@ -229,7 +229,8 @@ async fn typeahead() {
     assert!(everyone.starts_with("[[\"albert (Albert)\""), "{everyone}");
     assert!(everyone.contains("\"@bob\",\"content\"]]"), "{everyone}");
 
-    // Projects: "#alp" matches names in the content phase only.
+    // Projects: "#alp" matches names in the content phase only; an
+    // archived project's color is "disabled" (`getColor()`).
     assert_eq!(
         payload(
             &test_db,
@@ -243,7 +244,7 @@ async fn typeahead() {
              \"#alpha\",\"prefix\"],\
              [\"Beta Alpha\\nbeta\",\"\\/project\\/view\\/2\\/\",\"PHID-PROJ-beta\",null,\
              \"Beta Alpha\",\"Project\",\"{image}\",\"proj\",\"fa-briefcase\",\"Archived\",null,\
-             \"red\",null,null,\"#beta\",\"content\"]]"
+             \"disabled\",null,null,\"#beta\",\"content\"]]"
         )
     );
     let hashtag = payload(
@@ -1184,7 +1185,8 @@ async fn build_and_document_type_typeaheads() {
              (1, 'PHID-HMCP-zeta', 'Zeta', 'active', 1, 1, NULL, 'users', 'users', '{}'), \
              (2, 'PHID-HMCP-alpha', 'alpha build', 'disabled', 1, 1, NULL, 'users', 'users', '{}'), \
              (3, 'PHID-HMCP-hidden', 'Hidden', 'active', 1, 1, NULL, 'no-one', 'no-one', '{}'), \
-             (4, 'PHID-HMCP-auto', 'arcanist', 'active', 1, 1, 'arcanist', 'users', 'users', '{}')",
+             (4, 'PHID-HMCP-auto', 'arcanist', 'active', 1, 1, 'arcanist', 'no-one', 'no-one', \
+               '{}')",
         )
         .await;
     let plans = payload(&test_db, "HarbormasterBuildPlanDatasource", "__ajax__=1").await;
@@ -1194,7 +1196,8 @@ async fn build_and_document_type_typeaheads() {
     );
     assert!(plans.contains(r#""Disabled""#), "{plans}");
     // An autoplan is ordered by its stored name and named by its
-    // application (`getName()`), as `arc` creates them.
+    // application (`getName()`), as `arc` creates them; its stored
+    // policies don't apply (the most open policy, as PHP's `getPolicy()`).
     assert!(
         plans.contains(r#"["arc lint + arc unit",null,"PHID-HMCP-auto","#),
         "{plans}"

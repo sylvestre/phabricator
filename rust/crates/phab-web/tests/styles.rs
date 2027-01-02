@@ -7336,6 +7336,36 @@ async fn commit_paths_panel_settings(test_db: &TestDatabase) {
     ] {
         assert!(page.contains(fragment), "{fragment}\n{page}");
     }
+    // Another user's page doesn't take alice's setting: bob's panel is
+    // hidden, at the default width.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.phabricator_session (userPHID, type, sessionKey, \
+               sessionStart, sessionExpires, phid, isPartial) VALUES \
+             ('{BOB_PHID}', 'web', '{bob}', 1, {expires}, 'PHID-SSSN-bob-panel', 0); \
+             INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES \
+             ('{BOB_PHID}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               'WjGBis3NO3aU,{BASE}file/data/bob/profile.png', 'user.profile'), \
+             ('{BOB_PHID}', '{count_index}', 'user.notification.count.v1', '0', \
+               'user.notification.count')",
+            bob = session_key("bob-token"),
+            expires = NOW + 29 * 86_400,
+            count_index = hash::digest_for_index(b"user.notification.count.v1"),
+        ))
+        .await;
+    let response = get(test_db, changed, Some("phsid=bob-token; phab_ui=rust")).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("&quot;width&quot;:240,&quot;isVisible&quot;:false,"),
+        "{page}"
+    );
+    assert!(!page.contains("300px"), "{page}");
     // A visitor gets the global default: hidden without one; PHP's when
     // it shows the panel, except on pages without changesets.
     test_db
@@ -7363,6 +7393,14 @@ async fn commit_paths_panel_settings(test_db: &TestDatabase) {
         fallback_reason(&response),
         "a global default showing visitors the paths panel"
     );
+    // A user without a setting of their own gets the global default:
+    // bob's panel open.
+    let response = get(test_db, changed, Some("phsid=bob-token; phab_ui=rust")).await;
+    let page = text(response).await;
+    assert!(
+        page.contains("&quot;width&quot;:240,&quot;isVisible&quot;:true,"),
+        "{page}"
+    );
     let response = get_logged_out(
         test_db,
         "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5",
@@ -7371,7 +7409,11 @@ async fn commit_paths_panel_settings(test_db: &TestDatabase) {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     test_db
-        .execute("DELETE FROM `{ns}_user`.user_preferences")
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_user`.user_preferences; \
+             DELETE FROM `{{ns}}_user`.phabricator_session WHERE userPHID = '{BOB_PHID}'; \
+             DELETE FROM `{{ns}}_user`.user_cache WHERE userPHID = '{BOB_PHID}'"
+        ))
         .await;
 }
 

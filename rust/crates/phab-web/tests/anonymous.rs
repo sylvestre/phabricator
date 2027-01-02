@@ -262,6 +262,16 @@ async fn search_requests_of_visitors(test_db: &TestDatabase) {
     assert!(body.contains("PHID-USER-alice"), "{body}");
     let response = send(test_db, false, Method::GET, path, None).await;
     assert_eq!(fallback_reason(&response), Some("logged out"));
+    // The build plan typeahead too: PHP's login page on a private install.
+    let response = send(
+        test_db,
+        false,
+        Method::GET,
+        "/typeahead/class/HarbormasterBuildPlanDatasource/?__ajax__=true",
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), Some("logged out"));
     // The policy dialog of a file the visitor can't see: PHP's policy
     // exception, the "Login Required" dialog for a visitor with a session
     // (`wip/logged-out-7`), PHP's without one.

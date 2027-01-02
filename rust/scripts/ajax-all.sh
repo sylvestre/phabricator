@@ -4,14 +4,16 @@
 # same / left to PHP / DIFFERENT per corpus and viewer, then the totals.
 #
 #   eval "$(rust/scripts/parity-copy.sh env fab70)"
-#   rust/scripts/ajax-all.sh private <out-dir>   # alice and admin
+#   rust/scripts/ajax-all.sh private <out-dir> [--only c1,c2] [--skip c1,c2]   # alice, admin
 #   eval "$(rust/scripts/parity-copy.sh env fab71)"   # after seed-public-install.sh
 #   rust/scripts/ajax-all.sh public <out-dir>    # a logged-out visitor (none)
 #
-# Where it runs in the tag script's order: last, after the diffusion-tail-8
-# lists of the private run and of the public run (TESTING.md, "Ajax
-# corpora at tags", has the expected totals and why each corpus gives what
-# it gives). The corpora were recorded on different copies and seeds:
+# Where it runs in the tag script's order: last, after the last lists of
+# the private run and of the public run, except `hovercards` and
+# `shared-tail-2`, which name dave and run with `--only` before
+# `seed-feed-tail-3.py` renames him (`--skip` them at the end).
+# TESTING.md ("Ajax corpora at tags") has the lines, the expected totals
+# and why each corpus gives what it gives. The corpora were recorded on different copies and seeds:
 # those needing a seed the tag order doesn't run (seed-dev-file-edits.py,
 # seed-dev-dashboards.php, seed-dev-notebooks.py, the hand-made changesets
 # of the development database) stop on a missing object ("ERROR") or
@@ -27,8 +29,18 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 RUST=$(dirname "$HERE")
 mode=${1:-}
 out=${2:-}
+only=""
+skip=""
+shift 2 2>/dev/null
+while [ $# -gt 0 ]; do
+  case $1 in
+    --only) only=" ${2//,/ } "; shift 2;;
+    --skip) skip=" ${2//,/ } "; shift 2;;
+    *) out=""; break;;
+  esac
+done
 [ -n "$out" ] && { [ "$mode" = private ] || [ "$mode" = public ]; } \
-  || { echo "usage: $0 private|public <out-dir>" >&2; exit 2; }
+  || { echo "usage: $0 private|public <out-dir> [--only c1,c2] [--skip c1,c2]" >&2; exit 2; }
 [ -n "${PHAB_COMPARE_PROXY:-}" ] && [ -n "${PHAB_COMPARE_DB:-}" ] \
   || { echo "ajax-all: source a parity copy's env.sh first" >&2; exit 2; }
 
@@ -65,6 +77,8 @@ run() {
 
 for path in "$RUST"/parity/ajax/*.json; do
   corpus=$(basename "$path" .json)
+  [ -n "$only" ] && [[ "$only" != *" $corpus "* ]] && continue
+  [[ "$skip" == *" $corpus "* ]] && continue
   if [ "$mode" = public ]; then
     if [[ " $VISITOR_ONLY " == *" $corpus "* ]]; then
       # Recorded with PHP's anonymous session (`A/<token>`, the cookie a
