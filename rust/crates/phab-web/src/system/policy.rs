@@ -243,10 +243,6 @@ async fn explain_object_policy<S: WebState>(
 
 /// `GET /policy/explain/<phid>/<capability>/`, and the workflow requests
 /// of PHP's pages (the policy links of their headers): the dialog alone.
-#[expect(
-    clippy::too_many_lines,
-    reason = "PHP's dispatch on the PHID type, and its refusals"
-)]
 pub(crate) async fn explain<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
@@ -926,31 +922,7 @@ async fn explain_diff<S: WebState>(
         ),
         None => (diff.view_policy.clone(), "The author of a diff can see it."),
     };
-    // `buildExtendedSection()`: the handle of the revision, or of the
-    // repository of a diff without one, as a tag (`renderTag()`: its full
-    // name, the type's icon, blue whatever its status: the viewer, who
-    // sees the diff, sees it).
-    let target = match (&diff.revision, &diff.repository_phid) {
-        (Some(revision), _) => Some((
-            format!("D{}: {}", revision.id, revision.title),
-            "fa-cog",
-            format!("/D{}", revision.id),
-        )),
-        (None, Some(repository)) => {
-            let repository = Phid::new(repository.as_str());
-            let handles =
-                harbormaster::load_handles(state, &scope, std::slice::from_ref(&repository))
-                    .await?;
-            let handle = handles.get(&repository).ok_or(PageError::Fallback(
-                "the policies of diffs in repositories the viewer can't see",
-            ))?;
-            let uri = handle.uri.clone().ok_or(PageError::Fallback(
-                "the policies of diffs in repositories the viewer can't see",
-            ))?;
-            Some((handle.full_name.clone(), "fa-code", uri))
-        }
-        (None, None) => None,
-    };
+    let target = extended_target(state, &scope, &diff).await?;
     let described = describe(state, viewer, std::slice::from_ref(&identifier)).await?;
     let policy = &described[&identifier];
     let mut resources = answer.resources(state, viewer).await?;
@@ -1008,6 +980,36 @@ async fn explain_diff<S: WebState>(
         ..Dialog::default()
     };
     answer.dialog(state, viewer, resources, &dialog).await
+}
+
+/// `buildExtendedSection()` of a diff: the handle of the revision, or of
+/// the repository of a diff without one, as a tag (`renderTag()`: its full
+/// name, the type's icon, blue whatever its status: the viewer, who sees
+/// the diff, sees it): name, icon and link.
+async fn extended_target<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    diff: &phab_app_differential::diff_search::ExplainedDiff,
+) -> Result<Option<(String, &'static str, String)>, PageError> {
+    Ok(match (&diff.revision, &diff.repository_phid) {
+        (Some(revision), _) => Some((
+            format!("D{}: {}", revision.id, revision.title),
+            "fa-cog",
+            format!("/D{}", revision.id),
+        )),
+        (None, Some(repository)) => {
+            let repository = Phid::new(repository.as_str());
+            let handles =
+                harbormaster::load_handles(state, scope, std::slice::from_ref(&repository)).await?;
+            let hidden = || {
+                PageError::Fallback("the policies of diffs in repositories the viewer can't see")
+            };
+            let handle = handles.get(&repository).ok_or_else(hidden)?;
+            let uri = handle.uri.clone().ok_or_else(hidden)?;
+            Some((handle.full_name.clone(), "fa-code", uri))
+        }
+        (None, None) => None,
+    })
 }
 
 /// The error of `executeOne()` for a diff the viewer can't see: the policy

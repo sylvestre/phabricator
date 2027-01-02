@@ -1213,18 +1213,11 @@ async fn handle_dialog_page<S: WebState>(
 /// `span`), without a URI. PHP draws the same page for users and visitors
 /// (it has the same oracle). A viewer who can't use Diffusion (PHP loads
 /// nothing of its types) is PHP's, as is the modern style.
-async fn hidden_handle_phabricator<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    headers: &axum::http::HeaderMap,
-    (phid, path): (&Phid, &str),
-    query: Option<&str>,
-) -> Result<Response, PageError> {
-    use crate::phui::views::{Icon, Tag};
-    no_handle_query(query)?;
-    // The type's application, name and icon (`getTypeIcon()`: the
-    // application's unless the type has its own).
-    let (application, type_name, type_icon) = match phid.phid_type() {
+/// The application, name and icon of the types of
+/// [`hidden_handle_phabricator()`] (`getTypeIcon()`: the application's
+/// unless the type has its own).
+fn hidden_type(phid_type: PhidType) -> (&'static str, &'static str, &'static str) {
+    match phid_type {
         PhidType::COMMIT => (
             "PhabricatorDiffusionApplication",
             "Diffusion Commit",
@@ -1246,7 +1239,19 @@ async fn hidden_handle_phabricator<S: WebState>(
             "Project",
             "fa-briefcase bluegrey",
         ),
-    };
+    }
+}
+
+async fn hidden_handle_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &axum::http::HeaderMap,
+    (phid, path): (&Phid, &str),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Icon, Tag};
+    no_handle_query(query)?;
+    let (application, type_name, type_icon) = hidden_type(phid.phid_type());
     if !harbormaster::can_use(state, viewer, application).await? {
         return Err(PageError::Fallback(
             "handles of applications the viewer can't use",
