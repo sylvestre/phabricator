@@ -4,19 +4,21 @@
 browsers ask the thumbnails of the favicons it composes (the file list
 shows them) and of other thumbnails. The development data has none, and
 the rows PHP makes have IDs which depend on what ran before, so the seed
-writes them with fixed IDs, as PHP's `newFromFileData()` and
+writes them with fixed IDs far above those PHP gives (F95001 to F95008:
+page renders and other seeds write files with the next IDs, whatever ran
+before), as PHP's `newFromFileData()` and
 `PhabricatorFileTransformController` write them (`file`,
 `file_storageblob` and `file_transformedfile` rows; the bytes are the
 favicon's, a real PNG):
 
-- F9501 (`preview-favicon`), the `preview` of the favicon F53 (itself
-  the transform of a builtin); F9502 (`thumbgrid-preview-favicon`), the
-  `thumbgrid` of F9501; F9503 (`profile`), its `profile` (a profile
+- F95001 (`preview-favicon`), the `preview` of the favicon F53 (itself
+  the transform of a builtin); F95002 (`thumbgrid-preview-favicon`), the
+  `thumbgrid` of F95001; F95003 (`profile`), its `profile` (a profile
   image: the most open policy);
-- F9504 (`secret.png`, admin's, visible to administrators), F9505 its
-  `preview` and F9506 the `thumbgrid` of F9505 (which alice can't see:
+- F95004 (`secret.png`, admin's, visible to administrators), F95005 its
+  `preview` and F95006 the `thumbgrid` of F95005 (which alice can't see:
   their original is hidden from her);
-- F9507 and F9508 (`loop-a.png`, `loop-b.png`), each the `preview` of
+- F95007 and F95008 (`loop-a.png`, `loop-b.png`), each the `preview` of
   the other: PHP's object query doesn't load a PHID in flight again, so
   the loop ends and hides both.
 
@@ -76,13 +78,13 @@ def mysql(database, sql):
 
 
 def phid(fid):
-    return f"PHID-FILE-paritytail500000{fid}"
+    return f"PHID-FILE-paritytail5{fid:0>9}"
 
 
 def main():
     database = copy_database(os.environ)
-    if mysql(database, "SELECT COUNT(*) FROM phabricator_file.file WHERE id BETWEEN 9501 AND 9508") != "0":
-        raise SystemExit("the copy has files F9501 to F9508 already: seed a fresh copy")
+    if mysql(database, "SELECT COUNT(*) FROM phabricator_file.file WHERE id BETWEEN 95001 AND 95008") != "0":
+        raise SystemExit("the copy has files F95001 to F95008 already: seed a fresh copy")
     source = mysql(database, "SELECT storageHandle, contentHash, byteSize FROM "
                    f"phabricator_file.file WHERE phid = '{FAVICON}'")
     if not source:
@@ -90,17 +92,17 @@ def main():
     handle, content_hash, size = source.split("\t")
     # (id, name, author, view policy, profile, original, transform)
     files = [
-        (9501, "preview-favicon", None, "users", False, FAVICON, "preview"),
-        (9502, "thumbgrid-preview-favicon", None, "users", False, phid(9501), "thumbgrid"),
-        (9503, "profile", None, "users", True, phid(9501), "profile"),
-        (9504, "secret.png", ADMIN, "admin", False, None, None),
-        (9505, "preview-secret.png", None, "admin", False, phid(9504), "preview"),
-        (9506, "thumbgrid-preview-secret.png", None, "admin", False, phid(9505), "thumbgrid"),
-        (9507, "loop-a.png", None, "users", False, phid(9508), "preview"),
-        (9508, "loop-b.png", None, "users", False, phid(9507), "preview"),
+        (95001, "preview-favicon", None, "users", False, FAVICON, "preview"),
+        (95002, "thumbgrid-preview-favicon", None, "users", False, phid(95001), "thumbgrid"),
+        (95003, "profile", None, "users", True, phid(95001), "profile"),
+        (95004, "secret.png", ADMIN, "admin", False, None, None),
+        (95005, "preview-secret.png", None, "admin", False, phid(95004), "preview"),
+        (95006, "thumbgrid-preview-secret.png", None, "admin", False, phid(95005), "thumbgrid"),
+        (95007, "loop-a.png", None, "users", False, phid(95008), "preview"),
+        (95008, "loop-b.png", None, "users", False, phid(95007), "preview"),
     ]
     sql = [f"INSERT INTO phabricator_file.file_storageblob (id, data, dateCreated, dateModified) "
-           f"SELECT {999500 + fid}, data, {WHEN}, {WHEN} FROM phabricator_file.file_storageblob "
+           f"SELECT {999000 + fid % 1000}, data, {WHEN}, {WHEN} FROM phabricator_file.file_storageblob "
            f"WHERE id = {int(handle)};" for fid, *_ in files]
     for fid, name, author, policy, profile, original, transform in files:
         metadata = '{"storage":[],"canCDN":1,' + ('"profile":true,' if profile else '') \
@@ -112,16 +114,16 @@ def main():
             "storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, "
             "secretKey, contentHash, metadata, ttl, isExplicitUpload, mailKey, viewPolicy, "
             f"isPartial, builtinKey, isDeleted) VALUES ({fid}, '{phid(fid)}', '{name}', "
-            f"'image/png', {int(size)}, 'blob', 'raw', '{999500 + fid}', {WHEN + fid}, "
-            f"{WHEN + fid}, {author_sql}, 'paritykey50000{fid}xx', '{content_hash}', "
-            f"'{metadata}', NULL, {explicit}, 'paritymail5000{fid}xx', '{policy}', 0, NULL, 0);")
+            f"'image/png', {int(size)}, 'blob', 'raw', '{999000 + fid % 1000}', {WHEN + fid % 1000}, "
+            f"{WHEN + fid % 1000}, {author_sql}, 'paritykey5{fid:0>8}xx', '{content_hash}', "
+            f"'{metadata}', NULL, {explicit}, 'paritymail{fid:0>8}xx', '{policy}', 0, NULL, 0);")
         if original:
             sql.append(
                 "INSERT INTO phabricator_file.file_transformedfile (originalPHID, transform, "
                 f"transformedPHID, dateCreated, dateModified) VALUES ('{original}', "
-                f"'{transform}', '{phid(fid)}', {WHEN + fid}, {WHEN + fid});")
+                f"'{transform}', '{phid(fid)}', {WHEN + fid % 1000}, {WHEN + fid % 1000});")
     mysql(database, "\n".join(sql))
-    print("F9501 to F9508 written: thumbnails of the favicon F53's thumbnail, of a hidden "
+    print("F95001 to F95008 written: thumbnails of the favicon F53's thumbnail, of a hidden "
           "file, and a loop")
 
 

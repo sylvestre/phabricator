@@ -11,14 +11,21 @@ applications only.
 What it does, in PHP:
 
 - as admin: renames dave to dave2, empowers carol, then defrocks her;
-- two files of alice's (F9401 and F9402, made in the database: the dump
-  has no file of hers), which alice edits from the file form: she
-  subscribes admin to both, renames F9401 and gives it an alternate text,
-  then hides F9402 from everyone but herself (admin's notification about
-  it becomes one PHP discards).
+- two files of alice's (`logo.png` and `notes.txt`, made in the
+  database: the dump has no file of hers), which alice edits from the
+  file form: she subscribes admin to both, renames the logo and gives it
+  an alternate text, then hides the notes from everyone but herself
+  (admin's notification about it becomes one PHP discards).
 
 Run it once, on a fresh copy, after the other comparisons: it renames dave
-and adds stories every feed shows.
+and adds stories every feed shows. The files take the next free IDs
+(other seeds and page renders write files with IDs of their own: in the
+tag's order it runs after `seed-files-tail-4.py`, whose F9401 it used to
+collide with), and the edits post to the IDs they got.
+
+It writes only to a parity copy: `PARITY_COPY` must name one, the proxy
+must be that copy's (`/tmp/parity-<copy>/port`) and the database its own
+(`<copy>-db`), else it stops before any write.
 """
 
 import os
@@ -27,8 +34,30 @@ import subprocess
 import time
 import urllib.parse
 
-PROXY = os.environ["PHAB_COMPARE_PROXY"]
-DB = os.environ["PHAB_COMPARE_DB"]
+def copy_proxy_and_database(environ):
+    """The proxy and database container of the parity copy `PARITY_COPY`,
+    when `PHAB_COMPARE_PROXY` is that copy's proxy (the port
+    `parity-copy.sh` wrote) and `PHAB_COMPARE_DB` its database; else the
+    script stops."""
+    copy = environ.get("PARITY_COPY", "")
+    proxy = environ.get("PHAB_COMPARE_PROXY", "")
+    database = environ.get("PHAB_COMPARE_DB", "")
+    if not re.fullmatch(r"fab[0-9]+", copy):
+        raise SystemExit("PARITY_COPY must name a parity copy: "
+                         "eval \"$(rust/scripts/parity-copy.sh env <copy>)\"")
+    try:
+        with open(f"/tmp/parity-{copy}/port") as f:
+            port = f.read().strip()
+    except OSError:
+        raise SystemExit(f"no port file for the parity copy {copy}")
+    if not port.isdigit() or proxy != f"http://127.0.0.1:{port}":
+        raise SystemExit(f"PHAB_COMPARE_PROXY {proxy!r} isn't {copy}'s proxy")
+    if database != f"{copy}-db":
+        raise SystemExit(f"PHAB_COMPARE_DB {database!r} isn't {copy}'s database")
+    return proxy, database
+
+
+PROXY, DB = copy_proxy_and_database(os.environ)
 SESSIONS = {"admin": os.environ["PARITY_ADMIN_PHSID"],
             "alice": os.environ["PARITY_ALICE_PHSID"]}
 STACK = "http://phabricator.test"
@@ -48,12 +77,12 @@ def post(viewer, path, fields):
     """A form post to PHP's page; PHP redirects after a write."""
     session = SESSIONS[viewer]
     page = subprocess.run(
-        ["curl", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1", "-b", f"phsid={session}",
+        ["curl", "-q", "--noproxy", "", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1", "-b", f"phsid={session}",
          STACK + "/D1"], capture_output=True, text=True, check=True).stdout
     data = urllib.parse.urlencode(
         [("__form__", "1"), ("__csrf__", CSRF.search(page).group(1)), *fields])
     status = subprocess.run(
-        ["curl", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1", "-b", f"phsid={session}",
+        ["curl", "-q", "--noproxy", "", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1", "-b", f"phsid={session}",
          "-o", "/dev/null", "-w", "%{http_code}", "--data", data, STACK + path],
         capture_output=True, text=True, check=True).stdout
     if status != "302":
@@ -61,15 +90,20 @@ def post(viewer, path, fields):
     print(f"POST {path} as {viewer}: {status}")
 
 
-def new_file(file_id, name, author):
-    mysql(
-        "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, "
+def new_file(key, name, author):
+    """Alice's file `name`, with the next free ID (and PHID, secret and
+    mail keys of its own, `key`); returns its ID."""
+    phid = f"PHID-FILE-feedtail3{key:0<11}"
+    if mysql(f"SELECT COUNT(*) FROM phabricator_file.file WHERE phid = '{phid}'") != "0":
+        raise SystemExit(f"the copy has {phid} already: seed a fresh copy")
+    return int(mysql(
+        "INSERT INTO phabricator_file.file (phid, name, mimeType, byteSize, storageEngine, "
         "storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, "
         "contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, "
-        f"builtinKey, isDeleted) VALUES ({file_id}, 'PHID-FILE-feedtail3{file_id}', '{name}', "
+        f"builtinKey, isDeleted) VALUES ('{phid}', '{name}', "
         "'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, "
-        f"'{author}', 'feedtail3key{file_id}0000', NULL, '{{}}', 'feedtail3mail{file_id}000', "
-        "'users', 1, NULL, 0, NULL, 0)")
+        f"'{author}', 'feedtail3key{key:0<8}', NULL, '{{}}', 'feedtail3mail{key:0<7}', "
+        "'users', 1, NULL, 0, NULL, 0); SELECT LAST_INSERT_ID()"))
 
 
 def main():
@@ -80,19 +114,19 @@ def main():
     post("admin", f"/people/empower/{carol}/", [])
     post("admin", f"/people/empower/{carol}/", [])
 
-    new_file(9401, "logo.png", alice)
-    new_file(9402, "notes.txt", alice)
-    for file_id, name in ((9401, "logo.png"), (9402, "notes.txt")):
+    logo = new_file("logo", "logo.png", alice)
+    notes = new_file("notes", "notes.txt", alice)
+    for file_id, name in ((logo, "logo.png"), (notes, "notes.txt")):
         post("alice", f"/file/edit/{file_id}/",
              [("editEngine", "true"), ("name", name), ("alt", ""), ("policy.view", "users"),
               ("subscriberPHIDs[]", admin)])
     # Each edit in a second of its own, as people make them.
     time.sleep(2)
-    post("alice", "/file/edit/9401/",
+    post("alice", f"/file/edit/{logo}/",
          [("editEngine", "true"), ("name", "logo-final.png"), ("alt", "The <b>logo</b>"),
           ("policy.view", "users"), ("subscriberPHIDs[]", admin)])
     time.sleep(2)
-    post("alice", "/file/edit/9402/",
+    post("alice", f"/file/edit/{notes}/",
          [("editEngine", "true"), ("name", "notes.txt"), ("alt", ""),
           ("policy.view", "no-one"), ("subscriberPHIDs[]", admin)])
     # PHP publishes the stories in its daemons' tasks.

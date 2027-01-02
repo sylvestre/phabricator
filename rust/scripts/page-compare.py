@@ -1876,22 +1876,22 @@ FILES_TAIL_4_VISITOR_PAGES = FILES_TAIL_4_COMMON_PAGES
 # other), their pages, transforms and the redirects of the transforms
 # made, and the file list whose newest files they are, and searches whose
 # pager writes their parameters again. As alice and admin (for alice,
-# F9506's original is hidden: the policy exception). PHP loads originals
+# F95006's original is hidden: the policy exception). PHP loads originals
 # with an object query which doesn't load the PHIDs in flight again: the
-# list hides F9501 (its original F53 and F53's are on the same page), the
+# list hides F95001 (its original F53 and F53's are on the same page), the
 # transforms pages' handles hide the thumbnails whose original's own
-# original is among them, the loop hides F9507 and F9508.
+# original is among them, the loop hides F95007 and F95008.
 FILES_TAIL_5_COMMON_PAGES = [
-    "/F9501", "/F9502", "/F9503", "/F9505", "/F9506", "/F9507", "/F9508",
-    "/file/info/PHID-FILE-paritytail5000009501/",
-    "/file/info/PHID-FILE-paritytail5000009502/",
-    "/file/info/PHID-FILE-paritytail5000009503/",
-    "/file/info/PHID-FILE-paritytail5000009507/",
-    "/file/transforms/53/", "/file/transforms/9501/", "/file/transforms/9502/",
+    "/F95001", "/F95002", "/F95003", "/F95005", "/F95006", "/F95007", "/F95008",
+    "/file/info/PHID-FILE-paritytail5000095001/",
+    "/file/info/PHID-FILE-paritytail5000095002/",
+    "/file/info/PHID-FILE-paritytail5000095003/",
+    "/file/info/PHID-FILE-paritytail5000095007/",
+    "/file/transforms/53/", "/file/transforms/95001/", "/file/transforms/95002/",
     "/file/xform/preview/PHID-FILE-4namtmkuazl6ee44a4ws/ujylftwqntenhqjwru4c/",
-    "/file/xform/thumbgrid/PHID-FILE-paritytail5000009501/paritykey500009501xx/",
-    "/file/xform/profile/PHID-FILE-paritytail5000009501/paritykey500009501xx/",
-    "/file/xform/thumbgrid/PHID-FILE-paritytail5000009505/paritykey500009505xx/",
+    "/file/xform/thumbgrid/PHID-FILE-paritytail5000095001/paritykey500095001xx/",
+    "/file/xform/profile/PHID-FILE-paritytail5000095001/paritykey500095001xx/",
+    "/file/xform/thumbgrid/PHID-FILE-paritytail5000095005/paritykey500095005xx/",
     # Searches built from parameters PhutilURI writes again in the pager's
     # links (`rawurlencode()`): every file since ten years, so a second
     # page.
