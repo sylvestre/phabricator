@@ -35,6 +35,7 @@ class ColdMarkupListsTest(unittest.TestCase):
         self.assertEqual(session, page_compare.ANONYMOUS)
         self.assertIn("/D9116?id=9123", pages)
 
+
 class SystemTail5ListsTest(unittest.TestCase):
     def test_the_users_list_takes_a_session(self):
         session, pages = page_compare.phabricator_pages(["--viewer-pages", "system-tail-5", "s"])
@@ -58,6 +59,144 @@ class NewFilePageTest(unittest.TestCase):
             r"\1F<new>", "http://phabricator.test/F513"), "http://phabricator.test/F<new>")
         self.assertEqual(page_compare.NEW_FILE_PAGE.sub(
             r"\1F<new>", "http://phabricator.test/F513/x"), "http://phabricator.test/F513/x")
+
+
+class TagOrder1ListsTest(unittest.TestCase):
+    """The tag-order-1 lists give the same result anywhere in the tag order:
+    none of their commits is one `seed-feed-tail-4.py` audits (R2's second
+    and third, whose pages go to PHP once audited)."""
+
+    AUDITED = ("a0b1c2d3e4f5061728394a5b6c7d8e9f00112233",
+               "b1c2d3e4f5a6071829304a5b6c7d8e9f00112244")
+
+    def test_the_seed_audits_the_second_and_third_commits(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "seed-feed-tail-4.py")) as seed:
+            source = seed.read()
+        self.assertIn('commit(2), ("accept", True)', source)
+        self.assertIn('commit(3),\n            ("concern", True)', source)
+
+    def test_no_audited_commit_is_listed(self):
+        session, pages = page_compare.phabricator_pages(["--viewer-pages", "tag-order-1", "s"])
+        self.assertEqual(session, "s")
+        self.assertIn("/R2:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c", pages)
+        _, visitor_pages = page_compare.phabricator_pages(
+            ["--viewer-pages", "tag-order-1-anonymous"])
+        for page in pages + visitor_pages:
+            for commit in self.AUDITED:
+                self.assertNotIn(commit, page)
+
+
+AJAX_SPEC = importlib.util.spec_from_file_location(
+    "ajax_compare", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ajax-compare.py"))
+ajax_compare = importlib.util.module_from_spec(AJAX_SPEC)
+AJAX_SPEC.loader.exec_module(ajax_compare)
+
+
+class AjaxCompareCopyTest(unittest.TestCase):
+    """ajax-compare.py (and ajax-all.sh, which runs it) only runs on a
+    parity copy: it stops before any request otherwise."""
+
+    def setUp(self):
+        self.directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.directory)
+        os.makedirs(os.path.join(self.directory, "parity-fab70"))
+        with open(os.path.join(self.directory, "parity-fab70", "port"), "w") as port:
+            port.write("1170\n")
+        patcher = mock.patch.object(ajax_compare, "COPY_PORT_FILE",
+                                    os.path.join(self.directory, "parity-{}", "port"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.copy = {"PARITY_COPY": "fab70", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1170",
+                     "PHAB_COMPARE_DB": "fab70-db", "PHAB_COMPARE_PHP": "fab70-php",
+                     "PHAB_COMPARE_NGINX": "fab70-nginx", "PHAB_COMPARE_RUST": "fab70-rust"}
+
+    def test_a_copy_passes(self):
+        ajax_compare.copy_environment(self.copy)
+
+    def test_the_shared_stack_and_partial_environments_stop(self):
+        shared = {"PHAB_COMPARE_PROXY": "http://localhost:1090",
+                  "PHAB_COMPARE_DB": "phabricator-phabdb-1"}
+        for environ in ({}, shared, dict(shared, PARITY_COPY="fab70"),
+                        dict(self.copy, PARITY_COPY="phabricator"),
+                        dict(self.copy, PARITY_COPY="fab71"),
+                        dict(self.copy, PHAB_COMPARE_PROXY="http://127.0.0.1:1090"),
+                        dict(self.copy, PHAB_COMPARE_NGINX="phabricator-phabricator.test-1"),
+                        dict(self.copy, PHAB_COMPARE_DB="fab71-db"),
+                        {k: v for k, v in self.copy.items() if k != "PHAB_COMPARE_RUST"}):
+            with self.subTest(environ=environ), self.assertRaises(SystemExit):
+                ajax_compare.copy_environment(environ)
+
+    def test_main_stops_before_any_request_off_a_copy(self):
+        with mock.patch.object(ajax_compare.subprocess, "run") as run, \
+                mock.patch.dict(os.environ, {"PHAB_COMPARE_PROXY": "http://localhost:1090"},
+                                clear=True), \
+                mock.patch("sys.argv", ["ajax-compare.py", "session", "/nonexistent.json"]):
+            with self.assertRaises(SystemExit):
+                ajax_compare.main()
+        run.assert_not_called()
+
+    def test_php_requests_ignore_curlrc_and_no_proxy(self):
+        done = unittest.mock.Mock(stdout=b"HTTP/1.1 200 OK\r\n\r\nbody")
+        with mock.patch.object(ajax_compare.subprocess, "run", return_value=done) as run:
+            ajax_compare.php("/x", "a=1", "s")
+        self.assertEqual(run.call_args[0][0][:4], ["curl", "-q", "--noproxy", ""])
+        with mock.patch.object(ajax_compare.WWP.WP, "sh",
+                               return_value=b'name="__csrf__" value="B@x"') as sh:
+            ajax_compare.WWP.csrf_token("s", "/D1")
+        self.assertEqual(sh.call_args[0][0][:4], ["curl", "-q", "--noproxy", ""])
+
+    def test_parity_all_php_requests_ignore_curlrc_and_no_proxy(self):
+        """web-write-parity's post() and write-parity's call() and
+        reload_php(), which parity-all runs, too."""
+        WWP = ajax_compare.WWP
+        page = b"HTTP/1.1 200 OK\r\n\r\n<html></html>"
+        for scenario in ({"path": "/x", "method": "GET"},
+                         {"path": "/x", "form": {"a": "1"}}):
+            with self.subTest(scenario=scenario), \
+                    mock.patch.object(WWP.WP, "sh", return_value=page) as sh:
+                try:
+                    WWP.post("php", scenario, "s", "B@x")
+                except Exception:  # what follows the request doesn't matter here
+                    pass
+            self.assertEqual(sh.call_args_list[0][0][0][:4], ["curl", "-q", "--noproxy", ""])
+        WP = WWP.WP
+        with mock.patch.object(WP, "sh", return_value=b'{"result":null}') as sh:
+            try:
+                WP.call("php", {"method": "conduit.ping"}, "api-x")
+            except Exception:
+                pass
+        self.assertEqual(sh.call_args_list[0][0][0][:4], ["curl", "-q", "--noproxy", ""])
+        done = unittest.mock.Mock(stdout="200")
+        with mock.patch.object(WP, "sh"), mock.patch.object(WP.time, "sleep"), \
+                mock.patch.object(WP.subprocess, "run", return_value=done) as run:
+            WP.reload_php()
+        self.assertEqual(run.call_args[0][0][:4], ["curl", "-q", "--noproxy", ""])
+
+    def test_the_rust_conduit_body_is_curls_without_a_request(self):
+        """write-parity's Rust calls: curl --data-urlencode's body, made in
+        Python (the same bytes, checked against curl on every write
+        corpus), so no request leaves the host."""
+        WP = ajax_compare.WWP.WP
+        params = {"constraints": {"phids": ["PHID-A", "PHID-B"]}, "n": None,
+                  "title": "h\u00e9 ~ & = + / ? # % *!()$,;:@[] \"q\" <b>\n",
+                  "__conduit__": {"token": "api-x"}}
+        self.assertEqual(
+            WP.conduit_body(params),
+            "params=%7B%22constraints%22%3A+%7B%22phids%22%3A+%5B%22PHID-A%22%2C+%22PHID-B"
+            "%22%5D%7D%2C+%22n%22%3A+null%2C+%22title%22%3A+%22h%5Cu00e9+~+%26+%3D+%2B+%2F"
+            "+%3F+%23+%25+%2A%21%28%29%24%2C%3B%3A%40%5B%5D+%5C%22q%5C%22+%3Cb%3E%5Cn%22%2C"
+            "+%22__conduit__%22%3A+%7B%22token%22%3A+%22api-x%22%7D%7D"
+            "&output=json&__conduit__=1")
+        done = unittest.mock.Mock(stdout=b'{"result":null}', stderr=b" 200 ",
+                                  returncode=0)
+        with mock.patch.object(WP.subprocess, "run", return_value=done) as run:
+            try:
+                WP.call("rust", {"method": "conduit.ping"}, "api-x")
+            except Exception:  # what follows the request doesn't matter here
+                pass
+        self.assertTrue(all(c[0][0][0] != "curl" for c in run.call_args_list),
+                        run.call_args_list)
 
 
 class CopyDatabaseTest(unittest.TestCase):

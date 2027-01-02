@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compares PHP's and Rust's answers to the same Ajax requests of PHP's
-pages (hovercards, the object selector's results), byte for byte, on the
-development stack.
+pages (hovercards, the object selector's results), byte for byte, on a
+parity copy (`parity-copy.sh env <copy>`: it stops on any other stack).
 
     rust/scripts/ajax-compare.py [--show] <phsid> rust/parity/ajax/*.json
 
@@ -43,18 +43,40 @@ SPEC = importlib.util.spec_from_file_location(
 WWP = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(WWP)
 
-# `PHAB_COMPARE_PROXY` and `PHAB_COMPARE_NGINX` name another stack (as in
-# `write-parity.py`), and `PHAB_COMPARE_RUST`, when it is a URL, where its
-# nginx container reaches the Rust service. The copies of
-# `parity-copy.sh` set it to the Rust container's name (for
-# `worker-parity.py`), and their nginx reaches the service as the shared
-# stack's does.
-PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
+# The parity copy compared (`parity-copy.sh env <copy>`): its proxy, and
+# its nginx container, which reaches the copy's Rust service as
+# `phab-rust:8080`. No default: `copy_environment()` stops unless every
+# variable names the copy `PARITY_COPY`, so a stray environment never
+# points the corpora at the shared stack.
+PROXY = os.environ.get("PHAB_COMPARE_PROXY", "")
 STACK = "http://phabricator.test"
-RUST_URL = os.environ.get("PHAB_COMPARE_RUST", "")
-if not RUST_URL.startswith("http"):
-    RUST_URL = "http://phab-rust:8080"
-NGINX = os.environ.get("PHAB_COMPARE_NGINX", "phabricator-phabricator.test-1")
+RUST_URL = "http://phab-rust:8080"
+NGINX = os.environ.get("PHAB_COMPARE_NGINX", "")
+# Where `parity-copy.sh` writes the proxy port of copy `<prefix>`.
+COPY_PORT_FILE = "/tmp/parity-{}/port"
+
+
+def copy_environment(environ):
+    """Stops (`SystemExit`) unless the environment is a parity copy's:
+    `PARITY_COPY` names one (`fab<n>`), `PHAB_COMPARE_PROXY` is its proxy
+    (`http://127.0.0.1:<port>`, the port `parity-copy.sh` wrote) and
+    `PHAB_COMPARE_DB`, `_PHP`, `_NGINX` and `_RUST` are its containers."""
+    copy = environ.get("PARITY_COPY", "")
+    if not re.fullmatch(r"fab[0-9]+", copy):
+        raise SystemExit("PARITY_COPY must name a parity copy: "
+                         "eval \"$(rust/scripts/parity-copy.sh env <copy>)\"")
+    try:
+        with open(COPY_PORT_FILE.format(copy)) as port_file:
+            port = port_file.read().strip()
+    except OSError:
+        raise SystemExit(f"no port file for the parity copy {copy}")
+    proxy = environ.get("PHAB_COMPARE_PROXY", "")
+    if not port.isdigit() or proxy != f"http://127.0.0.1:{port}":
+        raise SystemExit(f"PHAB_COMPARE_PROXY {proxy!r} isn't {copy}'s proxy")
+    for variable, suffix in (("PHAB_COMPARE_DB", "db"), ("PHAB_COMPARE_PHP", "php"),
+                             ("PHAB_COMPARE_NGINX", "nginx"), ("PHAB_COMPARE_RUST", "rust")):
+        if environ.get(variable) != f"{copy}-{suffix}":
+            raise SystemExit(f"{variable} {environ.get(variable)!r} isn't {copy}-{suffix}")
 
 
 TOKENS = {}
@@ -94,7 +116,10 @@ def split(raw, phsid):
 
 def php(path, data, phsid):
     done = subprocess.run(
-        ["curl", "-s", "-D", "-", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+        # `-q` first: no `~/.curlrc`; `--noproxy ''`: no `NO_PROXY`, so the
+        # request can only go through the copy's proxy.
+        ["curl", "-q", "--noproxy", "", "-s", "-D", "-", "-x", PROXY,
+         "-H", "X-Phab-Skip-Rust: 1",
          "-b", f"phsid={phsid}", "--data", data, STACK + path],
         capture_output=True)
     status, body, cookies = split(done.stdout, phsid)
@@ -129,6 +154,7 @@ def main():
     parser.add_argument("phsid")
     parser.add_argument("files", nargs="+")
     args = parser.parse_args()
+    copy_environment(os.environ)
     totals = {"same": 0, "left to PHP": 0, "DIFFERENT": 0}
     for path in args.files:
         with open(path) as scenarios:

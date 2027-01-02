@@ -3697,6 +3697,31 @@ Still left to PHP:
 - S3 and Mercurial;
 - the deletion worker and the garbage collection of thumbnails of thumbnails (not ported).
 
+## The tag order's first-visit fallbacks (`wip/tag-order-1`)
+
+From `fabrique-20270102.2` (ea59f12599). In the tag run, `diffusion-tail-7-alice` gave 16 / 6 / 0, `diffusion-tail-8-alice` 0 / 4 / 0 and `-admin` 2 / 2 / 0, against 22 / 0 / 0 and 4 / 0 / 0 on fresh copies. Reproduced in the tag order on a fresh copy with the tag's release build. The reasons below were read from the Rust service itself: nginx doesn't pass `X-Phab-Fallback` on to the client, so page-compare's "(PHP serves it)" never names one.
+
+| Reason | Who | From | Commits |
+|---|---|---|---|
+| the paths panel shown | alice | `seed-differential-tail-4.py` (alice's `nav-collapsed`) | R2's three seeded commits, both URIs |
+| commits with audits | alice, admin | `seed-feed-tail-4.py` (accepts R2's second commit, makes alice its auditor, raises a concern on the third) | R2:a0b1c2d3e4f5, R2:b1c2d3e4f5a6 |
+
+Ported:
+
+1. **The paths panel's settings on commit pages** (`diffusion/commit_page.rs`): `DifferentialFileTreeEngine` reads `nav-collapsed` and `filetree.width` only when it draws the panel (`newView()` returns the content alone when the panel is disabled). A commit without changes (empty, gone, or unpublished) now renders whatever the viewer chose. A commit with changes draws the panel open for a viewer who chose to show it (`isVisible`, the flank and resizer cells without `display: none`), as the revision page does. A logged-out visitor whose global default shows the panel goes to PHP ("a global default showing visitors the paths panel"), as on revision pages.
+
+What stays PHP's, and why:
+
+- Commits with audits (status, auditors, accept, concern and auditor transactions, and the comment form's audit actions): not ported (`wip/diffusion-tail-8`'s leftovers). In the tag order, the fix is where the lists run: `seed-diffusion-tail-8.py` and the `diffusion-tail-8` lists now run before `seed-feed-tail-4.py`. The `diffusion-tail-7` lists already did. The `tag-order-1` lists hold no audited commit.
+
+Found by `ajax-all.sh` (every Ajax corpus after the tag order's seeds), Rust's:
+
+- The build plan typeahead named an autoplan by its stored name ("arcanist"), where PHP names it through `getName()` ("arc lint + arc unit"). The autoplan is the one `seed-harbormaster-tail-2.py`'s `arcanist` targets create. Fixed (`datasource.rs`).
+- The project typeaheads gave an archived project its stored color, where `getColor()` gives "disabled" ("Tail6 Archived Sub", from `seed-projects-tail-6.py`, in 13 results of 7 corpora). Fixed (`datasource.rs`).
+- The feed's "Tags" query (`viewerProjects`, on `/feed/query/projects/` and in feed panels) read the viewer's direct memberships, where `withMemberPHIDs()` reads the materialized members. So milestones of the viewer's projects ("Tail6 Sprint 1" and "2") and parents through subprojects were missing. Fixed (`feed.rs`, with `load_materialized_member_projects()` in the project crate).
+
+Evidence: page-compare's `tag-order-1` (3 pages, alice and admin, the same early and late in the tag order) and `tag-order-1-anonymous` (3); `diffusion-tail-7` 22 / 0 / 0 and `diffusion-tail-8` 4 / 0 / 0 in the tag order.
+
 ## System tail 5: typeahead help, fulltext forms, diff handles and dialogs, settings refusals, invites (`wip/system-tail-5`)
 
 From `rust-port` d6ae9202a4. The census ran on fresh copies (fab67 private, fab68 made public by `seed-public-install.sh`), the typeahead help pages loaded from PHP first (as page-compare does): the tag's release build first, then the branch's on the same copies, in the same order (`--system`, `--transactions`, `--people`; users alice and admin on the private copy, `nobody` on the public one). The branch's census found 294 more requests for users: daemon tasks, pager pages and logs the first census's writes made (saved queries, preference changes and back). 94 of them are PHP's, with reasons the branch doesn't touch ("a handle of an object not ported" 62, "a task about a user" 32, both in `system/daemons.rs`). The table counts the requests both censuses made.

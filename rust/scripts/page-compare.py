@@ -2240,6 +2240,21 @@ DIFFUSION_TAIL_8_PAGES = [
 # The same for a logged-out visitor of a public install (R2 is public
 # there), after the seed. `--viewer-pages diffusion-tail-8-anonymous`.
 DIFFUSION_TAIL_8_VISITOR_PAGES = DIFFUSION_TAIL_8_PAGES
+# `wip/tag-order-1`: commit pages with changes (their paths panel) and
+# without (R2:9f1c2e3d4b5a, no panel), whose output depends on the
+# viewer's paths panel setting: alice's is shown once
+# `seed-differential-tail-4.py` has run, admin's stays hidden. Not R2's
+# other two seeded commits, which `seed-feed-tail-4.py` audits (left to
+# PHP then), so the list gives the same result anywhere in the tag order:
+# `--viewer-pages tag-order-1 <phsid>`, as alice and admin.
+TAG_ORDER_1_PAGES = [
+    "/R2:81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4",
+    "/diffusion/2/commit/20fb56cd8ff000f2f791dc647906b4c5a9bef267/",
+    "/R2:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+]
+# The same for a logged-out visitor of a public install (no global default:
+# the panel hidden). `--viewer-pages tag-order-1-anonymous`.
+TAG_ORDER_1_VISITOR_PAGES = TAG_ORDER_1_PAGES
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -3478,6 +3493,10 @@ VIEWER_PAGES = {
     "diffusion-tail-8": DIFFUSION_TAIL_8_PAGES,
     # The pages of `wip/diffusion-tail-8` for a logged-out visitor.
     "diffusion-tail-8-anonymous": DIFFUSION_TAIL_8_VISITOR_PAGES,
+    # Not a viewer: commit pages and the paths panel (`wip/tag-order-1`),
+    # as alice and admin; visitors of a public install.
+    "tag-order-1": TAG_ORDER_1_PAGES,
+    "tag-order-1-anonymous": TAG_ORDER_1_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: Manage pages with transactions, after
@@ -3940,7 +3959,8 @@ def listed_pages(args):
                                                       ["herald-tail-5-anonymous"],
                                                       ["feed-tail-4-anonymous"],
                                                       ["differential-tail-9-anonymous"],
-                                                      ["cold-markup-1-anonymous"]):
+                                                      ["cold-markup-1-anonymous"],
+                                                      ["tag-order-1-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         pages = VIEWER_PAGES[args[1]]

@@ -271,7 +271,8 @@ async fn builtin_queries_and_single_stories() {
              INSERT INTO `{{ns}}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
                ('PHID-USER-alice', 14, 'PHID-PROJ-build', 1, 0); \
              INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
-               ('PHID-PROJ-build', 13, 'PHID-USER-alice', 1, 0); \
+               ('PHID-PROJ-build', 13, 'PHID-USER-alice', 1, 0), \
+               ('PHID-PROJ-build', 60, 'PHID-USER-alice', 1, 0); \
              INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
              VALUES ('PHID-PROJ-build', {key})",
             key = chronological_key(1),
@@ -280,6 +281,73 @@ async fn builtin_queries_and_single_stories() {
     let (_, page) = get(&test_db, "/feed/query/projects/").await;
     assert!(page.contains("bob</a> accepted"), "{page}");
     assert!(!page.contains("retitled"), "{page}");
+    // `withMemberPHIDs()` reads the materialized members: a milestone of
+    // Build (no member edge of its own, its parent's members) counts.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project (name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug, parentProjectPHID, \
+               milestoneNumber) VALUES \
+             ('Sprint 1', 'PHID-PROJ-sprint', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'fa-x', 'blue', 'k', 0, 0, 0, 'ab', 1, 'k002', '{{}}', 'default', NULL, \
+               'PHID-PROJ-build', 1), \
+             ('Other', 'PHID-PROJ-other', 'x', 1, 1, '0', 'users', 'users', 'users', 'fa-x', \
+               'blue', 'k', 0, 0, 0, 'c', 0, 'k003', '{{}}', 'default', 'other', NULL, NULL); \
+             UPDATE `{{ns}}_project`.project SET hasMilestones = 1 \
+             WHERE phid = 'PHID-PROJ-build'; \
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+               ('PHID-PROJ-sprint', 60, 'PHID-USER-alice', 1, 0), \
+               ('PHID-PROJ-other', 60, 'PHID-USER-alice', 1, 0); \
+             INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
+             VALUES ('PHID-PROJ-sprint', {three}), ('PHID-PROJ-other', {one})",
+            three = chronological_key(3),
+            one = chronological_key(1),
+        ))
+        .await;
+    let (_, page) = get(&test_db, "/feed/query/projects/").await;
+    assert!(page.contains("bob</a> accepted"), "{page}");
+    assert!(page.contains("retitled"), "{page}");
+    // A milestone's own policy and space columns don't apply: it has its
+    // parent's (`getPolicy()`, `getSpacePHID()`), so it stays.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
+               isArchived) VALUES \
+             (1, 'PHID-SPCE-default', 'Default', 'users', 'users', 1, 1, 1, '', 0), \
+             (2, 'PHID-SPCE-secret', 'Secret', 'no-one', 'no-one', NULL, 1, 1, '', 0); \
+             UPDATE `{ns}_project`.project SET viewPolicy = 'no-one', \
+               spacePHID = 'PHID-SPCE-secret' WHERE phid = 'PHID-PROJ-sprint'",
+        )
+        .await;
+    let (_, page) = get(&test_db, "/feed/query/projects/").await;
+    assert!(page.contains("retitled"), "{page}");
+    // Its parent in a space alice can't see: the milestone (and Build)
+    // stay out, though she's a member; Other's stories remain.
+    test_db
+        .execute(
+            "UPDATE `{ns}_project`.project SET spacePHID = 'PHID-SPCE-secret' \
+             WHERE phid = 'PHID-PROJ-build'",
+        )
+        .await;
+    let (_, page) = get(&test_db, "/feed/query/projects/").await;
+    assert!(page.contains("bob</a> accepted"), "{page}");
+    assert!(!page.contains("retitled"), "{page}");
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_project`.edge \
+             WHERE src IN ('PHID-PROJ-sprint', 'PHID-PROJ-other'); \
+             DELETE FROM `{ns}_project`.project \
+             WHERE phid IN ('PHID-PROJ-sprint', 'PHID-PROJ-other'); \
+             UPDATE `{ns}_project`.project SET spacePHID = NULL, hasMilestones = 0 \
+             WHERE phid = 'PHID-PROJ-build'; \
+             DELETE FROM `{ns}_spaces`.spaces_namespace; \
+             DELETE FROM `{ns}_feed`.feed_storyreference \
+             WHERE objectPHID IN ('PHID-PROJ-sprint', 'PHID-PROJ-other')",
+        )
+        .await;
     let (_, page) = get(&test_db, "/feed/query/all/").await;
     assert!(page.contains("<h1>All Stories</h1>"), "{page}");
     assert!(page.contains("retitled"), "{page}");

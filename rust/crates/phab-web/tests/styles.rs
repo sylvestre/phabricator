@@ -2459,8 +2459,8 @@ async fn user_profiles_render_in_both_styles() {
         .execute(&format!(
             "INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
              SELECT '{BOB_PHID}', chronologicalKey FROM `{{ns}}_feed`.feed_storydata; \
-             INSERT INTO `{{ns}}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
-             ('{BOB_PHID}', 14, 'PHID-PROJ-alpha', 1, 0)"
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-alpha', 60, '{BOB_PHID}', 1, 0)"
         ))
         .await;
     assert_both_styles(
@@ -7155,6 +7155,7 @@ async fn commits_without_changes_render(test_db: &TestDatabase) {
     ] {
         assert!(unpublished.contains(fragment), "{fragment}\n{unpublished}");
     }
+    commit_paths_panel_settings(test_db).await;
     test_db
         .execute(
             "UPDATE `{ns}_repository`.repository_commitdata \
@@ -7377,6 +7378,135 @@ async fn commit_timelines_render(test_db: &TestDatabase, hash: &str) {
              DELETE FROM `{ns}_audit`.audit_transaction_comment; \
              DELETE FROM `{ns}_repository`.edge WHERE type = 41",
         )
+        .await;
+}
+
+/// The paths panel's settings (`DifferentialFileTreeEngine`), which PHP
+/// reads only to draw the panel: commits without changesets (gone,
+/// unpublished, empty) render whatever the viewer chose; a commit with
+/// changes draws the panel open at the viewer's width; a visitor's global
+/// default showing it is PHP's, as on revision pages.
+#[expect(
+    clippy::too_many_lines,
+    reason = "alice's, another user's, a visitor's and the global settings"
+)]
+async fn commit_paths_panel_settings(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-alice', '{ALICE_PHID}', \
+               '{{\"nav-collapsed\":\"1\",\"filetree.width\":\"300\"}}', 1, 1, NULL)"
+        ))
+        .await;
+    for path in [
+        "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+        "/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+        "/R1:b1c2d3e4f5a6071829304a5b6c7d8e9f00112244",
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        let reason = response
+            .headers()
+            .get(FALLBACK_HEADER)
+            .map(|value| value.to_str().unwrap().to_owned());
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(!page.contains("phui-formation-view"), "{path}\n{page}");
+    }
+    let changed = "/R1:20fb56cd8ff000f2f791dc647906b4c5a9bef267";
+    let response = get(test_db, changed, Some(ALICE)).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for fragment in [
+        r#"style="width: 300px;" class="phui-formation-desktop-only">"#,
+        r#"class="phui-flank-view phui-flank-view-fixed" style="width: 300px;">"#,
+        "&quot;width&quot;:300,&quot;isVisible&quot;:true,",
+        "&quot;width&quot;:8,&quot;isVisible&quot;:true,",
+    ] {
+        assert!(page.contains(fragment), "{fragment}\n{page}");
+    }
+    // Another user's page doesn't take alice's setting: bob's panel is
+    // hidden, at the default width.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.phabricator_session (userPHID, type, sessionKey, \
+               sessionStart, sessionExpires, phid, isPartial) VALUES \
+             ('{BOB_PHID}', 'web', '{bob}', 1, {expires}, 'PHID-SSSN-bob-panel', 0); \
+             INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES \
+             ('{BOB_PHID}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               'WjGBis3NO3aU,{BASE}file/data/bob/profile.png', 'user.profile'), \
+             ('{BOB_PHID}', '{count_index}', 'user.notification.count.v1', '0', \
+               'user.notification.count')",
+            bob = session_key("bob-token"),
+            expires = NOW + 29 * 86_400,
+            count_index = hash::digest_for_index(b"user.notification.count.v1"),
+        ))
+        .await;
+    let response = get(test_db, changed, Some("phsid=bob-token; phab_ui=rust")).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("&quot;width&quot;:240,&quot;isVisible&quot;:false,"),
+        "{page}"
+    );
+    assert!(!page.contains("300px"), "{page}");
+    // A visitor gets the global default: hidden without one; PHP's when
+    // it shows the panel, except on pages without changesets.
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'public' WHERE id = 1; \
+             INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(test_db, changed, None).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-global', NULL, '{\"nav-collapsed\":true}', 1, 1, 'global')",
+        )
+        .await;
+    let response = get_logged_out(test_db, changed, None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a global default showing visitors the paths panel"
+    );
+    // A user without a setting of their own gets the global default:
+    // bob's panel open.
+    let response = get(test_db, changed, Some("phsid=bob-token; phab_ui=rust")).await;
+    let page = text(response).await;
+    assert!(
+        page.contains("&quot;width&quot;:240,&quot;isVisible&quot;:true,"),
+        "{page}"
+    );
+    let response = get_logged_out(
+        test_db,
+        "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_user`.user_preferences; \
+             DELETE FROM `{{ns}}_user`.phabricator_session WHERE userPHID = '{BOB_PHID}'; \
+             DELETE FROM `{{ns}}_user`.user_cache WHERE userPHID = '{BOB_PHID}'"
+        ))
         .await;
 }
 

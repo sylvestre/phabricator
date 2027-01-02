@@ -2650,6 +2650,23 @@ Fichiers : `rust/crates/apps/files/src/search.rs` et `lib.rs` (visibilité des v
 
 Restent à PHP : les vignettes pas encore faites (GD), S3, Mercurial ; par règle, MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ.
 
+## Ajouts du 2 janvier 2027, ordre des listes du tag (`wip/tag-order-1`)
+
+Fichier : `rust/crates/phab-web/src/diffusion/commit_page.rs` (page de commit, panneau des chemins).
+
+- **Réglages du panneau des chemins** (`nav-collapsed`, `filetree.width`) : lus comme avant (préférences du lecteur, puis réglages globaux), mais seulement quand la page dessine le panneau, comme `DifferentialFileTreeEngine::newView()` : un commit sans changements (vide, disparu, non publié) ne les lit plus et n'a plus de raison de repli. Un panneau que le lecteur a choisi de montrer est dessiné ouvert (`isVisible`, largeur bornée à 150–512 comme avant) ; ces valeurs viennent des préférences du lecteur lui-même, encodées en JSON dans la configuration du comportement et en entier dans le style, sans texte libre.
+- **Visiteurs** : un réglage global qui montre le panneau aux visiteurs déconnectés repart chez PHP (421, la page n’écrit rien), comme sur les pages de révision ; sans réglage global, le panneau reste caché, comme chez PHP.
+- Aucune écriture, aucune nouvelle route, aucune donnée d'un autre utilisateur lue.
+
+Fichiers : `rust/crates/phab-web/src/datasource.rs`, `feed.rs`, `queue.rs`, `people.rs`, `people_profile.rs`, `rust/crates/apps/project/src/storage.rs` (trouvés par `ajax-all.sh` et la revue).
+
+- **Nom des plans automatiques** dans la saisie des plans de build : `getName()` (« arc lint + arc unit ») au lieu du nom stocké ; la politique reste celle de PHP (la plus ouverte pour un plan automatique), testée avec un plan `no-one` ; un visiteur d'une installation privée repart chez PHP (« logged out »).
+- **Couleur d'un projet archivé** dans les saisies de projets : « disabled » (`getColor()`), sans autre donnée.
+- **Appartenance matérialisée** (`load_materialized_member_projects()`, arête 60, comme `withMemberPHIDs()`) pour la requête « Tags » du fil, la file de revue (utilisateurs responsables) et les projets des deux profils. Les projets trouvés passent toujours par `visible_projects()` : un membre voit son projet quelle que soit sa politique (`hasAutomaticCapability()`, comme PHP), mais pas dans un espace qu'il ne voit pas (testé). Requête paramétrée, lecture seule.
+- **Scripts de parité** : `ajax-compare.py` ne tourne que sur une copie (`PARITY_COPY`, son proxy et ses conteneurs, plus de valeurs par défaut vers la pile partagée) ; les curl vers PHP côté hôte (`ajax-compare.py`, `web-write-parity.py`, `write-parity.py`) ignorent `.curlrc` et les variables de proxy (`-q --noproxy ''`). Testé par `test_page_compare.py`.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; Mercurial ; `/config/` hors champ. Restent à PHP : les commits avec audits (statut, auditeurs, actions), inchangé.
+
 Pas de question ouverte.
 
 ## Ajouts du 2 janvier 2027, pages système, cinquième passe (`wip/system-tail-5`)

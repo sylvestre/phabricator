@@ -331,8 +331,8 @@ def expand(text):
 
 
 def csrf_token(phsid, page, cookies=None):
-    out = WP.sh(["curl", "-s", "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
-                 "-H", f"Cookie: {cookies or 'phsid=' + phsid}",
+    out = WP.sh(["curl", "-q", "--noproxy", "", "-s", "-H", "X-Phab-Skip-Rust: 1",
+                 "-x", WP.PROXY, "-H", f"Cookie: {cookies or 'phsid=' + phsid}",
                  f"{WP.STACK}{page}"]).decode("utf-8", "replace")
     found = CSRF.search(out)
     if not found:
@@ -563,7 +563,7 @@ def post(side, scenario, phsid, token):
     known = sent_cookie_values(cookies)
     method = scenario.get("method", "POST")
     if side == "php":
-        command = ["curl", "-s", "-D", "-",
+        command = ["curl", "-q", "--noproxy", "", "-s", "-D", "-",
                    "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
                    "-H", f"Cookie: {cookies}"]
         if method == "GET":

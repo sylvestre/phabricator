@@ -386,7 +386,8 @@ impl Builtin {
 }
 
 /// The projects the viewer is a member of and may see
-/// (`withMemberPHIDs()`), for the `projects` query.
+/// (`withMemberPHIDs()`: the materialized members, so milestones and the
+/// parents of subprojects too), for the `projects` query.
 pub(crate) async fn viewer_projects<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -396,9 +397,11 @@ pub(crate) async fn viewer_projects<S: WebState>(
     if viewer.is_anonymous() {
         return Ok(Vec::new());
     }
-    let projects =
-        phab_app_project::storage::load_member_projects(state.database(), &viewer.user.phid)
-            .await?;
+    let projects = phab_app_project::storage::load_materialized_member_projects(
+        state.database(),
+        &viewer.user.phid,
+    )
+    .await?;
     let (projects, _) = phab_app_project::policy::visible_projects(
         state.database(),
         state.config(),

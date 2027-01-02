@@ -170,6 +170,99 @@ rust/scripts/parity-copy.sh destroy fab30
   copy) with `full` on the same copies; the shared stack, on disk, took 6
   to 14 hours with `full`.
 
+#### Ajax corpora at tags
+
+`scripts/ajax-all.sh` runs every corpus of `parity/ajax/` (53) with
+`ajax-compare.py` on a parity copy. Like `ajax-compare.py`, it stops unless
+the environment is a copy's (`PARITY_COPY` and the copy's proxy and
+containers). It prints same / left to PHP / DIFFERENT per corpus and
+viewer, then the totals. Outputs go in `<out>/<corpus>-<viewer>.txt`.
+`--only` and `--skip` take corpus names, comma-separated.
+
+- `private`: every corpus as alice and as admin (with their sessions
+  from `env.sh`), except `logged-out-6-anonymous`.
+- `public` (a copy after `seed-public-install.sh`): the visitors' corpora
+  (`logged-out-6-anonymous` with an anonymous session, the
+  `*-typeaheads` of diffusion-tail-5, search-tail-3 and search-tail-5,
+  and `search-tail-7-ajax`, with none).
+
+In the tag script:
+
+```sh
+# private copy, just before `seed-feed-tail-3.py` (hovercards and
+# shared-tail-2 name {@dave}, whom that seed renames):
+rust/scripts/ajax-all.sh private $out/ajax-early --only hovercards,shared-tail-2 > $out/ajax-all-early.txt 2>&1
+# private copy, last, after the last lists:
+name=tag-order-1-alice pc --viewer-pages tag-order-1 "$PARITY_ALICE_PHSID"
+name=tag-order-1-admin pc --viewer-pages tag-order-1 "$PARITY_ADMIN_PHSID"
+rust/scripts/ajax-all.sh private $out/ajax --skip hovercards,shared-tail-2 > $out/ajax-all.txt 2>&1
+# public copy, last:
+python3 rust/scripts/page-compare.py --style phabricator --viewer-pages tag-order-1-anonymous > $out/tag-order-1-anonymous.txt 2>&1
+rust/scripts/ajax-all.sh public $out/ajax > $out/ajax-all.txt 2>&1
+```
+
+Expected (fresh copies, the dump of 2026-12-16, the tag order,
+`wip/tag-order-1`): private early 34 / 2 / 0, private 6338 / 136 / 0,
+public 1045 / 18 / 0. alice and admin give the same counts unless noted.
+
+| Corpus | same / PHP / DIFFERENT |
+|---|---|
+| comparison-changesets | 749 / 0 / 0 |
+| commit-hovercards | 9 / 0 / 0 |
+| csrf-refresh | 2 / 0 / 0 |
+| dashboard-panels | 11 / 1 / 0 |
+| dashboard-query-panels | 164 / 0 / 0 |
+| diffusion-services | 8 / 4 / 0 |
+| diffusion-tail-5-typeaheads | 26 / 0 / 0 (visitor too) |
+| diffusion-typeaheads | 59 / 3 / 0 |
+| document-changesets | 20 / 0 / 0 |
+| editengine-dialogs | 34 / 0 / 0 |
+| editengine-dialogs-alice | 6 / 0 / 0 |
+| file-attach, file-detach | 10 / 1 / 0, 11 / 1 / 0 |
+| file-documents, file-notebooks | 6 / 0 / 0, 7 / 0 / 0 |
+| file-iconsets, file-lightbox, file-uploads | 4 / 2 / 0, 8 / 1 / 0, 3 / 1 / 0 |
+| harbormaster-show-older, harbormaster-tail-3 | 5 / 2 / 0, 7 / 6 / 0 |
+| hovercards (early) | 13 / 1 / 0 |
+| inline-changesets | 206 / 0 / 0 |
+| keyboard-shortcuts | 3 / 2 / 0 |
+| lint-changesets, notebook-changesets | 10 / 0 / 0 each |
+| logged-out-6-anonymous (visitor) | 930 / 17 / 0 |
+| long-timelines | 18 / 8 / 0 |
+| notifications | 3 / 0 / 0 |
+| people-browse | 11 / 3 / 0 |
+| policy-dialogs | 22 / 0 / 0 |
+| project-details | alice 2 / 3 / 0 (projects she can't see), admin 5 / 0 / 0 |
+| projects-tail-2 | 159 / 0 / 0 |
+| property-changesets, suggestion-changesets | 24 / 0 / 0, 20 / 0 / 0 |
+| relationship-dialogs, relationship-source | 6 / 0 / 0, 7 / 0 / 0 |
+| remarkup-previews | 72 / 8 / 0 |
+| review-helper | 4 / 2 / 0 |
+| search-tail-3-typeaheads | 58 / 0 / 0 (visitor too) |
+| search-tail-5-typeaheads | 21 / 0 / 0 (visitor too) |
+| search-tail-6-dialogs, search-tail-6-typeaheads | 10 / 1 / 0, 26 / 0 / 0 |
+| search-tail-7-ajax | 10 / 1 / 0 (visitor too) |
+| search-typeahead | 40 / 4 / 0 |
+| settings | 2 / 1 / 0 |
+| shared-tail-2 (early) | 4 / 0 / 0 |
+| show-older | alice 165 / 8 / 0, admin 164 / 9 / 0 |
+| system-services, transactions-tail-4 | 7 / 0 / 0, 6 / 0 / 0 |
+| transaction-dialogs | 39 / 3 / 0 |
+| typeaheads | 80 / 3 / 0 |
+| unified-changesets | 950 / 0 / 0 |
+| workflow-dialogs | 28 / 0 / 0 |
+
+Every "left to PHP" is a case its corpus names as left to PHP (the
+scenario's name says so), or a case not ported yet: long timelines'
+later pages, Harbormaster's log ranges, "commits" in previews, path
+completion without a working copy. The first run in the tag order
+found 3 differences, all Rust's, now fixed: the autoplan's name in the
+build plan typeahead; an archived project's color ("disabled") in the
+project typeaheads (13 results in 7 corpora, from
+`seed-projects-tail-6.py`); and milestones missing from the feed's "Tags"
+query in `dashboard-query-panels`, because `withMemberPHIDs()` reads
+materialized members. `hovercards` and `shared-tail-2` give "no user
+dave" after `seed-feed-tail-3.py`, hence their early run.
+
 ### 9. Web flows
 
 Pages in the Phabricator style ([`README.md`](README.md)) are PHP's HTML:
