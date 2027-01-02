@@ -35,6 +35,22 @@ class ColdMarkupListsTest(unittest.TestCase):
         self.assertEqual(session, page_compare.ANONYMOUS)
         self.assertIn("/D9116?id=9123", pages)
 
+class SystemTail5ListsTest(unittest.TestCase):
+    def test_the_users_list_takes_a_session(self):
+        session, pages = page_compare.phabricator_pages(["--viewer-pages", "system-tail-5", "s"])
+        self.assertEqual(session, "s")
+        self.assertIn("/search/query/advanced/?query=all", pages)
+        self.assertIn("/policy/explain/PHID-DIFF-hiddenparity00/view/", pages)
+
+    def test_the_visitors_list_needs_no_session(self):
+        session, pages = page_compare.phabricator_pages(
+            ["--viewer-pages", "system-tail-5-anonymous"])
+        self.assertEqual(session, page_compare.ANONYMOUS)
+        self.assertIn("/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/"
+                      "differential.default.view/", pages)
+        self.assertNotIn("/project/3/item/configure/", pages)
+
+
 class CopyDatabaseTest(unittest.TestCase):
     """page-compare changes the markup cache of a parity copy only."""
 

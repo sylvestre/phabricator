@@ -5,7 +5,9 @@
 //! Text outside ASCII is handled as PHP handles it, with one limit:
 //! `mb_convert_case()` and Rust may lower some characters differently
 //! (another Unicode version, conditional mappings), so text with a
-//! character beyond ASCII which has a lowercase form is [`Unsupported`].
+//! character beyond ASCII which has a lowercase form is [`Unsupported`],
+//! but for the uppercase letters of Latin-1 and Latin Extended-A, whose
+//! one-letter mappings haven't changed since Unicode 1.1 (`İ` aside).
 
 use crate::{php_sort, porter};
 
@@ -28,11 +30,32 @@ pub fn lowercase(text: &str) -> Result<String, Unsupported> {
         }
         let mut mapping = character.to_lowercase();
         if mapping.len() != 1 || mapping.next() != Some(character) {
-            return Err(Unsupported("text with uppercase characters beyond ASCII"));
+            lowered.push(
+                latin_lowercase(character)
+                    .ok_or(Unsupported("text with uppercase characters beyond ASCII"))?,
+            );
+            continue;
         }
         lowered.push(character);
     }
     Ok(lowered)
+}
+
+/// The lowercase letter of an uppercase letter of Latin-1 (`À` to `Þ`, but
+/// `×`) or Latin Extended-A (U+0100 to U+017F, but `İ`, which lowers to
+/// two characters), as every version of `mb_convert_case()` gives it:
+/// `None` for other characters.
+fn latin_lowercase(character: char) -> Option<char> {
+    let code = u32::from(character);
+    let latin = matches!(code, 0xc0..=0xde | 0x100..=0x17f) && code != 0xd7 && code != 0x130;
+    if !latin || !character.is_uppercase() {
+        return None;
+    }
+    let mut mapping = character.to_lowercase();
+    match (mapping.next(), mapping.next()) {
+        (Some(lower), None) if lower != character => Some(lower),
+        _ => None,
+    }
 }
 
 /// `\s` with PHP's `u` flag (PCRE2's `UTF` and `UCP`): Unicode white
@@ -358,9 +381,28 @@ mod tests {
 
     #[test]
     fn declines_case_folding_beyond_ascii() {
-        assert!(lowercase("ÉTÉ").is_err());
+        assert!(lowercase("ΣΑΣ").is_err());
+        assert!(lowercase("İ").is_err());
+        assert!(lowercase("Ǆ").is_err());
         assert_eq!(lowercase("été 🎉 東京").unwrap(), "été 🎉 東京");
         assert!(terms_corpus("a\u{180e}b").is_err());
+    }
+
+    /// `wip/system-tail-5`: the uppercase letters of Latin-1 and Latin
+    /// Extended-A, lowered as `mb_convert_case()` lowers them (PHP 8.4:
+    /// `ölmühle ÿ`).
+    #[test]
+    fn lowers_latin_letters() {
+        assert_eq!(lowercase("ÖLMÜHLE Ÿ").unwrap(), "ölmühle ÿ");
+        assert_eq!(lowercase("ÉTÉ ÆØÅ ÞÐ").unwrap(), "été æøå þð");
+        assert_eq!(lowercase("ŁÓDŹ ŒUVRE Ĳ Ŋ Ž").unwrap(), "łódź œuvre ĳ ŋ ž");
+        assert_eq!(lowercase("×").unwrap(), "×");
+        for code in (0xc0..=0xde).chain(0x100..=0x17f) {
+            let character = char::from_u32(code).unwrap();
+            if let Some(lower) = latin_lowercase(character) {
+                assert_eq!(lower.to_uppercase().collect::<String>(), character.to_string());
+            }
+        }
     }
 
     #[test]

@@ -1229,6 +1229,7 @@ async fn hidden_handle_phabricator<S: WebState>(
             "PhabricatorDifferentialApplication",
             "Differential Revision",
         ),
+        PhidType::DIFF => ("PhabricatorDifferentialApplication", "Differential Diff"),
         _ => ("PhabricatorProjectApplication", "Project"),
     };
     if !harbormaster::can_use(state, viewer, application).await? {
@@ -1236,10 +1237,16 @@ async fn hidden_handle_phabricator<S: WebState>(
             "handles of applications the viewer can't use",
         ));
     }
-    let handle = if matches!(phid.phid_type(), PhidType::REVISION | PhidType::PROJECT) {
-        // A revision or a project the viewer can't see: the handle
-        // `PhabricatorHandleQuery` filters ("Restricted <type>", no URI);
-        // one which doesn't exist is an "Unknown Object", PHP's.
+    let handle = if matches!(
+        phid.phid_type(),
+        PhidType::REVISION | PhidType::PROJECT | PhidType::DIFF
+    ) {
+        // A revision, a project or a diff without a revision the viewer
+        // can't see: the handle `PhabricatorHandleQuery` filters
+        // ("Restricted <type>", no URI); one which doesn't exist is an
+        // "Unknown Object", PHP's, as is a diff whose revision the viewer
+        // can't see (`willFilterPage()` drops it without a policy
+        // rejection).
         if !exists(state, phid).await? {
             return Err(PageError::Fallback("handles of objects which don't exist"));
         }
@@ -1308,15 +1315,24 @@ async fn hidden_handle_phabricator<S: WebState>(
     .await
 }
 
-/// Whether the revision or project `phid` exists, whoever may see it.
+/// Whether the revision, project or diff without a revision `phid`
+/// exists, whoever may see it.
 async fn exists<S: WebState>(state: &S, phid: &Phid) -> Result<bool, PageError> {
     let database = state.database();
-    let table = if phid.phid_type() == PhidType::REVISION {
-        database.table("differential", "differential_revision")
-    } else {
-        database.table("project", "project")
+    let sql = match phid.phid_type() {
+        PhidType::REVISION => format!(
+            "SELECT 1 FROM {} WHERE phid = ?",
+            database.table("differential", "differential_revision")
+        ),
+        PhidType::DIFF => format!(
+            "SELECT 1 FROM {} WHERE phid = ? AND (revisionID IS NULL OR revisionID = 0)",
+            database.table("differential", "differential_diff")
+        ),
+        _ => format!(
+            "SELECT 1 FROM {} WHERE phid = ?",
+            database.table("project", "project")
+        ),
     };
-    let sql = format!("SELECT 1 FROM {table} WHERE phid = ?");
     Ok(phab_db::sqlx::query(&sql)
         .bind(phid.as_str())
         .fetch_optional(database.pool())
@@ -1348,6 +1364,7 @@ pub(crate) async fn handle<S: WebState>(
                         | PhidType::REPOSITORY
                         | PhidType::REVISION
                         | PhidType::PROJECT
+                        | PhidType::DIFF
                 )
             {
                 return hidden_handle_phabricator(

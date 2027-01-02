@@ -89,7 +89,7 @@ pub async fn resolve(mut request: Request, next: Next) -> Response {
     let style = Style::from_headers(request.headers());
     let safe = matches!(*request.method(), Method::GET | Method::HEAD);
     request.extensions_mut().insert(style);
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
     if style == Style::Phabricator
         && response.extensions().get::<ModernPage>().is_some()
         && (safe
@@ -98,8 +98,25 @@ pub async fn resolve(mut request: Request, next: Next) -> Response {
     {
         return crate::fallback_response("a page without its Phabricator style");
     }
+    // A redirect Rust answers to a `GET` (an object name, a search box
+    // jump, a menu's configuration, a download) is PHP's answer in either
+    // style: marked as the pages are, so the parity scripts compare it
+    // (its `Location` and cookies) instead of taking it for PHP's.
+    if safe
+        && response.status().is_redirection()
+        && !response.headers().contains_key(STYLE_HEADER)
+        && !response.headers().contains_key(crate::FALLBACK_HEADER)
+    {
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static(STYLE_HEADER),
+            axum::http::HeaderValue::from_static("phabricator"),
+        );
+    }
     response
 }
+
+/// The header which marks Rust's answers in the Phabricator style.
+const STYLE_HEADER: &str = "x-phab-style";
 
 impl<S: Send + Sync> FromRequestParts<S> for Style {
     type Rejection = Infallible;

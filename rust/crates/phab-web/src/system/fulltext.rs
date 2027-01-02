@@ -1198,7 +1198,11 @@ pub(crate) async fn query<S: WebState>(
         if style != Style::Phabricator {
             return Err(PageError::Fallback("the fulltext search form"));
         }
-        return render_advanced(state.as_ref(), &viewer, &headers, raw.as_deref()).await;
+        // A key no saved query has is PHP's 404, which a logged-out
+        // visitor gets as users do (`wip/system-tail-5`).
+        return crate::error_pages::shown_to_visitors(
+            render_advanced(state.as_ref(), &viewer, &headers, raw.as_deref()).await,
+        );
     }
     // `wip/search-tail-6`: the "Saved Queries" page (`processEditRequest()`),
     // which Rust answered as a saved query no one has (a 404).
@@ -1218,15 +1222,17 @@ pub(crate) async fn query<S: WebState>(
     if style != Style::Phabricator {
         return render_modern(state.as_ref(), &viewer, (&key, raw.as_deref()), &uri).await;
     }
-    render(
-        state.as_ref(),
-        &viewer,
-        &headers,
-        uri.path(),
-        &key,
-        raw.as_deref(),
+    crate::error_pages::shown_to_visitors(
+        render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            &key,
+            raw.as_deref(),
+        )
+        .await,
     )
-    .await
 }
 
 /// `renderResultList()`: the results and the rendered "Searched For"
@@ -1304,16 +1310,7 @@ impl Results {
         let offset = offset(raw)?;
         Self::check(state, viewer).await?;
         let (saved, builtin) = match ENGINE.builtin(Some(key)) {
-            Some((builtin_key, title)) => {
-                let mut saved = SavedQuery::empty();
-                builtin_key.clone_into(&mut saved.key);
-                if builtin_key == "open" {
-                    saved
-                        .parameters
-                        .insert("statuses".to_owned(), serde_json::json!(["open"]));
-                }
-                (saved, Some(title))
-            }
+            Some((builtin_key, title)) => (builtin_saved(builtin_key), Some(title)),
             None => (
                 SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?,
                 None,
@@ -1569,12 +1566,25 @@ pub(crate) async fn from_request<S: WebState>(
     )
 }
 
+/// `buildSavedQueryFromBuiltin()`: the builtin query `key`'s parameters.
+fn builtin_saved(key: &str) -> SavedQuery {
+    let mut saved = SavedQuery::empty();
+    key.clone_into(&mut saved.key);
+    if key == "open" {
+        saved
+            .parameters
+            .insert("statuses".to_owned(), serde_json::json!(["open"]));
+    }
+    saved
+}
+
 /// `/search/query/advanced/`: the form alone (`$run_query` is false), of
 /// the saved query `?query=` names, or of the empty query, which PHP saves
-/// first (`buildSavedQueryFromRequest()` of an empty request). The
-/// advanced search of builtin and named queries, viewers with named or
-/// pinned queries (whose navigation lists them) and saved queries the
-/// results page leaves to PHP are PHP's.
+/// first (`buildSavedQueryFromRequest()` of an empty request); of a
+/// builtin query, the page of the named query with its form hidden. The
+/// advanced search of named queries, viewers with named or pinned queries
+/// (whose navigation lists them) and saved queries the results page leaves
+/// to PHP are PHP's.
 async fn render_advanced<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1597,9 +1607,28 @@ async fn render_advanced<S: WebState>(
     }
     let key = match edited {
         Some(key) if ENGINE.builtin(Some(&key)).is_some() => {
-            return Err(PageError::Fallback(
-                "the advanced search of a builtin query",
-            ));
+            // The builtin query as the viewer's named query, its form
+            // hidden behind "Edit Query" (`wip/system-tail-5`).
+            let builtin = ENGINE
+                .builtin(Some(&key))
+                .map_or(key.as_str(), |builtin| builtin.0);
+            let built = controls(&builtin_saved(builtin), builtin, false)?;
+            let builtin_controls = move |_: &str| built.clone();
+            return crate::diffusion::search::builtin_advanced(
+                state,
+                viewer,
+                (headers, "/search/query/advanced/"),
+                &ENGINE,
+                builtin,
+                crate::diffusion::search::Advanced {
+                    empty: serde_json::Map::new(),
+                    controls: Vec::new(),
+                    builtin_controls: Some(&builtin_controls),
+                    crumb_actions: Vec::new(),
+                    navigation: Vec::new(),
+                },
+            )
+            .await;
         }
         Some(key) => key,
         None => {

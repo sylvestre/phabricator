@@ -328,9 +328,9 @@ pub(crate) async fn explain<S: WebState>(
     );
     let described = describe(state, &viewer, std::slice::from_ref(&identifier)).await?;
     let policy = &described[&identifier];
-    if viewer.is_anonymous() && policy.is_custom {
-        return Err(PageError::Fallback("logged out"));
-    }
+    // A logged-out visitor sees a custom policy's rules as users do, the
+    // handles of its objects loaded with the visitor as viewer
+    // (`wip/system-tail-5`).
     if phabricator {
         return explain_phabricator(
             state,
@@ -892,9 +892,9 @@ async fn explain_object_with_rules<S: WebState>(
 /// view capability (`getExtendedPolicy()`, its handle as a tag, rendered
 /// as the section is built) and inherits its policies
 /// (`describeAutomaticCapability()`); a diff without a revision has its
-/// own policy and its author's rule. Diffs without a revision in a
-/// repository (whose tag would be the extended section) go to PHP, as do
-/// diffs the viewer can't see (PHP's policy exception).
+/// own policy and its author's rule, and in a repository the repository's
+/// view capability (its handle as a tag). Diffs the viewer can't see are
+/// PHP's policy exception ([`hidden_diff()`]).
 async fn explain_diff<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -908,40 +908,59 @@ async fn explain_diff<S: WebState>(
         return Err(PageError::NotFound);
     }
     let scope = Scope::new(state, viewer);
-    let diff =
-        phab_app_differential::diff_search::explained_diff(&scope.request(), &Phid::new(phid))
+    let request = scope.request();
+    let Some(diff) =
+        phab_app_differential::diff_search::explained_diff(&request, &Phid::new(phid))
             .await
             .map_err(harbormaster::method_error)?
             .ok_or(PageError::NotFound)?
-            .ok_or(PageError::Fallback(
-                "the policies of objects the viewer can't see",
-            ))?;
+    else {
+        return Err(hidden_diff(state, viewer, &request, phid).await?);
+    };
     if capability != "view" {
         return Err(PageError::NotFound);
     }
-    let (identifier, special) = match (&diff.revision, &diff.repository_phid) {
-        (Some(_), _) => (
+    let (identifier, special) = match &diff.revision {
+        Some(_) => (
             most_open_policy(state).to_owned(),
             "This diff is attached to a revision, and inherits its policies.",
         ),
-        (None, None) => (diff.view_policy.clone(), "The author of a diff can see it."),
-        (None, Some(_)) => {
-            return Err(PageError::Fallback(
-                "the policies of diffs in repositories without a revision",
-            ));
+        None => (diff.view_policy.clone(), "The author of a diff can see it."),
+    };
+    // `buildExtendedSection()`: the handle of the revision, or of the
+    // repository of a diff without one, as a tag (`renderTag()`: its full
+    // name, the type's icon, blue whatever its status: the viewer, who
+    // sees the diff, sees it).
+    let target = match (&diff.revision, &diff.repository_phid) {
+        (Some(revision), _) => Some((
+            format!("D{}: {}", revision.id, revision.title),
+            "fa-cog",
+            format!("/D{}", revision.id),
+        )),
+        (None, Some(repository)) => {
+            let repository = Phid::new(repository.as_str());
+            let handles =
+                harbormaster::load_handles(state, &scope, std::slice::from_ref(&repository))
+                    .await?;
+            let handle = handles.get(&repository).ok_or(PageError::Fallback(
+                "the policies of diffs in repositories the viewer can't see",
+            ))?;
+            let uri = handle.uri.clone().ok_or(PageError::Fallback(
+                "the policies of diffs in repositories the viewer can't see",
+            ))?;
+            Some((handle.full_name.clone(), "fa-code", uri))
         }
+        (None, None) => None,
     };
     let described = describe(state, viewer, std::slice::from_ref(&identifier)).await?;
     let policy = &described[&identifier];
     let mut resources = answer.resources(state, viewer).await?;
-    // `buildExtendedSection()`: the revision's tag (`renderTag()`: its
-    // full name, the type's icon, blue whatever its status).
-    let extended = diff.revision.as_ref().map(|revision| {
+    let extended = target.map(|(name, icon, href)| {
         let tag = Tag {
-            name: format!("D{}: {}", revision.id, revision.title),
-            icon: Some("fa-cog".to_owned()),
+            name,
+            icon: Some(icon.to_owned()),
             color: Some("blue".to_owned()),
-            href: Some(format!("/D{}", revision.id)),
+            href: Some(href),
             ..Tag::default()
         }
         .render(&mut resources);
@@ -990,6 +1009,47 @@ async fn explain_diff<S: WebState>(
         ..Dialog::default()
     };
     answer.dialog(state, viewer, resources, &dialog).await
+}
+
+/// The error of `executeOne()` for a diff the viewer can't see: the policy
+/// exception of a diff without a revision (titled after its restricted
+/// handle, explaining the policy which refused the viewer: its own, or
+/// its repository's extended one, with the diff's special rule), a
+/// logged-out visitor's login page, or a 404 for a diff whose revision
+/// the viewer can't see (`willFilterPage()` drops it).
+async fn hidden_diff<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &phab_conduit::ApiRequest<'_>,
+    phid: &str,
+) -> Result<PageError, PageError> {
+    use phab_app_differential::diff_search::{self, DiffLookup};
+    let Some(id) = diff_search::id_of(request, &Phid::new(phid))
+        .await
+        .map_err(harbormaster::method_error)?
+    else {
+        return Ok(PageError::NotFound);
+    };
+    match diff_search::lookup(request, id)
+        .await
+        .map_err(harbormaster::method_error)?
+    {
+        DiffLookup::NotFound => Ok(PageError::NotFound),
+        DiffLookup::Denied { .. } if viewer.is_anonymous() => {
+            hidden_object_refusal(state, viewer).await
+        }
+        DiffLookup::Denied { policy } => Ok(crate::error_pages::view_rejection(
+            state,
+            "Differential Diff",
+            &policy,
+            &["The author of a diff can see it."],
+            controller(),
+        )
+        .await),
+        DiffLookup::Visible(_) => Ok(PageError::Fallback(
+            "the policies of objects the viewer can't see",
+        )),
+    }
 }
 
 /// `PhabricatorPolicyExplainController` for a file

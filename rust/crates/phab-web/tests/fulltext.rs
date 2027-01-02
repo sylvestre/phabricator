@@ -386,10 +386,17 @@ async fn other_requests_go_to_php(test_db: &TestDatabase) {
     let form = page(test_db, "/search/query/advanced/?query=err000000001", ALICE).await;
     assert!(form.contains(r#"name="query" value="what:ever""#), "{form}");
     assert!(!form.contains("Query Errors"), "{form}");
-    // The advanced search of a builtin query.
-    assert_eq!(
-        fallback_reason(test_db, "/search/query/advanced/?query=all", ALICE).await,
-        "the advanced search of a builtin query"
+    // The advanced search of a builtin query: the named query's page,
+    // its form hidden behind "Edit Query" (`wip/system-tail-5`).
+    let all = page(test_db, "/search/query/advanced/?query=all", ALICE).await;
+    assert!(all.contains("<title>Query: All Documents</title>"), "{all}");
+    assert!(all.contains("Edit Query"), "{all}");
+    assert!(!all.contains("Save Query"), "{all}");
+    let open = page(test_db, "/search/query/advanced/?query=open", ALICE).await;
+    assert!(open.contains("<title>Query: Open Documents</title>"), "{open}");
+    assert!(
+        open.contains(r#"value="open" checked="checked""#),
+        "{open}"
     );
     let response = get(test_db, "/search/query/missing00001/", ALICE).await;
     assert_ne!(response.status(), StatusCode::OK);

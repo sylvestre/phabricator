@@ -98,6 +98,12 @@ pub(crate) async fn robots<S: WebState>(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/plain; charset=utf-8"),
     );
+    // PHP's answer, marked as the pages are so the parity scripts compare
+    // it (`wip/system-tail-5`).
+    response_headers.insert(
+        header::HeaderName::from_static("x-phab-style"),
+        HeaderValue::from_static("phabricator"),
+    );
     php_headers::cache_headers(
         response_headers,
         &Options {

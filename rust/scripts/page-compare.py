@@ -2989,6 +2989,41 @@ SYSTEM_TAIL_4_VISITOR_PAGES = [
         "harbormaster.build", "harbormaster.buildable", "harbormaster.buildplan",
         "harbormaster.step", "portal", "project", "user"]] + [
     "/S1", "/S2", "/S999", "/daemon/bulk/query/authored/"]
+# `wip/system-tail-5`: the help of classes PHP doesn't know and of the
+# custom field proxy (PHP's 404s) and of the test datasource (PHP's
+# unhandled warning), the advanced search of the builtin fulltext queries,
+# a saved query no one has (a 404, whether or not a search box post saved
+# another key before), the handles and policy dialogs of diffs without a
+# revision the viewer can't see ("Restricted Differential Diff", the
+# policy exception) and of a diff in a repository (the repository as the
+# extended policy), searches with uppercase Latin letters, and the
+# redirects and robots.txt Rust answers (now marked as its pages are:
+# object names, search box jumps, a menu's configuration, the favicon), as
+# alice and admin. Nothing here writes but the searches' saved queries
+# (PHP's page first: both sides find the row); no seed.
+SYSTEM_TAIL_5_PAGES = [
+    f"/typeahead/help/{source}/" for source in (
+        "NoSuchDatasource", "ManiphestTaskPriorityDatasource",
+        "PhabricatorCustomFieldApplicationSearchDatasource",
+        "PhabricatorTypeaheadTestNumbersDatasource")] + [
+    "/search/query/advanced/?query=all", "/search/query/advanced/?query=open",
+    "/search/query/zzzzzzzzzzzz/", "/search/query/advanced/?query=zzzzzzzzzzzz"] + [
+    f"/search/handle/PHID-DIFF-{diff}/" for diff in SYSTEM_TAIL_3_DIFFS[4:]] + [
+    f"/policy/explain/PHID-DIFF-{diff}/view/" for diff in SYSTEM_TAIL_3_DIFFS[4:]] + [
+    "/search/?query=%C3%96lm%C3%BChle", "/search/?query=%C3%89T%C3%89%20%C5%81%C3%B3d%C5%BA",
+    "/object/F1/", "/object/@alice/", "/object/D1/", "/object/R2/", "/search/?query=F1",
+    "/search/?query=u%20alice", "/project/3/item/configure/",
+    "/home/menu/builtin/home.dashboard/", "/favicon.ico", "/robots.txt"]
+# The same for a logged-out visitor of a public install (the diffs are
+# hidden from them: the login page of their policy dialogs), with the
+# policy dialogs of applications whose policy is a custom one (its rules,
+# as users see them).
+SYSTEM_TAIL_5_VISITOR_PAGES = [
+    page for page in SYSTEM_TAIL_5_PAGES
+    if page not in ("/project/3/item/configure/", "/home/menu/builtin/home.dashboard/")] + [
+    "/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/differential.default.view/",
+    "/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/view/"]
+
 # `wip/logged-out-6`: what logged-out visitors of a public install load
 # besides the pages of the earlier lists, after `seed-public-install.sh`:
 # Diffusion's pages at a commit (their login link's `next` with an escaped
@@ -3470,6 +3505,10 @@ VIEWER_PAGES = {
     "system-tail-4": SYSTEM_TAIL_4_PAGES,
     # The pages of `wip/system-tail-4` for a logged-out visitor.
     "system-tail-4-anonymous": SYSTEM_TAIL_4_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/system-tail-5`, as alice and admin.
+    "system-tail-5": SYSTEM_TAIL_5_PAGES,
+    # The pages of `wip/system-tail-5` for a logged-out visitor.
+    "system-tail-5-anonymous": SYSTEM_TAIL_5_VISITOR_PAGES,
     # The pages of `wip/logged-out-6` for a logged-out visitor.
     "logged-out-6-anonymous": LOGGED_OUT_6_VISITOR_PAGES,
     # The pages of `wip/logged-out-7` for a logged-out visitor.
@@ -3864,6 +3903,7 @@ def listed_pages(args):
                                                       ["system-tail-2-anonymous"],
                                                       ["system-tail-3-anonymous"],
                                                       ["system-tail-4-anonymous"],
+                                                      ["system-tail-5-anonymous"],
                                                       ["logged-out-6-anonymous"],
                                                       ["logged-out-7-anonymous"],
                                                       ["logged-out-8-anonymous"],

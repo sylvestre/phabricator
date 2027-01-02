@@ -2,10 +2,9 @@
 //! the functions a typeahead control accepts, as PHP's remarkup document,
 //! for every datasource of `catalog/typeahead.json` (PHP's own and
 //! composite datasources' functions, filtered by the view policies of the
-//! components' applications as `getUsableDatasources()` does). Classes the
-//! catalog doesn't have (PHP answers those it doesn't know with a 404),
-//! custom field proxies, the test datasource and datasource parameters go
-//! to PHP.
+//! components' applications as `getUsableDatasources()` does). Classes PHP
+//! doesn't know and custom field proxies without parameters are PHP's 404;
+//! the test datasource and datasource parameters go to PHP.
 //!
 //! In the Phabricator style, the document is a `PHUIRemarkupView` in a
 //! `PHUIDocumentView`, rendered as PHP's markup cache holds the one-off,
@@ -78,14 +77,43 @@ fn datasource(class: &str) -> Option<&'static Datasource> {
     catalog().iter().find(|source| source.class == class)
 }
 
+/// The custom field proxy datasource, whose application PHP can't name
+/// without parameters.
+const CUSTOM_FIELD_PROXY: &str = "PhabricatorCustomFieldApplicationSearchDatasource";
+
 /// Whether PHP has a datasource named `class` (`PhutilClassMapQuery`'s
 /// map): the catalog's, and the two its script leaves out.
 pub(crate) fn is_php_datasource(class: &str) -> bool {
     matches!(
         class,
-        "PhabricatorCustomFieldApplicationSearchDatasource"
-            | "PhabricatorTypeaheadTestNumbersDatasource"
+        CUSTOM_FIELD_PROXY | TEST_DATASOURCE
     ) || datasource(class).is_some()
+}
+
+/// The test datasource, whose functions have no description.
+const TEST_DATASOURCE: &str = "PhabricatorTypeaheadTestNumbersDatasource";
+
+/// The help of the test datasource: People's (a 404 for viewers who can't
+/// see it), whose functions have no description, which the controller
+/// reads when it writes the document: PHP's warning, raised as a
+/// `RuntimeException` (`PhutilErrorHandler`), the controller's unhandled
+/// exception page.
+async fn test_datasource<S: WebState>(state: &S, viewer: &WebUser) -> Result<Response, PageError> {
+    let people = "PhabricatorPeopleApplication";
+    if !viewer
+        .can_view_applications(state, &[people])
+        .await?
+        .first()
+        .copied()
+        .unwrap_or(false)
+    {
+        return Err(PageError::NotFound);
+    }
+    Err(crate::error_pages::Unhandled::raised(
+        "RuntimeException",
+        "Undefined array key \"description\"",
+        crate::error_pages::Controller::new(&TYPEAHEAD, ""),
+    ))
 }
 
 /// The applications whose view policy decides which functions `source`
@@ -209,7 +237,8 @@ fn document(functions: &[&Function]) -> String {
     content.join("\n\n")
 }
 
-/// `GET /typeahead/help/<class>/`.
+/// `GET /typeahead/help/<class>/`. Its 404 is the same page for
+/// logged-out visitors as for users.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
@@ -218,20 +247,39 @@ pub(crate) async fn show<S: WebState>(
     RawQuery(query): RawQuery,
     (uri, headers): (Uri, HeaderMap),
 ) -> Result<Response, PageError> {
+    crate::error_pages::shown_to_visitors(
+        show_request(state.as_ref(), &viewer, style, &class, query, (&uri, &headers)).await,
+    )
+}
+
+async fn show_request<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    style: Style,
+    class: &str,
+    query: Option<String>,
+    (uri, headers): (&Uri, &HeaderMap),
+) -> Result<Response, PageError> {
     // A logged-out visitor: the Phabricator style only.
     if style != Style::Phabricator {
         viewer.require_logged_in()?;
     }
-    let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     let has_parameters = form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
         .any(|(key, value)| key == "parameters" && !value.is_empty());
     if has_parameters || super::is_workflow(query.as_deref()) {
         return Err(PageError::Fallback("datasource parameters"));
     }
-    // Classes PHP doesn't know (its 404), custom field proxies (whose
-    // application needs parameters) and the test datasource stay PHP's.
-    let source = datasource(&class).ok_or(PageError::Fallback("a datasource not ported"))?;
+    // A class PHP's class map doesn't have, and a custom field proxy
+    // without parameters (`getDatasourceApplicationClass()` throws): PHP's
+    // 404.
+    if !is_php_datasource(class) || class == CUSTOM_FIELD_PROXY {
+        return Err(PageError::NotFound);
+    }
+    if class == TEST_DATASOURCE {
+        return test_datasource(state, viewer).await;
+    }
+    let source = datasource(class).ok_or(PageError::Fallback("a datasource not ported"))?;
     let mut applications: Vec<&str> = source.application.as_deref().into_iter().collect();
     component_applications(source, &mut applications)
         .ok_or(PageError::Fallback("a datasource not ported"))?;
@@ -256,13 +304,13 @@ pub(crate) async fn show<S: WebState>(
         if let Some(reason) = page::unsupported_request(query.as_deref()) {
             return Err(PageError::Fallback(reason));
         }
-        return phabricator(state, &viewer, &headers, &document(&functions)).await;
+        return phabricator(state, viewer, headers, &document(&functions)).await;
     }
-    let html = super::remarkup_html(state, &viewer, &document(&functions)).await?;
+    let html = super::remarkup_html(state, viewer, &document(&functions)).await?;
     Ok(PageBuilder::new("Typeahead Function Help")
         .icon("fa-book")
         .section(Section::untitled(Body::Html(html)))
-        .build(state, &viewer, &uri)
+        .build(state, viewer, uri)
         .into_response())
 }
 

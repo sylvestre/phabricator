@@ -919,6 +919,7 @@ async fn robots_favicon_and_typeahead_help(test_db: &TestDatabase) {
     )
     .await;
     assert_eq!(robots.status(), StatusCode::OK);
+    assert_eq!(robots.headers()["x-phab-style"], "phabricator");
     assert_eq!(
         robots.headers()[header::CACHE_CONTROL],
         "max-age=7200, public"
@@ -975,20 +976,48 @@ async fn robots_favicon_and_typeahead_help(test_db: &TestDatabase) {
     let viewerprojects = help.find("<strong>viewerprojects()</strong>").expect(&help);
     assert!(any < viewerprojects, "{help}");
     assert!(help.contains("Not Tagged With Any Projects"), "{help}");
-    // Classes PHP doesn't know, custom field proxies and the test
-    // datasource stay PHP's.
+    // Classes PHP doesn't know and custom field proxies without
+    // parameters are PHP's 404, the test datasource PHP's unhandled
+    // warning (`wip/system-tail-5`).
     for class in [
         "ManiphestTaskPriorityDatasource",
-        "PhabricatorTypeaheadTestNumbersDatasource",
+        "NoSuchDatasource",
         "PhabricatorCustomFieldApplicationSearchDatasource",
     ] {
         let response = get(test_db, &format!("/typeahead/help/{class}/"), ALICE).await;
-        assert_eq!(
-            fallback_reason(&response),
-            "a datasource not ported",
-            "{class}"
-        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{class}");
+        assert!(response.headers().get(FALLBACK_HEADER).is_none(), "{class}");
     }
+    let response = get(
+        test_db,
+        "/typeahead/help/PhabricatorTypeaheadTestNumbersDatasource/",
+        ALICE,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(response.headers().get(FALLBACK_HEADER).is_none());
+    let warning = String::from_utf8(
+        body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        warning.contains(
+            "<div class=\"exception-message\">Undefined array key &quot;description&quot;</div>"
+        ),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("Unhandled Exception (&quot;RuntimeException&quot;)"),
+        "{warning}"
+    );
+    // A redirect Rust answers to a `GET` is marked as its pages are
+    // (`wip/system-tail-5`), so the parity scripts compare it.
+    let response = get(test_db, "/object/@alice/", ALICE).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
     let response = get(
         test_db,
         "/typeahead/help/PhabricatorPeopleDatasource/?parameters=%7B%7D",
