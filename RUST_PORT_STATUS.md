@@ -10842,4 +10842,11 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 8").
   diffusion-tail-8-anonymous 4 / 0 / 0: the tag's numbers. nginx routing 581 ok / 0 other;
   `test_page_compare.py` OK (50 tests); `cargo +nightly fmt --check` and clippy `--workspace
   --all-targets -D warnings` clean; workspace tests with MySQL (13319) 2420 passed, 0 failed (210 binaries).
+- **Review** (read-only, another agent; no high or medium, three low, fixed in eb068ff990):
+  transactions and comments whose view policy is "users" now go to PHP for logged-out visitors
+  (commit and revision timelines, the cursor check, Herald transcripts' titles; PHP's filter
+  hides them); the seed stops unless `PARITY_COPY` names a copy whose port file matches the
+  proxy; visitor and hidden-project guards in the commit page test. Tests fail on the old
+  code (the commit page's and `test_page_compare.py`'s; the revision test is a guard, revisions
+  already went to PHP for visitors by another check).
 - **Parity-all**: PARITY_ALL.

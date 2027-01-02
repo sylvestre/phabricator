@@ -2499,6 +2499,14 @@ Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, c
 
 Pas de question ouverte.
 
+### Relecture indépendante de `wip/diffusion-tail-8` (2027-01-02) et corrections
+
+Relecture en lecture seule de a3975f50e3..5f18dd656d par un agent distinct de celui qui a écrit la branche : la politique du dépôt, le rendu « Restricted Project », les jetons du formulaire de commentaire, les mentions et le CSRF tiennent. Trois points faibles, corrigés dans eb068ff990 :
+
+1. **Faible, politique « users » pour les visiteurs** : le chargeur de transactions (`load_transactions()` de `timeline.rs`, désormais aussi celui des commits) acceptait la politique de vue `users` pour tout lecteur ; sur une installation publique, un visiteur déconnecté aurait vu une transaction ou un commentaire `users` que PHP lui cache (seulement des lignes faites à la main ou anciennes). **Corrigé** : `visible_policy()` n'accepte `users` que pour un lecteur connecté, sinon la page va à PHP (« transactions with custom policies », « comments with custom policies ») ; de même pour le contrôle du curseur et pour `load_titles()`/`load_project_titles()` (transcriptions Herald). Tests : `commit_timelines_render` (dépôt public, commentaire puis transaction `users` → repli ; 200 avant la correction) et `visitors_leave_users_only_transactions_to_php` (révision ; elle allait déjà à PHP par un autre chemin, « logged out », le test la garde).
+2. **Faible, script d'amorçage** : `seed-diffusion-tail-8.py` faisait confiance à `PHAB_COMPARE_PROXY` et aux jetons, peut-être valides aussi sur la pile partagée. **Corrigé** : il exige `PARITY_COPY` (`fabNN`) et que le proxy soit `http://127.0.0.1:<port>` avec le port de `/tmp/parity-<copie>/port`, sinon il s'arrête avant toute requête. Tests : `test_page_compare.py` (`SeedDiffusionTail8Test`, échoue sur l'ancien script).
+3. **Faible, lacunes de tests** (gardes de régression) : la page du visiteur ne contient ni « Gamma » ni `/tag/` ni jeton `PhabricatorProjectDatasource`, et le titre lit « added a project: » suivi de la poignée verrouillée ; un projet invisible d'alice parmi les étiquettes du commit → repli « handles Rust can't render », son nom n'est jamais rendu. (Le PHID du projet figure dans les métadonnées de survol, comme chez PHP.)
+
 ## Ajouts du 1er janvier 2027, Diffusion, septième passe (`wip/diffusion-tail-7`)
 
 Fichiers : `rust/crates/phab-web/src/diffusion/commit_page.rs`, `file_page.rs`, `sync_log.rs` (nouveau), `create.rs` (nouveau), `picture.rs`, `repository_form.rs`, `mod.rs`, `rust/crates/apps/diffusion/src/git.rs` (constante `COMMAND_FAILS`), `rust/crates/phab-web/src/phui/layout.rs` et `project_picture.rs` (partagés, changements minimes : un titre de `PHUIInfoView` déjà en HTML, des éléments rendus `pub(crate)`), `rust/crates/phab-db/src/schema.rs` (contrat de `repository_syncevent`).
