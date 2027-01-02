@@ -295,7 +295,8 @@ async fn visible_files<S: WebState>(
     {
         return Ok(Vec::new());
     }
-    crate::files::visible_all_with_logs(state, scope, files).await
+    // Handles load files with `PhabricatorObjectQuery`.
+    crate::files::visible_objects_with_logs(state, scope, files).await
 }
 
 pub(crate) async fn load_handles<S: WebState>(

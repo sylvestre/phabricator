@@ -466,6 +466,26 @@ pub(crate) async fn visible_all_with_logs<S: WebState>(
     scope: &Scope,
     candidates: Vec<File>,
 ) -> Result<Vec<File>, PageError> {
+    visible_with_logs_as(state, scope, candidates, false).await
+}
+
+/// [`visible_all_with_logs()`] as `PhabricatorObjectQuery` loads files
+/// (handles): `candidates` are in flight while their originals load.
+pub(crate) async fn visible_objects_with_logs<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    candidates: Vec<File>,
+) -> Result<Vec<File>, PageError> {
+    visible_with_logs_as(state, scope, candidates, true).await
+}
+
+/// [`visible_all_with_logs()`], as an object query when `as_objects`.
+async fn visible_with_logs_as<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    candidates: Vec<File>,
+    as_objects: bool,
+) -> Result<Vec<File>, PageError> {
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
@@ -487,9 +507,12 @@ pub(crate) async fn visible_all_with_logs<S: WebState>(
             .map(|log| log.phid)
             .collect(),
     };
-    files::search::visible_files_with(&request, candidates, &others)
-        .await
-        .map_err(method_error)
+    if as_objects {
+        files::search::visible_objects_with(&request, candidates, &others).await
+    } else {
+        files::search::visible_files_with(&request, candidates, &others).await
+    }
+    .map_err(method_error)
 }
 
 /// The policy exception of a file the viewer can't see, as the file

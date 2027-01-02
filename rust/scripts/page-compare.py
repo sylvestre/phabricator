@@ -1872,17 +1872,22 @@ FILES_TAIL_4_PAGES = FILES_TAIL_4_COMMON_PAGES + [
 FILES_TAIL_4_VISITOR_PAGES = FILES_TAIL_4_COMMON_PAGES
 # `wip/files-tail-5`, after `seed-files-tail-5.py`: thumbnails of
 # thumbnails (the preview of the favicon F53, its own thumbnails,
-# thumbnails of a file alice can't see), their
-# pages, transforms and the redirects of the transforms made, and the file
-# list whose newest files they are, and searches whose pager writes their
-# parameters again. As alice and admin (for alice, F9506's original is
-# hidden: the policy exception).
+# thumbnails of a file alice can't see, two files each the thumbnail of the
+# other), their pages, transforms and the redirects of the transforms
+# made, and the file list whose newest files they are, and searches whose
+# pager writes their parameters again. As alice and admin (for alice,
+# F9506's original is hidden: the policy exception). PHP loads originals
+# with an object query which doesn't load the PHIDs in flight again: the
+# list hides F9501 (its original F53 and F53's are on the same page), the
+# transforms pages' handles hide the thumbnails whose original's own
+# original is among them, the loop hides F9507 and F9508.
 FILES_TAIL_5_COMMON_PAGES = [
-    "/F9501", "/F9502", "/F9503", "/F9505", "/F9506",
+    "/F9501", "/F9502", "/F9503", "/F9505", "/F9506", "/F9507", "/F9508",
     "/file/info/PHID-FILE-paritytail5000009501/",
     "/file/info/PHID-FILE-paritytail5000009502/",
     "/file/info/PHID-FILE-paritytail5000009503/",
-    "/file/transforms/9501/", "/file/transforms/9502/",
+    "/file/info/PHID-FILE-paritytail5000009507/",
+    "/file/transforms/53/", "/file/transforms/9501/", "/file/transforms/9502/",
     "/file/xform/preview/PHID-FILE-4namtmkuazl6ee44a4ws/ujylftwqntenhqjwru4c/",
     "/file/xform/thumbgrid/PHID-FILE-paritytail5000009501/paritykey500009501xx/",
     "/file/xform/profile/PHID-FILE-paritytail5000009501/paritykey500009501xx/",

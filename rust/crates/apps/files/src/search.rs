@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use phab_app_differential::{repository, storage};
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
@@ -407,7 +407,41 @@ pub async fn visible_files_with(
     candidates: Vec<File>,
     others: &OtherObjects,
 ) -> Result<Vec<File>, MethodError> {
-    visible_files_at(request, candidates, others, 0).await
+    let workspace = Workspace::default();
+    visible_files_at(request, candidates, others, &HashSet::new(), &workspace, 0).await
+}
+
+/// [`visible_files_with()`] as `PhabricatorObjectQuery` loads files, for
+/// handles: the PHIDs it asks are "in flight" while `PhabricatorFileQuery`
+/// loads them, so the thumbnails whose chain of originals comes back to one
+/// of them are rejected (the original isn't loaded again).
+pub async fn visible_objects_with(
+    request: &ApiRequest<'_>,
+    candidates: Vec<File>,
+    others: &OtherObjects,
+) -> Result<Vec<File>, MethodError> {
+    let in_flight: HashSet<Phid> = candidates.iter().map(|file| file.phid.clone()).collect();
+    let workspace = Workspace::default();
+    visible_files_at(request, candidates, others, &in_flight, &workspace, 0).await
+}
+
+/// The files `PhabricatorObjectQuery` put in the query workspace of one
+/// `PhabricatorFileQuery` (the originals of thumbnails its pages loaded and
+/// the viewer sees): a later page's thumbnails find them there, whatever is
+/// in flight.
+#[derive(Default)]
+pub struct Workspace(Mutex<HashSet<Phid>>);
+
+impl Workspace {
+    fn contains(&self, phid: &Phid) -> bool {
+        self.0.lock().is_ok_and(|loaded| loaded.contains(phid))
+    }
+
+    fn extend(&self, phids: impl IntoIterator<Item = Phid>) {
+        if let Ok(mut loaded) = self.0.lock() {
+            loaded.extend(phids);
+        }
+    }
 }
 
 /// [`visible_files_with()`] for thumbnails `depth` transforms below the
@@ -416,35 +450,57 @@ pub async fn visible_files_with(
 /// the original of a thumbnail which is itself a thumbnail (the previews
 /// of the favicons PHP composes, thumbnails of thumbnails the file list
 /// shows) is visible only when its own original is, and so on; an
-/// original the viewer can't see rejects its thumbnails.
+/// original the viewer can't see rejects its thumbnails. An original
+/// already in the workspace is visible; one `in_flight` (asked by an
+/// object query above, the originals of the same page among them) isn't
+/// loaded again, so its thumbnails are rejected.
 fn visible_files_at<'a>(
     request: &'a ApiRequest<'a>,
     candidates: Vec<File>,
     others: &'a OtherObjects,
+    in_flight: &'a HashSet<Phid>,
+    workspace: &'a Workspace,
     depth: usize,
 ) -> Pin<Box<dyn Future<Output = Result<Vec<File>, MethodError>> + Send + 'a>> {
     Box::pin(async move {
         let database = &request.context.database;
         let originals = crate::originals(database, &candidates).await?;
-        let original_phids: Vec<Phid> = originals
-            .values()
-            .filter(|phid| phid.phid_type() != PhidType::VOID)
-            .cloned()
+        let mut visible_originals = HashSet::new();
+        let mut to_load: Vec<Phid> = Vec::new();
+        for phid in originals.values() {
+            if phid.phid_type() == PhidType::VOID || to_load.contains(phid) {
+                continue;
+            }
+            if workspace.contains(phid) {
+                visible_originals.insert(phid.clone());
+            } else if !in_flight.contains(phid) {
+                to_load.push(phid.clone());
+            }
+        }
+        let original_files = crate::load_by_phids(database, &to_load).await?;
+        if !original_files.is_empty() {
+            if depth >= THUMBNAIL_DEPTH {
+                return Err(MethodError::Unsupported(
+                    "thumbnails of thumbnails, too deep",
+                ));
+            }
+            let mut deeper = in_flight.clone();
+            deeper.extend(to_load);
+            let loaded: Vec<Phid> = visible_files_at(
+                request,
+                original_files,
+                others,
+                &deeper,
+                workspace,
+                depth + 1,
+            )
+            .await?
+            .into_iter()
+            .map(|file| file.phid)
             .collect();
-        let original_files = crate::load_by_phids(database, &original_phids).await?;
-        let visible_originals: HashSet<Phid> = if original_files.is_empty() {
-            HashSet::new()
-        } else if depth >= THUMBNAIL_DEPTH {
-            return Err(MethodError::Unsupported(
-                "thumbnails of thumbnails, too deep",
-            ));
-        } else {
-            visible_files_at(request, original_files, others, depth + 1)
-                .await?
-                .into_iter()
-                .map(|file| file.phid)
-                .collect()
-        };
+            workspace.extend(loaded.iter().cloned());
+            visible_originals.extend(loaded);
+        }
         visible_with_originals(request, candidates, others, &originals, &visible_originals).await
     })
 }
@@ -527,6 +583,7 @@ struct Files<'a> {
     request: &'a ApiRequest<'a>,
     filters: Filters,
     order: IdOrder,
+    workspace: Workspace,
 }
 
 impl PolicyAwareQuery for Files<'_> {
@@ -587,6 +644,21 @@ impl PolicyAwareQuery for Files<'_> {
     }
 
     async fn filter(&self, rows: Vec<File>) -> Result<Vec<File>, MethodError> {
+        let others = OtherObjects::default();
+        visible_files_at(
+            self.request,
+            rows,
+            &others,
+            &HashSet::new(),
+            &self.workspace,
+            0,
+        )
+        .await
+    }
+
+    /// The cursor's file, with a workspace of its own (PHP's cursor query
+    /// is another `PhabricatorFileQuery`).
+    async fn filter_cursor(&self, rows: Vec<File>) -> Result<Vec<File>, MethodError> {
         visible_files(self.request, rows).await
     }
 }
@@ -701,6 +773,7 @@ impl Method for FileSearch {
                 request,
                 filters,
                 order,
+                workspace: Workspace::default(),
             };
             let (start, direction) = paging.start();
             let found = pager::execute(&query, start, direction, paging.size.value + 1).await?;

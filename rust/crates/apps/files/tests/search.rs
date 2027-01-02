@@ -163,13 +163,14 @@ async fn shows_what_the_viewer_can_see() {
 
 /// Thumbnails of thumbnails (`wip/files-tail-5`): PHP loads a thumbnail's
 /// original with `PhabricatorFileQuery` again, so the original's own
-/// original decides, down the chain; a chain that loops goes to PHP.
+/// original decides, down the chain, unless it is in flight (asked by the
+/// object query above), which also ends a chain that loops.
 #[tokio::test]
 async fn thumbnails_of_thumbnails_follow_their_chain() {
     let Some((test_db, context)) = setup().await else {
         return;
     };
-    for id in [7, 8, 9, 10, 11] {
+    for id in [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] {
         test_db
             .execute(&format!(
                 "INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, \
@@ -183,7 +184,8 @@ async fn thumbnails_of_thumbnails_follow_their_chain() {
             .await;
     }
     // 7: a thumbnail of 4 (itself a thumbnail of 2, which Bob sees); 8: of
-    // 3 (hidden), 9: of 8; 10 and 11: of each other.
+    // 3 (hidden), 9: of 8; 10 and 11: of each other; 12 to 17: a chain
+    // deeper than Rust follows.
     test_db
         .execute(
             "INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
@@ -192,7 +194,12 @@ async fn thumbnails_of_thumbnails_follow_their_chain() {
              ('PHID-FILE-3', 'preview', 'PHID-FILE-8', 1, 1), \
              ('PHID-FILE-8', 'thumbgrid', 'PHID-FILE-9', 1, 1), \
              ('PHID-FILE-11', 'preview', 'PHID-FILE-10', 1, 1), \
-             ('PHID-FILE-10', 'preview', 'PHID-FILE-11', 1, 1)",
+             ('PHID-FILE-10', 'preview', 'PHID-FILE-11', 1, 1), \
+             ('PHID-FILE-13', 'preview', 'PHID-FILE-12', 1, 1), \
+             ('PHID-FILE-14', 'preview', 'PHID-FILE-13', 1, 1), \
+             ('PHID-FILE-15', 'preview', 'PHID-FILE-14', 1, 1), \
+             ('PHID-FILE-16', 'preview', 'PHID-FILE-15', 1, 1), \
+             ('PHID-FILE-17', 'preview', 'PHID-FILE-16', 1, 1)",
         )
         .await;
 
@@ -200,12 +207,29 @@ async fn thumbnails_of_thumbnails_follow_their_chain() {
         ids(&context, json!({"constraints": {"ids": [7, 8, 9]}})).await,
         [7]
     );
+    // The object query loading 4 for 7 has 2 in flight when 2 is on the
+    // same page: 4's original isn't loaded again, 7 isn't visible.
     assert_eq!(
         ids(&context, json!({"constraints": {"ids": [9, 8, 7, 4, 2]}})).await,
-        [7, 4, 2]
+        [4, 2]
+    );
+    // 4 and its original 2 are both loaded for the page's thumbnails.
+    assert_eq!(
+        ids(&context, json!({"constraints": {"ids": [7, 4]}})).await,
+        [4]
+    );
+    assert_eq!(
+        ids(&context, json!({"constraints": {"ids": [7, 2]}})).await,
+        [7, 2]
+    );
+    // 10's original 11 is loaded with 11 in flight, 11's with 10 and 11:
+    // 10 isn't loaded again, the loop hides both.
+    assert_eq!(
+        ids(&context, json!({"constraints": {"ids": [10, 11]}})).await,
+        Vec::<i64>::new()
     );
     assert!(matches!(
-        query(&context, json!({"constraints": {"ids": [10]}})).await,
+        query(&context, json!({"constraints": {"ids": [12]}})).await,
         Response::Fallback(_)
     ));
 

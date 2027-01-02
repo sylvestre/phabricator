@@ -1830,8 +1830,8 @@ async fn files() {
 
 /// Thumbnails of thumbnails (`wip/files-tail-5`, as PHP writes them for
 /// the previews of composed favicons): visible when their original is,
-/// down the chain; PHP's when the chain leads to a file the viewer can't
-/// see (the policy exception of a thumbnail) or loops.
+/// down the chain, unless an original is in flight (which also ends a
+/// chain that loops).
 #[tokio::test]
 async fn thumbnails_of_thumbnails() {
     let Some(database) = setup().await else {
@@ -1870,11 +1870,18 @@ async fn thumbnails_of_thumbnails() {
     // policy says.
     let page_text = page(test_db, "/F20", ALICE).await;
     assert!(page_text.contains("preview-shot.png"), "{page_text}");
+    // On a page with F2 and F1, PHP's object query has F1 in flight while
+    // it loads F2 for F20: F2's original isn't loaded again, so F20 isn't
+    // listed; handles of F1 and F20 together reject F20 the same way.
     let list = page(test_db, "/file/query/all/", ALICE).await;
-    assert!(list.contains("/file/info/PHID-FILE-20/"), "{list}");
+    assert!(list.contains("/file/info/PHID-FILE-2/"), "{list}");
+    assert!(!list.contains("/file/info/PHID-FILE-20/"), "{list}");
     assert!(!list.contains("/file/info/PHID-FILE-23/"), "{list}");
+    let transforms = page(test_db, "/file/transforms/2/", ALICE).await;
+    assert!(transforms.contains("href=\"/F1\""), "{transforms}");
+    assert!(!transforms.contains("href=\"/F20\""), "{transforms}");
     // F23: a thumbnail of F22, whose original alice can't see, though
-    // both policies let her: the policy exception; F24 and F25: a loop.
+    // both policies let her: the policy exception.
     let response = get(test_db, "/F23", &[("cookie", ALICE)]).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let text = String::from_utf8(bytes(response).await).unwrap();
@@ -1890,10 +1897,11 @@ async fn thumbnails_of_thumbnails() {
              ('PHID-FILE-24', 'preview', 'PHID-FILE-25', 1, 1)",
         )
         .await;
-    assert_eq!(
-        fallback(test_db, "/F24", &[("cookie", ALICE)]).await,
-        "thumbnails of thumbnails, too deep"
-    );
+    // F24's original F25 is loaded with F25 in flight, F25's with F24 and
+    // F25: F24 isn't loaded again, the loop rejects both (PHP's policy
+    // exception of a thumbnail).
+    let response = get(test_db, "/F24", &[("cookie", ALICE)]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     database.drop_databases().await;
 }
 
