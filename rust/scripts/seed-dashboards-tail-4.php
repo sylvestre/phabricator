@@ -44,10 +44,17 @@ function apply($editor, $object, array $xactions, PhabricatorUser $actor) {
 }
 
 function project_phid($name) {
-  $project = id(new PhabricatorProjectQuery())
+  // seed-projects-tail.py, earlier in the tag run, renames the dump's
+  // "Build Reviewers": accept either name.
+  $renamed = array('Build Reviewers' => 'Build <Reviewers> & co');
+  $names = array($name);
+  if (isset($renamed[$name])) {
+    $names[] = $renamed[$name];
+  }
+  $project = head(id(new PhabricatorProjectQuery())
     ->setViewer(PhabricatorUser::getOmnipotentUser())
-    ->withNames(array($name))
-    ->executeOne();
+    ->withNames($names)
+    ->execute());
   if (!$project) {
     throw new Exception("No project \"{$name}\".");
   }

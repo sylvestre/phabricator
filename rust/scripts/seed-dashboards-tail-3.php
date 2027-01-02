@@ -45,11 +45,20 @@ function apply($editor, $object, array $xactions, PhabricatorUser $actor) {
 }
 
 function project_phids(array $names) {
+  // seed-projects-tail.py, earlier in the tag run, renames the dump's
+  // "Build Reviewers": accept either name.
+  $renamed = array('Build Reviewers' => 'Build <Reviewers> & co');
   $projects = id(new PhabricatorProjectQuery())
     ->setViewer(PhabricatorUser::getOmnipotentUser())
-    ->withNames($names)
+    ->withNames(array_merge($names, array_values(array_intersect_key(
+      $renamed, array_fuse($names)))))
     ->execute();
   $by_name = mpull($projects, 'getPHID', 'getName');
+  foreach ($renamed as $from => $to) {
+    if (empty($by_name[$from]) && !empty($by_name[$to])) {
+      $by_name[$from] = $by_name[$to];
+    }
+  }
   $phids = array();
   foreach ($names as $name) {
     if (empty($by_name[$name])) {
