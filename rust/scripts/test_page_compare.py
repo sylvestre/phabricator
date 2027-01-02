@@ -35,6 +35,32 @@ class ColdMarkupListsTest(unittest.TestCase):
         self.assertEqual(session, page_compare.ANONYMOUS)
         self.assertIn("/D9116?id=9123", pages)
 
+class TagOrder1ListsTest(unittest.TestCase):
+    """The tag-order-1 lists give the same result anywhere in the tag order:
+    none of their commits is one `seed-feed-tail-4.py` audits (R2's second
+    and third, whose pages go to PHP once audited)."""
+
+    AUDITED = ("a0b1c2d3e4f5061728394a5b6c7d8e9f00112233",
+               "b1c2d3e4f5a6071829304a5b6c7d8e9f00112244")
+
+    def test_the_seed_audits_the_second_and_third_commits(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "seed-feed-tail-4.py")) as seed:
+            source = seed.read()
+        self.assertIn('commit(2), ("accept", True)', source)
+        self.assertIn('commit(3),\n            ("concern", True)', source)
+
+    def test_no_audited_commit_is_listed(self):
+        session, pages = page_compare.phabricator_pages(["--viewer-pages", "tag-order-1", "s"])
+        self.assertEqual(session, "s")
+        self.assertIn("/R2:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c", pages)
+        _, visitor_pages = page_compare.phabricator_pages(
+            ["--viewer-pages", "tag-order-1-anonymous"])
+        for page in pages + visitor_pages:
+            for commit in self.AUDITED:
+                self.assertNotIn(commit, page)
+
+
 class CopyDatabaseTest(unittest.TestCase):
     """page-compare changes the markup cache of a parity copy only."""
 

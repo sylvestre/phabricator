@@ -3870,7 +3870,8 @@ def listed_pages(args):
                                                       ["herald-tail-5-anonymous"],
                                                       ["feed-tail-4-anonymous"],
                                                       ["differential-tail-9-anonymous"],
-                                                      ["cold-markup-1-anonymous"]):
+                                                      ["cold-markup-1-anonymous"],
+                                                      ["tag-order-1-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         pages = VIEWER_PAGES[args[1]]
