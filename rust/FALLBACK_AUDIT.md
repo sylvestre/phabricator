@@ -3735,6 +3735,8 @@ From `rust-port` d6ae9202a4. The census ran on fresh copies (fab67 private, fab6
 | `--transactions`, users | 22 of 1,636 | 22 of 1,636 |
 | `--transactions`, visitors | 0 of 502 | 0 of 502 |
 
+The branch's final build (0516b5de3b, after the `/file/xform/` session, the indexers' check, the notification panel's key and the merge of `fabrique-20270102.3`) ran the census again on fresh copies (fab65 private, fab66 public), before any list. It made exactly the before census's requests (4,745, 2,380, 5,040, 2,429, 1,636 and 502) and left 4, 0, 9, 0, 22 and 0 of them to PHP, the same as the "after" column.
+
 | Reason | before users / visitors | after users / visitors |
 |---|---|---|
 | a query Rust can't compile (search box, `Ölmühle`: Latin uppercase) | 4 / 2 | 0 / 0 |
