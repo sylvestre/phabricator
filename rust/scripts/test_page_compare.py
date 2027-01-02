@@ -530,5 +530,56 @@ class SeedDiffusionTail8Test(unittest.TestCase):
                                               "http://127.0.0.1:1165"])
 
 
+def load_script(name, filename):
+    """Another script of this directory, as a module (its `main()` not run)."""
+    spec = importlib.util.spec_from_file_location(
+        name, os.path.join(os.path.dirname(os.path.abspath(__file__)), filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FilesTail5ScriptsTest(unittest.TestCase):
+    """`wip/files-tail-5`'s security review: the scripts which have PHP or
+    MySQL write check the parity copy before anything."""
+
+    def test_thumbnails_refuse_a_copy_database_without_its_proxy(self):
+        sweep = load_script("fallback_sweep", "fallback-sweep.py")
+        calls = []
+        with mock.patch.object(sweep.subprocess, "run",
+                               side_effect=lambda *a, **k: calls.append(a)), \
+                mock.patch.object(sweep, "DB", "fab65-db"), \
+                mock.patch.object(sweep, "PROXY", "http://localhost:1090"), \
+                mock.patch.dict(os.environ, {"PARITY_COPY": "fab65"}, clear=False):
+            with self.assertRaises(SystemExit):
+                sweep.php_thumbnails()
+        self.assertEqual(calls, [])
+
+    def test_thumbnails_refuse_without_a_parity_copy(self):
+        sweep = load_script("fallback_sweep", "fallback-sweep.py")
+        calls = []
+        environ = {key: value for key, value in os.environ.items() if key != "PARITY_COPY"}
+        with mock.patch.object(sweep.subprocess, "run",
+                               side_effect=lambda *a, **k: calls.append(a)), \
+                mock.patch.object(sweep, "DB", "fab65-db"), \
+                mock.patch.dict(os.environ, environ, clear=True):
+            with self.assertRaises(SystemExit):
+                sweep.php_thumbnails()
+        self.assertEqual(calls, [])
+
+    def test_the_files_seed_writes_nothing_over_existing_blobs(self):
+        seed = load_script("seed_files_tail_5", "seed-files-tail-5.py")
+        sent = []
+
+        def mysql(database, sql):
+            sent.append(sql)
+            return "1" if "file_storageblob" in sql and "COUNT" in sql else "0"
+        with mock.patch.object(seed, "copy_database", return_value="fab65-db"), \
+                mock.patch.object(seed, "mysql", side_effect=mysql):
+            with self.assertRaises(SystemExit):
+                seed.main()
+        self.assertFalse([sql for sql in sent if "INSERT" in sql], sent)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -85,6 +85,9 @@ def main():
     database = copy_database(os.environ)
     if mysql(database, "SELECT COUNT(*) FROM phabricator_file.file WHERE id BETWEEN 95001 AND 95008") != "0":
         raise SystemExit("the copy has files F95001 to F95008 already: seed a fresh copy")
+    if mysql(database, "SELECT COUNT(*) FROM phabricator_file.file_storageblob "
+             "WHERE id BETWEEN 999001 AND 999008") != "0":
+        raise SystemExit("the copy has blobs 999001 to 999008 already: seed a fresh copy")
     source = mysql(database, "SELECT storageHandle, contentHash, byteSize FROM "
                    f"phabricator_file.file WHERE phid = '{FAVICON}'")
     if not source:
@@ -122,7 +125,9 @@ def main():
                 "INSERT INTO phabricator_file.file_transformedfile (originalPHID, transform, "
                 f"transformedPHID, dateCreated, dateModified) VALUES ('{original}', "
                 f"'{transform}', '{phid(fid)}', {WHEN + fid % 1000}, {WHEN + fid % 1000});")
-    mysql(database, "\n".join(sql))
+    # One transaction: a row which exists already (a blob ID another seed
+    # took) leaves nothing behind.
+    mysql(database, "SET autocommit = 0;\nSTART TRANSACTION;\n" + "\n".join(sql) + "\nCOMMIT;")
     print("F95001 to F95008 written: thumbnails of the favicon F53's thumbnail, of a hidden "
           "file, and a loop")
 

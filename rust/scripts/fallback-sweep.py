@@ -4446,13 +4446,34 @@ def files_edits(viewer, minted, csrf, record):
     post("rename", [("name", f"renamed-{name}"), ("alt", "a note"), ("policy.view", policy)], [])
 
 
+def parity_copy(environ, proxy, database):
+    """The parity copy `PARITY_COPY` names, when `proxy` is its proxy (the
+    port `parity-copy.sh` wrote in `/tmp/parity-<copy>/port`) and
+    `database` its database (`<copy>-db`); else the script stops. The
+    modes that have PHP write check it before any request."""
+    copy = environ.get("PARITY_COPY", "")
+    if not re.fullmatch(r"fab[0-9]+", copy):
+        raise SystemExit("PARITY_COPY must name a parity copy: "
+                         "eval \"$(rust/scripts/parity-copy.sh env <copy>)\"")
+    try:
+        with open(f"/tmp/parity-{copy}/port") as f:
+            port = f.read().strip()
+    except OSError:
+        raise SystemExit(f"no port file for the parity copy {copy}")
+    if not port.isdigit() or proxy != f"http://127.0.0.1:{port}":
+        raise SystemExit(f"PHAB_COMPARE_PROXY {proxy!r} isn't {copy}'s proxy")
+    if database != f"{copy}-db":
+        raise SystemExit(f"PHAB_COMPARE_DB {database!r} isn't {copy}'s database")
+    return copy
+
+
 def php_thumbnails():
     """`--thumbnails`: has PHP make the thumbnails of every image the copy
     has (the transforms `files_census()` asks), as real browsing does when
     nginx hands PHP the 421s of transforms not made yet; returns how many
-    it asked. A copy only: PHP stores new files."""
-    if DB == "phabricator-phabdb-1":
-        raise SystemExit("--thumbnails only runs on a parity copy")
+    it asked. A copy only, reads and requests alike: PHP stores new
+    files."""
+    parity_copy(os.environ, PROXY, DB)
     asked = 0
     for phid, key in query(
             "SELECT phid, secretKey FROM phabricator_file.file "
