@@ -61,6 +61,66 @@ class TagOrder1ListsTest(unittest.TestCase):
                 self.assertNotIn(commit, page)
 
 
+AJAX_SPEC = importlib.util.spec_from_file_location(
+    "ajax_compare", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ajax-compare.py"))
+ajax_compare = importlib.util.module_from_spec(AJAX_SPEC)
+AJAX_SPEC.loader.exec_module(ajax_compare)
+
+
+class AjaxCompareCopyTest(unittest.TestCase):
+    """ajax-compare.py (and ajax-all.sh, which runs it) only runs on a
+    parity copy: it stops before any request otherwise."""
+
+    def setUp(self):
+        self.directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.directory)
+        os.makedirs(os.path.join(self.directory, "parity-fab70"))
+        with open(os.path.join(self.directory, "parity-fab70", "port"), "w") as port:
+            port.write("1170\n")
+        patcher = mock.patch.object(ajax_compare, "COPY_PORT_FILE",
+                                    os.path.join(self.directory, "parity-{}", "port"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.copy = {"PARITY_COPY": "fab70", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1170",
+                     "PHAB_COMPARE_DB": "fab70-db", "PHAB_COMPARE_PHP": "fab70-php",
+                     "PHAB_COMPARE_NGINX": "fab70-nginx", "PHAB_COMPARE_RUST": "fab70-rust"}
+
+    def test_a_copy_passes(self):
+        ajax_compare.copy_environment(self.copy)
+
+    def test_the_shared_stack_and_partial_environments_stop(self):
+        shared = {"PHAB_COMPARE_PROXY": "http://localhost:1090",
+                  "PHAB_COMPARE_DB": "phabricator-phabdb-1"}
+        for environ in ({}, shared, dict(shared, PARITY_COPY="fab70"),
+                        dict(self.copy, PARITY_COPY="phabricator"),
+                        dict(self.copy, PARITY_COPY="fab71"),
+                        dict(self.copy, PHAB_COMPARE_PROXY="http://127.0.0.1:1090"),
+                        dict(self.copy, PHAB_COMPARE_NGINX="phabricator-phabricator.test-1"),
+                        dict(self.copy, PHAB_COMPARE_DB="fab71-db"),
+                        {k: v for k, v in self.copy.items() if k != "PHAB_COMPARE_RUST"}):
+            with self.subTest(environ=environ), self.assertRaises(SystemExit):
+                ajax_compare.copy_environment(environ)
+
+    def test_main_stops_before_any_request_off_a_copy(self):
+        with mock.patch.object(ajax_compare.subprocess, "run") as run, \
+                mock.patch.dict(os.environ, {"PHAB_COMPARE_PROXY": "http://localhost:1090"},
+                                clear=True), \
+                mock.patch("sys.argv", ["ajax-compare.py", "session", "/nonexistent.json"]):
+            with self.assertRaises(SystemExit):
+                ajax_compare.main()
+        run.assert_not_called()
+
+    def test_php_requests_ignore_curlrc_and_no_proxy(self):
+        done = unittest.mock.Mock(stdout=b"HTTP/1.1 200 OK\r\n\r\nbody")
+        with mock.patch.object(ajax_compare.subprocess, "run", return_value=done) as run:
+            ajax_compare.php("/x", "a=1", "s")
+        self.assertEqual(run.call_args[0][0][:4], ["curl", "-q", "--noproxy", ""])
+        with mock.patch.object(ajax_compare.WWP.WP, "sh",
+                               return_value=b'name="__csrf__" value="B@x"') as sh:
+            ajax_compare.WWP.csrf_token("s", "/D1")
+        self.assertEqual(sh.call_args[0][0][:4], ["curl", "-q", "--noproxy", ""])
+
+
 class CopyDatabaseTest(unittest.TestCase):
     """page-compare changes the markup cache of a parity copy only."""
 

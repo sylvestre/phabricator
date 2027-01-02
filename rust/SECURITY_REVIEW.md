@@ -2636,3 +2636,15 @@ Fichiers : `rust/crates/phab-web/src/router.rs` et `harbormaster/mod.rs` (pages 
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; Mercurial ; `/config/` hors champ.
 
 Pas de question ouverte.
+
+## Ajouts du 2 janvier 2027, ordre des listes du tag (`wip/tag-order-1`)
+
+Fichier : `rust/crates/phab-web/src/diffusion/commit_page.rs` (page de commit, panneau des chemins).
+
+- **Réglages du panneau des chemins** (`nav-collapsed`, `filetree.width`) : lus comme avant (préférences du lecteur, puis réglages globaux), mais seulement quand la page dessine le panneau, comme `DifferentialFileTreeEngine::newView()` : un commit sans changements (vide, disparu, non publié) ne les lit plus et n'a plus de raison de repli. Un panneau que le lecteur a choisi de montrer est dessiné ouvert (`isVisible`, largeur bornée à 150–512 comme avant) ; ces valeurs viennent des préférences du lecteur lui-même, encodées en JSON dans la configuration du comportement et en entier dans le style, sans texte libre.
+- **Visiteurs** : un réglage global qui montre le panneau aux visiteurs déconnectés repart chez PHP (421, la page n’écrit rien), comme sur les pages de révision ; sans réglage global, le panneau reste caché, comme chez PHP.
+- Aucune écriture, aucune nouvelle route, aucune donnée d'un autre utilisateur lue.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; Mercurial ; `/config/` hors champ. Restent à PHP : les commits avec audits (statut, auditeurs, actions), inchangé.
+
+Pas de question ouverte.
