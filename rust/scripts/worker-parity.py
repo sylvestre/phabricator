@@ -885,7 +885,9 @@ def file_search_scenarios(count):
             "'users', 0)",
             "INSERT INTO phabricator_file.file_transformedfile (originalPHID, transform, "
             f"transformedPHID, dateCreated, dateModified) VALUES ({quote(original)}, "
-            f"'preview', {quote(phid)}, 1, 1)"]
+            # A transform name of its own: the favicon may have its
+            # `preview` already (one per original and transform).
+            f"'parity-{int(file_id)}', {quote(phid)}, 1, 1)"]
 
     if favicon:
         chain = thumbnail(900501, "preview-favicon", favicon[0][0])
