@@ -19061,6 +19061,13 @@ async fn visitors_see_custom_application_policies_and_log_in_for_hidden_diffs() 
         .execute(&format!(
             "INSERT IGNORE INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
                dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{{ns}}_auth`.auth_providerconfig (phid, providerClass, providerType, \
+               providerDomain, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
+               shouldAllowLink, shouldAllowUnlink, shouldTrustEmails, properties, dateCreated, \
+               dateModified, shouldAutoLogin) VALUES \
+             ('PHID-AUTH-bmo', 'PhabricatorBMOAuthProvider', 'bmo', 'bugzilla.mozilla.org', \
+               1, 1, 1, 1, 1, 0, '{{\"oauth:app:id\":\"client\",\"oauth:app:secret\":\"s3cret\"}}', \
+               1, 1, 0); \
              INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
                dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, \
                mailKey, isMembershipLocked, profileImagePHID, projectPath, projectDepth, \
