@@ -75,13 +75,15 @@ pub(crate) fn review_queue_length(revisions: &[Revision], reviewer: &Phid) -> us
         .count()
 }
 
+/// The profile's projects (`buildProjectsView()`): members as
+/// `withMemberPHIDs()` finds them, materialized.
 async fn projects<S: WebState>(
     state: &S,
     viewer: &Viewer,
     user: &Phid,
 ) -> Result<Vec<ProjectItem>, PageError> {
     let mut projects: Vec<project::Project> =
-        project::storage::load_member_projects(state.database(), user)
+        project::storage::load_materialized_member_projects(state.database(), user)
             .await?
             .into_iter()
             .filter(|project| !project.is_archived())

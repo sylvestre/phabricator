@@ -547,9 +547,9 @@ async fn profiles_show_what_the_viewer_may_see() {
                'k', 0, 0, 0, 'a', 0, 'k001', '{}', 'default', 'build'), \
              ('Hidden', 'PHID-PROJ-hidden', 'x', 1, 1, '0', 'no-one', 'users', 'users', 'fa-x', 'blue', \
                'k', 0, 0, 0, 'b', 0, 'k002', '{}', 'default', 'hidden'); \
-             INSERT INTO `{ns}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
-               ('PHID-USER-gone', 14, 'PHID-PROJ-build', 1, 0), \
-               ('PHID-USER-gone', 14, 'PHID-PROJ-hidden', 1, 0); \
+             INSERT INTO `{ns}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+               ('PHID-PROJ-build', 60, 'PHID-USER-gone', 1, 0), \
+               ('PHID-PROJ-hidden', 60, 'PHID-USER-gone', 1, 0); \
              INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, summary, \
                testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, viewPolicy, \
                editPolicy, properties, activeDiffPHID) VALUES \
@@ -1217,8 +1217,8 @@ async fn insert_queue_fixtures(test_db: &TestDatabase) {
                subtype) VALUES \
              ('Team', 'PHID-PROJ-team', 'x', 1, 1, '0', 'users', 'users', 'users', 'fa-x', 'red', \
                'k', 0, 0, 0, 'a', 0, 'k001', '{}', 'default'); \
-             INSERT INTO `{ns}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
-               ('PHID-USER-alice', 14, 'PHID-PROJ-team', 1, 0)",
+             INSERT INTO `{ns}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+               ('PHID-PROJ-team', 60, 'PHID-USER-alice', 1, 0)",
         )
         .await;
 }

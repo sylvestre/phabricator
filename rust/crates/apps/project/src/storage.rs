@@ -211,6 +211,30 @@ pub async fn load_member_projects(
     load_by_phid(database, &phids).await
 }
 
+/// The projects `user` is a member of as `PhabricatorProjectQuery::
+/// withMemberPHIDs()` finds them: through the materialized member edges,
+/// so also the parents of their subprojects and the milestones of their
+/// projects (which have their parent's members). Not filtered by policy.
+pub async fn load_materialized_member_projects(
+    database: &Database,
+    user: &Phid,
+) -> Result<Vec<Project>, DbError> {
+    let sql = format!(
+        "SELECT src FROM {} WHERE type = ? AND dst = ?",
+        database.table("project", "edge"),
+    );
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(phab_db::edges::PROJECT_MATERIALIZED_MEMBER)
+        .bind(user.as_str())
+        .fetch_all(database.pool())
+        .await?;
+    let phids = rows
+        .iter()
+        .map(|row| Ok(Phid::new(phab_db::rows::text(row, "src")?)))
+        .collect::<Result<Vec<_>, DbError>>()?;
+    load_by_phid(database, &phids).await
+}
+
 /// Up to `limit` projects with a hashtag starting with `prefix`, with the
 /// first such hashtag of each; archived projects are left out, as the
 /// project datasource does by default. Not filtered by policy.

@@ -10986,3 +10986,29 @@ Branch `wip/files-tail-5`, from `rust-port` e3689caf2f, with `rust-port` 100ab14
   (1933), web-writes 3286 / 159 / 0 (3445), verdicts == scenarios: the tag's totals exactly (no
   corpus added or changed). Output in `/home/sylvestre/parity-runs/files-tail-5`. The review
   fixes after it touch scripts only.
+
+## 2027-01-02 (the tag order's fallbacks, and every Ajax corpus: `wip/tag-order-1`)
+
+From `fabrique-20270102.2` (ea59f12599).
+
+- **Cause**: in the tag run, R2's seeded commits went to PHP. `diffusion-tail-7-alice` gave 16 / 6 / 0, `diffusion-tail-8-alice` 0 / 4 / 0 and `-admin` 2 / 2 / 0; fresh copies gave 22 / 0 / 0 and 4 / 0 / 0. This reproduced exactly in the tag order on a fresh copy. The reasons come from the Rust service itself, because nginx doesn't pass `X-Phab-Fallback` on to the client. There were two:
+  - "the paths panel shown", for alice only. `seed-differential-tail-4.py` sets alice's `nav-collapsed`, and the commit page fell back even for commits without changes, which have no panel.
+  - "commits with audits", for alice and admin. `seed-feed-tail-4.py` accepts R2's second commit and raises a concern on its third.
+- **Ported** (`diffusion/commit_page.rs`): the panel's settings are read only when the page draws the panel, as in `DifferentialFileTreeEngine`. A viewer who chose to show the panel gets it open, at their width. A visitor whose global default shows it goes to PHP, as on revision pages.
+- **Order**: audits stay PHP's (`wip/diffusion-tail-8` leftovers), so Rust is right to fall back there. The tag order now runs `seed-diffusion-tail-8.py` and the `diffusion-tail-8` lists before `seed-feed-tail-4.py`. The new page lists `tag-order-1` (the three commits, as alice and admin) and `tag-order-1-anonymous` hold no audited commit. They give the same result early and late in the order.
+- **Ajax runner**: `rust/scripts/ajax-all.sh private|public <out> [--only] [--skip]` runs the 53 corpora of `parity/ajax/` on a copy. Its tag-script lines and expected totals are in `rust/TESTING.md` ("Ajax corpora at tags"). `hovercards` and `shared-tail-2` run before `seed-feed-tail-3.py`, which renames dave. `ajax-compare.py` now runs only on a parity copy (security review). Host-side curls to PHP (`ajax-compare.py`, `web-write-parity.py`, `write-parity.py`) ignore `.curlrc` and the proxy variables.
+- **Found by the runner, Rust's, fixed**:
+  - The build plan typeahead named autoplans by their stored name; PHP uses `getName()`.
+  - Project typeaheads gave archived projects their stored color; PHP's `getColor()` gives "disabled".
+  - The feed's "Tags" query read direct memberships where `withMemberPHIDs()` reads materialized members, so milestones were missing from the projects feed panel. The review queue's responsible users and both profiles' project lists had the same bug and are fixed too.
+- **Shared code** (minimal): `feed.rs`, where `viewer_projects` uses the materialized members; `datasource.rs`, with the two typeahead fixes; `project/storage.rs`, which gains `load_materialized_member_projects()`. No edit-engine, transaction or remarkup code.
+- **Not changed**: Conduit's `harbormaster.build.search` and `harbormaster.buildplan.search` names, and the "Plan N name" handle names, use an autoplan's stored name where PHP uses `getName()`. The project list's "joined" markers (`projects.rs`) still read direct memberships; they haven't been checked against PHP.
+- **Tests**: `styles.rs` covers commit pages: alice's, another user's, a visitor's and the global settings for the paths panel. `typeahead.rs` covers an autoplan's name with "no-one" policies and an archived project's color. `anonymous.rs` covers the build plan typeahead on a private install. `feed.rs` covers a milestone in the Tags query: its own policy and space don't apply, and its parent's secret space hides it. `pages.rs` covers the queue and the profile with materialized memberships only. `test_page_compare.py` covers the new lists, the copy guard of `ajax-compare.py`, and the curl argv of parity-all's PHP requests. It also covers the Conduit body `write-parity.py` builds in Python: it was byte-identical to curl's on all 1,933 write scenarios. Each of these tests fails on the tag's code.
+- **Checks** (release build of 44d495d81a; later commits change only tests, scripts and docs; fresh copies, tag order):
+  - Page lists: alice 870 / 0 / 0, admin 934 / 4 / 0, common 65 / 14 / 0, realdata 522 / 31 / 0, realdata-anonymous 791 / 12 / 0.
+  - The R2 lists: diffusion-tail-7 22 / 0 / 0 and diffusion-tail-8 4 / 0 / 0 as alice and admin, the same in the tag order and on a fresh copy alone. tag-order-1 3 / 0 / 0 early and late; tag-order-1-anonymous 3 / 0 / 0.
+  - No DIFFERENT in any list.
+  - Ajax: early 34 / 2 / 0, private 6338 / 136 / 0, public 1045 / 18 / 0.
+  - Workspace tests with MySQL: 2425 passed / 0 failed.
+  - Tooling: nginx routing 587 ok / 0 other; `test_page_compare.py` OK (60); fmt and clippy clean.
+- **Write parity** (same build, fresh fab72 and fab73): writes 1873 / 60 / 0 and web-writes 3286 / 159 / 0, verdicts == scenarios. This is the tag's result, with no delta: the branch adds no write corpus and no write path.

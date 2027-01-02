@@ -1059,27 +1059,43 @@ pub(crate) async fn render<S: WebState>(
         &user.phid,
     )
     .await?;
-    // The settings of the paths panel.
-    let preferences = phab_app_settings::preferences::load(database, &user.phid)
-        .await
-        .map_err(crate::revision_view::internal)?;
-    let global = phab_app_settings::preferences::load_global(database)
-        .await
-        .map_err(crate::revision_view::internal)?;
-    let setting = |key| crate::hovercard::setting(&preferences, global.as_ref(), key);
-    if setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value)) {
-        return Err(PageError::Fallback("the paths panel shown"));
-    }
-    let width = match setting("filetree.width") {
-        None => 240,
-        Some(Value::Number(number)) => number.as_i64().unwrap_or(0),
-        Some(Value::String(text)) => crate::search_form::int_cast(&text),
-        Some(_) => return Err(PageError::Fallback("unusual panel widths")),
-    };
-    let width = if width == 0 {
-        240
+    // `$show_changesets`: a commit Git has, with changes.
+    let show_changesets = facts.status.is_none();
+    // The settings of the paths panel, which `DifferentialFileTreeEngine`
+    // reads only when it draws the panel: a disabled one (no changesets)
+    // leaves the content as it is, whatever the viewer chose.
+    let (paths_visible, width) = if show_changesets {
+        let preferences = phab_app_settings::preferences::load(database, &user.phid)
+            .await
+            .map_err(crate::revision_view::internal)?;
+        let global = phab_app_settings::preferences::load_global(database)
+            .await
+            .map_err(crate::revision_view::internal)?;
+        let setting = |key| crate::hovercard::setting(&preferences, global.as_ref(), key);
+        // `getIsVisible()`: the paths panel the viewer chose to show. A
+        // visitor's is the global default, whose panel for visitors Rust
+        // hasn't compared with PHP's: PHP's, as on revision pages.
+        let visible =
+            setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value));
+        if visible && viewer.is_anonymous() {
+            return Err(PageError::Fallback(
+                "a global default showing visitors the paths panel",
+            ));
+        }
+        let width = match setting("filetree.width") {
+            None => 240,
+            Some(Value::Number(number)) => number.as_i64().unwrap_or(0),
+            Some(Value::String(text)) => crate::search_form::int_cast(&text),
+            Some(_) => return Err(PageError::Fallback("unusual panel widths")),
+        };
+        let width = if width == 0 {
+            240
+        } else {
+            width.clamp(150, 512)
+        };
+        (visible, width)
     } else {
-        width.clamp(150, 512)
+        (false, 240)
     };
     let message = crate::remarkup::render_phui(state, &user.viewer(), &[facts.message.as_str()])
         .await?
@@ -1141,8 +1157,6 @@ pub(crate) async fn render<S: WebState>(
         // `newObjectItemViews()`.
         resources.require("diffusion-css");
     }
-    // `$show_changesets`: a commit Git has, with changes.
-    let show_changesets = facts.status.is_none();
     let context_cells = if show_changesets {
         toc_context(&mut resources, &context, &facts)
     } else {
@@ -1181,7 +1195,7 @@ pub(crate) async fn render<S: WebState>(
     let formation = Formation {
         header_text: "Paths",
         width,
-        visible: false,
+        visible: paths_visible,
         min_width: 150,
         max_width: 512,
         // `DifferentialFileTreeEngine`: a logged-out visitor's panel has no

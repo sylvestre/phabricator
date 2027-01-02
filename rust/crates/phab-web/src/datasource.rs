@@ -1394,8 +1394,10 @@ impl<S: WebState> Run<'_, S> {
                 for (key, phid) in keyed {
                     let item = match visible.get(&phid) {
                         Some(plan) => {
+                            // Ordered by the stored name, named by
+                            // `getName()` (autoplans by their application).
                             let item = Item {
-                                name: plan.name.clone(),
+                                name: phab_app_harbormaster::web::plan_name(plan),
                                 phid: phid.as_str().to_owned(),
                                 closed: (plan.status == "disabled").then_some("Disabled"),
                                 default_icon: Some("fa-cubes"),
@@ -1714,7 +1716,12 @@ impl<S: WebState> Run<'_, S> {
                 icon: icons.display_icon(project),
                 default_icon: Some("fa-briefcase bluegrey"),
                 closed: project.is_archived().then_some("Archived"),
-                color: Some(project.color.clone()),
+                // `getColor()`: an archived project's is "disabled".
+                color: Some(if project.is_archived() {
+                    "disabled".to_owned()
+                } else {
+                    project.color.clone()
+                }),
                 autocomplete: slug.map(|slug| format!("#{slug}")),
                 ..Item::default()
             };
