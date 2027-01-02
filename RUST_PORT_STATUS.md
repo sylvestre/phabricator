@@ -10974,12 +10974,13 @@ Branch `wip/files-tail-5`, from `rust-port` e3689caf2f, with `rust-port` 100ab14
   realdata-anonymous 791 / 12 / 0, files-tail-5-anonymous 13 / 7 / 0. The 7 are redirects
   (`/file/info/`, `/file/xform/` of thumbnails made already): Rust serves them (checked against
   the Rust service directly: the same `Location` as PHP's), but page-compare can't tell who
-  served a redirect. nginx routing exit 0, 587 ok / 0 other; `test_page_compare.py` OK (55
+  served a redirect. nginx routing exit 0, 587 ok / 0 other; `test_page_compare.py` OK (58
   tests); `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean;
   workspace tests with MySQL (13319) 2429 passed, 0 failed (210 binaries).
-- **Review** (read-only, another agent; no high or medium, two low, fixed in 7f5b90781f):
-  `fallback-sweep.py --thumbnails` checks the parity copy (`parity_copy()`) before any read or
-  request; `seed-files-tail-5.py` refuses existing blobs and writes in one transaction. Tests
+- **Review** (read-only, another agent; no high or medium, two low and a residual, fixed in
+  7f5b90781f and f8b2dd9d6a): `fallback-sweep.py --files --thumbnails` checks the parity copy
+  (`parity_copy()`: `PARITY_COPY`, the port file, `<copy>-db`, `<copy>-php`) right after its
+  arguments, before the sessions, the favicon and the census write anything; `seed-files-tail-5.py` refuses existing blobs and writes in one transaction. Tests
   in `test_page_compare.py` fail on the old scripts.
 - **Parity-all** (release build of 2bd0e47630, fresh fab65 and fab66): writes 1873 / 60 / 0
   (1933), web-writes 3286 / 159 / 0 (3445), verdicts == scenarios: the tag's totals exactly (no
