@@ -280,6 +280,7 @@ check "build status typeaheads go to Rust with the opt-in" "rust" -X POST -d '__
 check "build plan typeaheads go to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/HarbormasterBuildPlanDatasource/"
 check "document type typeaheads go to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/PhabricatorSearchDocumentTypeDatasource/"
 check "user log type typeaheads go to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/PhabricatorUserLogTypeDatasource/"
+check "transaction object type typeaheads go to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/PhabricatorTransactionsObjectTypeDatasource/"
 check "query pages of Harbormaster's engines without pages go to Rust with the opt-in" "rust /harbormaster/step/query/all/" -b "$optin" "$site/harbormaster/step/query/all/"
 check "query pages of build targets go to Rust with the opt-in" "rust /harbormaster/target/query/advanced/" -b "$optin" "$site/harbormaster/target/query/advanced/"
 check "deeper query paths of those engines stay PHP's" "php /harbormaster/step/query/all/x/ " -b "$optin" "$site/harbormaster/step/query/all/x/"

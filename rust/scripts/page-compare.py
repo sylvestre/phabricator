@@ -3055,7 +3055,7 @@ SEARCH_TAIL_6_VISITOR_PAGES = [
 # a revision whose custom policy names a project which doesn't exist
 # (alice's: the rules, "Unknown Object (Project)"; admin's: PHP's
 # refusal). The identity hovercards are
-# `parity/ajax/search-tail-7-hovercards.json`.
+# `parity/ajax/search-tail-7-ajax.json`.
 SEARCH_TAIL_7_DIFF_QUERY_PAGES = [
     "/differential/diff/query/all/",
     "/differential/diff/query/advanced/",
