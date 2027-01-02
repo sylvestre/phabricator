@@ -443,11 +443,14 @@ pub(crate) fn render_notification(
 }
 
 /// The viewer's newest notifications, as PHP's query pages through them:
-/// the shown ones, and every story PHP loads up to the last of them.
+/// the shown ones (newest first), every story PHP loads up to the last of
+/// them, and the key of the query's first result (`head($stories)`, the
+/// panel's "Mark All Read" link), which a later round may have replaced:
+/// not always the newest.
 async fn load_notifications<S: WebState>(
     state: &S,
     viewer: &WebUser,
-) -> Result<(Vec<(VisibleStory, bool)>, Vec<VisibleStory>), PageError> {
+) -> Result<(Vec<(VisibleStory, bool)>, Vec<VisibleStory>, Option<u64>), PageError> {
     let database = state.database();
     let rows = story::load_notification_page(
         database,
@@ -533,9 +536,10 @@ async fn load_notifications<S: WebState>(
             return Err(PageError::Fallback("an overheated notification query"));
         }
     }
+    let head = shown.first().map(|(story, _)| story.row.chronological_key);
     // `PhabricatorNotificationBuilder`: newest first (`krsort()`).
     shown.sort_by_key(|(story, _)| std::cmp::Reverse(story.row.chronological_key));
-    Ok((shown, loaded))
+    Ok((shown, loaded, head))
 }
 
 /// `PhabricatorNotificationQuery` of the viewer's notifications, paged
@@ -782,7 +786,7 @@ pub(crate) async fn panel<S: WebState>(
         check_phantoms(state, &viewer).await?;
     }
 
-    let (shown, loaded) = load_notifications(state, &viewer).await?;
+    let (shown, loaded, head) = load_notifications(state, &viewer).await?;
     // `loadAllFromRows()`: the comments of every loaded story, rendered
     // (not shown) before the titles, as on `/notification/`
     // ([`crate::notification_search`]): their mentions take the first
@@ -815,12 +819,9 @@ pub(crate) async fn panel<S: WebState>(
     for item in &notifications {
         rendered.push_str(&render_notification(&mut resources, item, &shared)?);
     }
-    let (clear_uri, clear_class) = if let Some((story, _)) = shown.first() {
+    let (clear_uri, clear_class) = if let Some(head) = head {
         (
-            format!(
-                "/notification/clear/?chronoKey={}",
-                story.row.chronological_key
-            ),
+            format!("/notification/clear/?chronoKey={head}"),
             "phabricator-notification-clear-all",
         )
     } else {

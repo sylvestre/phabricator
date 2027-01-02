@@ -532,6 +532,68 @@ async fn unread_commit_and_project_notifications() {
     test_db.drop_databases().await;
 }
 
+/// `wip/system-tail-5`: `willFilterPage()` returns a list, which
+/// `execute()` stores by position, so when the first round of 10 rows has
+/// stories alice can't see, the second round's results replace the first
+/// ones: the panel shows 10..3, and "Mark All Read" names the key at the
+/// query's first position (story 4, `head($stories)`), not the newest
+/// shown (story 10).
+#[tokio::test]
+async fn mark_all_read_names_the_first_result_a_later_round_replaced() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for id in 3..=12 {
+        add_story(
+            &test_db,
+            id,
+            "PHID-DREV-one",
+            "differential.revision.accept",
+            false,
+        )
+        .await;
+    }
+    for id in 13..=14 {
+        add_story(
+            &test_db,
+            id,
+            "PHID-DREV-two",
+            "differential.revision.accept",
+            false,
+        )
+        .await;
+    }
+    let rows: Vec<String> = (3..=14)
+        .map(|id| {
+            let object = if id > 12 {
+                "PHID-DREV-two"
+            } else {
+                "PHID-DREV-one"
+            };
+            format!(
+                "('PHID-USER-alice', '{object}', {}, 1)",
+                chronological_key(id)
+            )
+        })
+        .collect();
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_feed`.feed_storynotification (userPHID, primaryObjectPHID, \
+               chronologicalKey, hasViewed) VALUES {}",
+            rows.join(", ")
+        ))
+        .await;
+    let response = panel(&test_db).await;
+    assert_eq!(fallback(&response), None);
+    let body = text(response).await;
+    let head = chronological_key(4);
+    assert!(
+        body.contains(&format!("clear\\/?chronoKey={head}\\\"")),
+        "{body}"
+    );
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn the_panel_without_notifications() {
     let Some(test_db) = setup().await else {
