@@ -165,6 +165,111 @@ pub(crate) async fn render<S: WebState>(
     .await
 }
 
+/// `PhabricatorFeedTransactionSearchEngine` (`/feed/transactions/`), the
+/// transaction logs: its controller is Feed's, with no crumbs of its own.
+pub(crate) const TRANSACTION_ENGINE: Engine = Engine {
+    class: "PhabricatorFeedTransactionSearchEngine",
+    base: "/feed/transactions/",
+    application_uri: "/feed/",
+    parent_crumbs: &[],
+    application: &FEED,
+    builtins: &[("all", "All Transactions")],
+    can_export: true,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    application_crumb: None,
+    more_navigation: &[],
+};
+
+/// The transaction logs' search form (`buildSearchForm()`): the engine's
+/// fields, then the order.
+fn transaction_controls() -> Vec<Control> {
+    let date = "\"2022-12-25\" or \"7 days ago\"...".to_owned();
+    let text = |label: &str, name: &str| Control::Text {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        value: None,
+        placeholder: Some(date.clone()),
+    };
+    vec![
+        Control::Tokenizer {
+            label: "Authors".to_owned(),
+            name: "authorPHIDs".to_owned(),
+            datasource: "PhabricatorPeopleUserFunctionDatasource".to_owned(),
+            placeholder: "Type a username or function...".to_owned(),
+            tokens: Vec::new(),
+        },
+        Control::Tokenizer {
+            label: "Object Types".to_owned(),
+            name: "objectTypes".to_owned(),
+            datasource: "PhabricatorTransactionsObjectTypeDatasource".to_owned(),
+            placeholder: "Type an object type name...".to_owned(),
+            tokens: Vec::new(),
+        },
+        text("Created After", "createdStart"),
+        text("Created Before", "createdEnd"),
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: vec![
+                ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+                ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+            ],
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ]
+}
+
+/// `wip/search-tail-7`: `/feed/transactions/query/<key>/`
+/// (`PhabricatorFeedTransactionListController`, public) in the Phabricator
+/// style: the empty advanced search (`advanced`, the empty query saved
+/// under PHP's key) and the "Saved Queries" page (`edit`), for users and
+/// logged-out visitors. The lists (the builtin "All Transactions" and
+/// saved queries), whose rows are any application's transaction titles,
+/// are PHP's.
+pub(crate) async fn transactions<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, key, query): (&str, &str, Option<&str>),
+) -> Result<Response, PageError> {
+    match key {
+        "edit" => {
+            search_page::manage_page(
+                state,
+                viewer,
+                headers,
+                &TRANSACTION_ENGINE,
+                (query, Vec::new()),
+            )
+            .await
+        }
+        "advanced" => {
+            crate::diffusion::search::empty_advanced(
+                state,
+                viewer,
+                (headers, path, query),
+                &TRANSACTION_ENGINE,
+                crate::diffusion::search::Advanced {
+                    empty: crate::diffusion::search::parameters(serde_json::json!({
+                        "authorPHIDs": [], "objectTypes": [], "createdStart": null,
+                        "createdEnd": null, "ids": [], "phids": [], "order": null,
+                    })),
+                    controls: transaction_controls(),
+                    builtin_controls: None,
+                    crumb_actions: Vec::new(),
+                    navigation: Vec::new(),
+                },
+            )
+            .await
+        }
+        _ => Err(PageError::Fallback("the transaction logs' lists")),
+    }
+}
+
 /// What a saved query's form shows: its users' and projects' tokens,
 /// whether it includes the viewer's projects, and its key (for "Save
 /// Query").

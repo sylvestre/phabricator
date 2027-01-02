@@ -874,7 +874,7 @@ async fn load_revisions<S: WebState>(
 /// The PHID types whose cards Rust draws: users, revisions and projects
 /// (their extensions), the plain cards of applications, repositories,
 /// files, diffs and Herald rules, and of commits the viewer can't see.
-const GENERIC_TYPES: [PhidType; 9] = [
+const GENERIC_TYPES: [PhidType; 10] = [
     PhidType::USER,
     PhidType::REVISION,
     PhidType::PROJECT,
@@ -884,7 +884,11 @@ const GENERIC_TYPES: [PhidType; 9] = [
     PhidType::DIFF,
     PhidType::HERALD_RULE,
     PhidType::COMMIT,
+    IDENTITY,
 ];
+
+/// `PhabricatorRepositoryIdentityPHIDType`.
+const IDENTITY: PhidType = PhidType::new(*b"RIDT");
 
 /// The keys of the user cards PHP marks as exiled
 /// (`loadHandleViewCapabilities()`): their context object is a revision
@@ -1005,6 +1009,8 @@ struct PlainHandle {
     name: String,
     /// `getFullName()`.
     full_name: String,
+    /// `getImageURI()`: repository identities' avatar.
+    image: Option<String>,
 }
 
 /// The handles of the plain cards (`PhabricatorHandleQuery`): the names
@@ -1034,6 +1040,7 @@ async fn plain_handles<S: WebState>(
             PhidType::REPOSITORY | PhidType::COMMIT => "PhabricatorDiffusionApplication",
             PhidType::DIFF | PhidType::REVISION => "PhabricatorDifferentialApplication",
             PhidType::HERALD_RULE => "PhabricatorHeraldApplication",
+            IDENTITY => "PhabricatorDiffusionApplication",
             PhidType::PROJECT => "PhabricatorProjectApplication",
             _ => continue,
         };
@@ -1043,9 +1050,12 @@ async fn plain_handles<S: WebState>(
             ));
         }
     }
-    let (rules, others): (Vec<Phid>, Vec<Phid>) = phids
+    let (identities, phids): (Vec<Phid>, Vec<Phid>) = phids
         .iter()
         .cloned()
+        .partition(|phid| phid.phid_type() == IDENTITY);
+    let (rules, others): (Vec<Phid>, Vec<Phid>) = phids
+        .into_iter()
         .partition(|phid| phid.phid_type() == PhidType::HERALD_RULE);
     let scope = harbormaster::Scope::new(state, viewer);
     let handles = harbormaster::load_handles(state, &scope, &others).await?;
@@ -1068,11 +1078,67 @@ async fn plain_handles<S: WebState>(
             PlainHandle {
                 name: handle.name.clone(),
                 full_name: handle.full_name.clone(),
+                image: None,
             },
         );
     }
     if !rules.is_empty() {
         found.extend(herald_rule_handles(state, &scope, &rules).await?);
+    }
+    if !identities.is_empty() {
+        found.extend(identity_handles(state, &identities).await?);
+    }
+    Ok(found)
+}
+
+/// `wip/search-tail-7`: the handles of repository identities
+/// (`PhabricatorRepositoryIdentityPHIDType::loadHandles()`): the raw name
+/// and the default avatar. Everyone who may use Diffusion sees every
+/// identity (`getMostOpenPolicy()`). Identities which don't exist and
+/// names stored in another encoding (`getUTF8StringFromStorage()`) are
+/// PHP's.
+async fn identity_handles<S: WebState>(
+    state: &S,
+    phids: &[Phid],
+) -> Result<HashMap<Phid, PlainHandle>, PageError> {
+    let database = state.database();
+    let avatar = crate::profile_images::default_uri(state.config()).ok_or(PageError::Fallback(
+        "resources missing from the Celerity map",
+    ))?;
+    let sql = format!(
+        "SELECT phid, identityNameRaw, identityNameEncoding FROM {} WHERE phid IN ({})",
+        database.table("repository", "repository_identity"),
+        phab_db::placeholders(phids.len())
+    );
+    let rows = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let mut found = HashMap::new();
+    for row in &rows {
+        if phab_db::rows::opt_text(row, "identityNameEncoding")?
+            .is_some_and(|encoding| encoding != "utf8")
+        {
+            return Err(PageError::Fallback("identity names in another encoding"));
+        }
+        // `getIdentityNameRaw()`: the stored bytes, which must be UTF-8.
+        let raw: Vec<u8> =
+            phab_db::sqlx::Row::try_get(row, "identityNameRaw").map_err(phab_db::DbError::from)?;
+        let name = String::from_utf8(raw)
+            .map_err(|_| PageError::Fallback("identity names in another encoding"))?;
+        found.insert(
+            Phid::new(phab_db::rows::text(row, "phid")?),
+            PlainHandle {
+                full_name: name.clone(),
+                name,
+                image: Some(avatar.clone()),
+            },
+        );
+    }
+    if phids.iter().any(|phid| !found.contains_key(phid)) {
+        return Err(PageError::Fallback(
+            "hovercards of identities which don't exist",
+        ));
     }
     Ok(found)
 }
@@ -1104,6 +1170,7 @@ async fn herald_rule_handles<S: WebState>(
                     PlainHandle {
                         full_name: format!("{monogram} {}", rule.name),
                         name: monogram,
+                        image: None,
                     },
                 );
                 continue;
@@ -1116,6 +1183,7 @@ async fn herald_rule_handles<S: WebState>(
             PlainHandle {
                 full_name: name.clone(),
                 name,
+                image: None,
             },
         );
     }
@@ -1127,7 +1195,7 @@ async fn herald_rule_handles<S: WebState>(
 fn plain_card(resources: &mut Resources, handle: &PlainHandle) -> String {
     resources.require("phui-hovercard-view-css");
     let full_name = &handle.full_name;
-    let body = if php::is_truthy(&Value::String(full_name.clone())) {
+    let mut body = if php::is_truthy(&Value::String(full_name.clone())) {
         format!(
             r#"<div class="phui-hovercard-body-header">{}</div>"#,
             escape(full_name)
@@ -1135,6 +1203,17 @@ fn plain_card(resources: &mut Resources, handle: &PlainHandle) -> String {
     } else {
         String::new()
     };
+    if let Some(image) = &handle.image {
+        // `getImageURI()`: the picture, then the body as its details.
+        body = format!(
+            concat!(
+                r#"<div class="phui-hovercard-body-image"><div class="profile-header-picture-frame" "#,
+                r#"style="{}"></div></div><div class="phui-hovercard-body-details">{}</div>"#,
+            ),
+            escape(&format!("background-image: url({image});")),
+            body
+        );
+    }
     // The header renders last, as the container does.
     resources.require("phui-header-view-css");
     format!(

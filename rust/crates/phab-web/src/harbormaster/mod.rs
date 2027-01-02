@@ -64,7 +64,8 @@ pub(crate) use phabricator::{
 pub(crate) use plan::show as plan;
 
 /// `wip/search-tail-6`: `/harbormaster/<artifact|log|step|target>/query/<key>/`,
-/// the query pages of engines PHP has no route for
+/// and (`wip/search-tail-7`) `/differential/diff/query/<key>/`, the query
+/// pages of engines PHP has no route for
 /// (`Phabricator404Controller`): PHP's 404 page for a user's `GET`, the
 /// login page for a logged-out visitor of a public install (as PHP shows
 /// them). Other methods are PHP's.

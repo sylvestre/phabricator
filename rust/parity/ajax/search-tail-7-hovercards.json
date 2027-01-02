@@ -1,0 +1,7 @@
+[
+  {"name": "the hovercard of a repository identity without a user (a commit author's)", "path": "/search/hovercard/", "fields": {"__ajax__": "true", "__metablock__": "1", "cards": {"PHID-RIDT-hgirlbpzvqzyenzb5r7l/": {"objectPHID": "PHID-RIDT-hgirlbpzvqzyenzb5r7l"}}}},
+  {"name": "the hovercard of a repository identity with a user", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-RIDT-wbuwjxarhzx6lbbfg4w7"}}}},
+  {"name": "the hovercards of two identities and a user", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "__metablock__": "2", "cards": {"0": {"objectPHID": "PHID-RIDT-l2wd6gh4vwti3wxk75k7"}, "1": {"objectPHID": "PHID-USER-smtgbo5evsea6efnaz7m"}, "2": {"objectPHID": "PHID-RIDT-b5dahyylbw7cqj2q2u6s"}}}},
+  {"name": "the hovercard of an identity which doesn't exist (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-RIDT-nosuchidentity00000"}}}},
+  {"name": "the policy dialog of a revision whose custom policy names a project which doesn't exist", "path": "/policy/explain/PHID-DREV-paritysecure00/view/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}}
+]
