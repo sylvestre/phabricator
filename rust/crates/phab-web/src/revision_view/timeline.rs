@@ -1070,7 +1070,7 @@ pub(crate) async fn load_titles<S: WebState>(
     let mut transactions = Vec::new();
     for row in &found {
         let view_policy = rows::text(row, "viewPolicy")?;
-        if !matches!(view_policy.as_str(), "public" | "users") {
+        if !visible_policy(&view_policy, !viewer.is_anonymous()) {
             return Err(PageError::Fallback("transactions with custom policies"));
         }
         let transaction = Transaction {
@@ -1160,7 +1160,7 @@ pub(crate) async fn load_project_titles<S: WebState>(
         if rows::text(row, "objectPHID")? != project.as_str() {
             return Err(PageError::Fallback("transactions of another object"));
         }
-        if !matches!(rows::text(row, "viewPolicy")?.as_str(), "public" | "users") {
+        if !visible_policy(&rows::text(row, "viewPolicy")?, !viewer.is_anonymous()) {
             return Err(PageError::Fallback("transactions with custom policies"));
         }
         let created = match rows::text(row, "transactionType")?.as_str() {
@@ -1783,6 +1783,14 @@ const COMMIT_TABLES: Tables = Tables {
     inline_column: "pathID",
 };
 
+/// Whether a transaction's or comment's view policy is one Rust checks
+/// itself: "public", or "users" for a signed-in viewer (a logged-out
+/// visitor of a public install doesn't pass it, and PHP hides the row).
+/// Anything else is PHP's.
+fn visible_policy(policy: &str, signed_in: bool) -> bool {
+    policy == "public" || (policy == "users" && signed_in)
+}
+
 /// The transactions of a page of `object`'s timeline, with their comments,
 /// and the cursor of the next page; and the comments' texts and PHIDs to
 /// mark up.
@@ -1792,7 +1800,7 @@ const COMMIT_TABLES: Tables = Tables {
 )]
 async fn load_transactions<S: WebState>(
     state: &S,
-    object: &Phid,
+    (object, signed_in): (&Phid, bool),
     tables: Tables,
     page: Page,
 ) -> Result<(Vec<Transaction>, Option<i64>, Vec<String>, Vec<String>), PageError> {
@@ -1826,8 +1834,7 @@ async fn load_transactions<S: WebState>(
             .await
             .map_err(DbError::from)?;
         match found {
-            Some(row) if matches!(rows::text(&row, "viewPolicy")?.as_str(), "public" | "users") => {
-            }
+            Some(row) if visible_policy(&rows::text(&row, "viewPolicy")?, signed_in) => {}
             _ => return Err(PageError::Fallback("a cursor outside the timeline")),
         }
         query = query.bind(after);
@@ -1860,7 +1867,7 @@ async fn load_transactions<S: WebState>(
     let mut comment_phids = Vec::new();
     for row in &found {
         let view_policy = rows::text(row, "viewPolicy")?;
-        if !matches!(view_policy.as_str(), "public" | "users") {
+        if !visible_policy(&view_policy, signed_in) {
             return Err(PageError::Fallback("transactions with custom policies"));
         }
         // Only the author edits a comment: `hasAutomaticCapability()`, and
@@ -1932,7 +1939,7 @@ async fn load_transactions<S: WebState>(
                 _ => return Err(PageError::Fallback("removed comments")),
             };
             let view_policy = rows::text(row, "viewPolicy")?;
-            if !matches!(view_policy.as_str(), "public" | "users") {
+            if !visible_policy(&view_policy, signed_in) {
                 return Err(PageError::Fallback("comments with custom policies"));
             }
             comments.insert(
@@ -1999,8 +2006,13 @@ pub(super) async fn load_page<S: WebState>(
     ((left, right), comparison): ((&DiffRow, &DiffRow), &super::versus::Comparison),
     page: Page,
 ) -> Result<Timeline, PageError> {
-    let (mut loaded, next_page, texts, text_phids) =
-        load_transactions(state, &revision.phid, REVISION_TABLES, page).await?;
+    let (mut loaded, next_page, texts, text_phids) = load_transactions(
+        state,
+        (&revision.phid, !viewer.is_anonymous()),
+        REVISION_TABLES,
+        page,
+    )
+    .await?;
     let database = state.database();
     resolve_closings(state, viewer, &mut loaded).await?;
     let markup = render_comments(state, viewer, (&texts, &text_phids), Some(revision)).await?;
@@ -2189,8 +2201,13 @@ pub(crate) async fn load_commit<S: WebState>(
     viewer: &WebUser,
     commit: &Phid,
 ) -> Result<Timeline, PageError> {
-    let (loaded, next_page, texts, text_phids) =
-        load_transactions(state, commit, COMMIT_TABLES, Page::Revision).await?;
+    let (loaded, next_page, texts, text_phids) = load_transactions(
+        state,
+        (commit, !viewer.is_anonymous()),
+        COMMIT_TABLES,
+        Page::Revision,
+    )
+    .await?;
     if next_page.is_some() {
         return Err(PageError::Fallback("long commit timelines"));
     }

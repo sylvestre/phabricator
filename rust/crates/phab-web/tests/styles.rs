@@ -4104,6 +4104,58 @@ async fn the_revision_page_renders_single_user_policies() {
     test_db.drop_databases().await;
 }
 
+/// `wip/diffusion-tail-8` review: a transaction or comment whose view
+/// policy is "users" is hidden from logged-out visitors by PHP's filter;
+/// Rust, which only checks "public" and "users" itself, leaves the page to
+/// PHP for them (a signed-in viewer still gets Rust's page).
+#[tokio::test]
+async fn visitors_leave_users_only_transactions_to_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+             WHERE id = 2; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/D2", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    for (table, reason) in [
+        (
+            "differential_transaction_comment",
+            "comments with custom policies",
+        ),
+        (
+            "differential_transaction",
+            "transactions with custom policies",
+        ),
+    ] {
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_differential`.{table} SET viewPolicy = 'users'"
+            ))
+            .await;
+        let response = get_logged_out(&test_db, "/D2", None).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{table}: {reason}"
+        );
+        let response = get(&test_db, "/D2", Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{table}");
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_differential`.{table} SET viewPolicy = 'public'"
+            ))
+            .await;
+    }
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn visitors_paths_panel_follows_the_global_default() {
     let Some(test_db) = setup().await else {
@@ -7033,10 +7085,64 @@ async fn commit_timelines_render(test_db: &TestDatabase, hash: &str) {
             && page.contains("<p>Looks <strong>right</strong>.</p>"),
         "{page}"
     );
+    // Nothing of the project but "Restricted Project": no name, slug or
+    // link, in the title either, and no project token (no comment form).
+    assert!(
+        !page.contains("Gamma")
+            && !page.contains("/tag/")
+            && !page.contains("PhabricatorProjectDatasource")
+            && page
+                .contains(" added a project: <span class=\"phui-handle\" data-sigil=\"hovercard\""),
+        "{page}"
+    );
+    // Comments and transactions whose view policy is "users": PHP hides
+    // them from visitors, Rust leaves the page to PHP.
+    for (table, reason) in [
+        ("audit_transaction_comment", "comments with custom policies"),
+        ("audit_transaction", "transactions with custom policies"),
+    ] {
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_audit`.{table} SET viewPolicy = 'users' \
+                 WHERE phid LIKE 'PHID-X%-comm%'"
+            ))
+            .await;
+        let response = get_logged_out(test_db, &format!("/R1:{hash}"), None).await;
+        assert_eq!(fallback_reason(&response), reason);
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_audit`.{table} SET viewPolicy = 'public' \
+                 WHERE phid LIKE 'PHID-X%-comm%'"
+            ))
+            .await;
+    }
     test_db
         .execute(
             "UPDATE `{ns}_repository`.repository SET viewPolicy = 'users' WHERE id = 1; \
              DELETE FROM `{ns}_auth`.auth_hmackey WHERE keyName = 'csrf.alternate'",
+        )
+        .await;
+    // A project alice can't see among the commit's tags: its token is
+    // PHP's, and Rust draws nothing of it.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (10, 'Hidden', 'PHID-PROJ-hidden', 'x', 1, 1, '0', 'no-one', 'no-one', \
+               'no-one', 'project', 'red', 'k', 0, 0, 0, 'h', 0, 'k010', '{}', 'default', \
+               'hidden'); \
+             INSERT INTO `{ns}_repository`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-CMIT-delete', 41, 'PHID-PROJ-hidden', 1, 1)",
+        )
+        .await;
+    let response = get(test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "handles Rust can't render");
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_repository`.edge WHERE dst = 'PHID-PROJ-hidden'; \
+             DELETE FROM `{ns}_project`.project WHERE id = 10",
         )
         .await;
     // A mention's tag names the commit as its context: PHP's.

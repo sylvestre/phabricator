@@ -476,5 +476,57 @@ class PhabricatorPagesTest(unittest.TestCase):
                          'BRAND<a href="/">x</a>')
 
 
+class SeedDiffusionTail8Test(unittest.TestCase):
+    """`seed-diffusion-tail-8.py` writes only through a parity copy's proxy."""
+
+    def load(self):
+        spec = importlib.util.spec_from_file_location(
+            "seed_diffusion_tail_8",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "seed-diffusion-tail-8.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def run_main(self, environ, port="1165"):
+        seed = self.load()
+        real_open = open
+
+        def fake_open(path, *args, **kwargs):
+            if path == "/tmp/parity-fab65/port":
+                return io.StringIO(port + "\n")
+            if path.startswith("/tmp/parity-"):
+                raise FileNotFoundError(path)
+            return real_open(path, *args, **kwargs)
+
+        environ = dict(environ, PARITY_ADMIN_TOKEN="api-a", PARITY_ALICE_TOKEN="api-b")
+        with mock.patch.dict(os.environ, environ, clear=True), \
+                mock.patch("builtins.open", fake_open), \
+                mock.patch("builtins.print"), \
+                mock.patch.object(seed.subprocess, "run") as run:
+            run.return_value.stdout = '{"result": {"transactions": []}}'
+            try:
+                seed.main()
+            except SystemExit:
+                return run, True
+        return run, False
+
+    def test_it_stops_before_any_request_off_a_copy(self):
+        for environ in ({"PHAB_COMPARE_PROXY": "http://127.0.0.1:1165"},
+                        {"PARITY_COPY": "fab65", "PHAB_COMPARE_PROXY": "http://127.0.0.1:80"},
+                        {"PARITY_COPY": "fab66", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1165"},
+                        {"PARITY_COPY": "../x", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1165"},
+                        {"PARITY_COPY": "fab65"}):
+            run, stopped = self.run_main(environ)
+            self.assertTrue(stopped, environ)
+            run.assert_not_called()
+
+    def test_it_edits_through_the_copy_proxy(self):
+        run, stopped = self.run_main(
+            {"PARITY_COPY": "fab65", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1165"})
+        self.assertFalse(stopped)
+        self.assertEqual(run.call_count, 6)
+        self.assertEqual(run.call_args[0][0][:4], ["curl", "-s", "-x", "http://127.0.0.1:1165"])
+
+
 if __name__ == "__main__":
     unittest.main()
