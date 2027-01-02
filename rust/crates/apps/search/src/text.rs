@@ -400,7 +400,10 @@ mod tests {
         for code in (0xc0..=0xde).chain(0x100..=0x17f) {
             let character = char::from_u32(code).unwrap();
             if let Some(lower) = latin_lowercase(character) {
-                assert_eq!(lower.to_uppercase().collect::<String>(), character.to_string());
+                assert_eq!(
+                    lower.to_uppercase().collect::<String>(),
+                    character.to_string()
+                );
             }
         }
     }

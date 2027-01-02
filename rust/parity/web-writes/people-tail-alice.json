@@ -33,7 +33,7 @@
   }
  },
  {
-  "name": "web: alice picks a time zone PHP doesn't know (left to PHP)",
+  "name": "web: alice picks a time zone PHP doesn't know (the form again, with PHP's refusal)",
   "path": "/settings/user/alice/page/datetime/",
   "fields": {
    "editEngine": "true",

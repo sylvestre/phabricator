@@ -41,6 +41,7 @@ class SystemTail5ListsTest(unittest.TestCase):
         self.assertEqual(session, "s")
         self.assertIn("/search/query/advanced/?query=all", pages)
         self.assertIn("/policy/explain/PHID-DIFF-hiddenparity00/view/", pages)
+        self.assertIn("/search/handle/PHID-PROJ-nothing00000000000000/", pages)
 
     def test_the_visitors_list_needs_no_session(self):
         session, pages = page_compare.phabricator_pages(
@@ -49,6 +50,14 @@ class SystemTail5ListsTest(unittest.TestCase):
         self.assertIn("/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/"
                       "differential.default.view/", pages)
         self.assertNotIn("/project/3/item/configure/", pages)
+
+
+class NewFilePageTest(unittest.TestCase):
+    def test_the_redirect_to_a_new_file_is_named(self):
+        self.assertEqual(page_compare.NEW_FILE_PAGE.sub(
+            r"\1F<new>", "http://phabricator.test/F513"), "http://phabricator.test/F<new>")
+        self.assertEqual(page_compare.NEW_FILE_PAGE.sub(
+            r"\1F<new>", "http://phabricator.test/F513/x"), "http://phabricator.test/F513/x")
 
 
 class CopyDatabaseTest(unittest.TestCase):
@@ -648,6 +657,43 @@ class FilesTail5ScriptsTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 seed.main()
         self.assertFalse([sql for sql in sent if "INSERT" in sql], sent)
+
+
+class SystemTail5SeedTest(unittest.TestCase):
+    def test_the_invites_seed_writes_in_one_transaction(self):
+        seed = load_script("seed_system_tail_5", "seed-system-tail-5.py")
+        sent = []
+
+        def mysql(database, sql):
+            sent.append(sql)
+            return "2" if "FROM phabricator_user.user " in sql else "0"
+        with mock.patch.object(seed, "copy_database", return_value="fab65-db"), \
+                mock.patch.object(seed, "mysql", side_effect=mysql):
+            seed.main()
+        writes = [sql for sql in sent if "INSERT" in sql]
+        self.assertEqual(len(writes), 1)
+        self.assertTrue(writes[0].startswith("SET autocommit = 0;\nSTART TRANSACTION;\n"))
+        self.assertTrue(writes[0].endswith("\nCOMMIT;"))
+        self.assertEqual(writes[0].count("INSERT"), 3)
+
+    def test_the_invites_seed_writes_nothing_over_existing_invites(self):
+        seed = load_script("seed_system_tail_5", "seed-system-tail-5.py")
+        sent = []
+
+        def mysql(database, sql):
+            sent.append(sql)
+            return "1" if "user_authinvite" in sql else "2"
+        with mock.patch.object(seed, "copy_database", return_value="fab65-db"), \
+                mock.patch.object(seed, "mysql", side_effect=mysql):
+            with self.assertRaises(SystemExit):
+                seed.main()
+        self.assertFalse([sql for sql in sent if "INSERT" in sql], sent)
+
+    def test_the_invites_seed_checks_its_copy(self):
+        seed = load_script("seed_system_tail_5", "seed-system-tail-5.py")
+        with self.assertRaises(SystemExit):
+            seed.copy_database({"PARITY_COPY": "phabricator", "PHAB_COMPARE_PROXY": "",
+                                "PHAB_COMPARE_DB": "phabricator-phabdb-1"})
 
 
 if __name__ == "__main__":

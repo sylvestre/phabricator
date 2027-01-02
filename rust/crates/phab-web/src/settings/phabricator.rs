@@ -137,16 +137,12 @@ fn workflow_link(resources: &mut Resources, attributes: Attrs, text: &str) -> St
 /// The control of a setting (`PhabricatorEditField::appendToForm()`).
 fn field_control(field: &FieldView) -> Option<Control> {
     if let Some(groups) = &field.select {
-        let value = groups
-            .iter()
-            .flat_map(|group| &group.options)
-            .find(|option| option.selected)
-            .map(|option| option.value.clone())
-            .unwrap_or_default();
+        // `wip/system-tail-5`: a refused value no option has selects none,
+        // as PHP's `AphrontFormSelectControl` does.
         return Some(Control::SelectGroups {
             label: field.label.to_owned(),
             name: field.key.to_owned(),
-            value,
+            value: field.value.clone(),
             groups: groups
                 .iter()
                 .map(|group| {

@@ -84,10 +84,7 @@ const CUSTOM_FIELD_PROXY: &str = "PhabricatorCustomFieldApplicationSearchDatasou
 /// Whether PHP has a datasource named `class` (`PhutilClassMapQuery`'s
 /// map): the catalog's, and the two its script leaves out.
 pub(crate) fn is_php_datasource(class: &str) -> bool {
-    matches!(
-        class,
-        CUSTOM_FIELD_PROXY | TEST_DATASOURCE
-    ) || datasource(class).is_some()
+    matches!(class, CUSTOM_FIELD_PROXY | TEST_DATASOURCE) || datasource(class).is_some()
 }
 
 /// The test datasource, whose functions have no description.
@@ -250,7 +247,15 @@ pub(crate) async fn show<S: WebState>(
     // A `GET` (the route's only method): the test datasource's exception
     // is drawn without a token check, for visitors too.
     crate::error_pages::shown_to_visitors(crate::error_pages::raised_on_public_page(
-        show_request(state.as_ref(), &viewer, style, &class, query, (&uri, &headers)).await,
+        show_request(
+            state.as_ref(),
+            &viewer,
+            style,
+            &class,
+            query,
+            (&uri, &headers),
+        )
+        .await,
         false,
     ))
 }

@@ -1,0 +1,64 @@
+[
+ {
+  "name": "web: alice starts her weeks on a day the select doesn't offer (the form again, with PHP's refusal)",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "editEngine": "true",
+   "timezone": "",
+   "date-format": "",
+   "time-format": "",
+   "week-start-day": "7"
+  }
+ },
+ {
+  "name": "web: alice starts her weeks on day 01, which PHP's form selects as Monday (left to PHP)",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "editEngine": "true",
+   "timezone": "",
+   "date-format": "",
+   "time-format": "",
+   "week-start-day": "01"
+  }
+ },
+ {
+  "name": "web: alice picks a date format the select doesn't offer (the form again, with PHP's refusal)",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "editEngine": "true",
+   "timezone": "Europe/Paris",
+   "date-format": "d/m/Y H",
+   "time-format": "",
+   "week-start-day": "1"
+  }
+ },
+ {
+  "name": "web: alice picks a translation PHP doesn't have (the form again, with PHP's refusal)",
+  "path": "/settings/user/alice/page/language/",
+  "fields": {
+   "editEngine": "true",
+   "translation": "bogus",
+   "pronoun": ""
+  }
+ },
+ {
+  "name": "web: alice picks a pronoun the select doesn't offer (the form again, with PHP's refusal)",
+  "path": "/settings/user/alice/page/language/",
+  "fields": {
+   "editEngine": "true",
+   "translation": "",
+   "pronoun": "they"
+  }
+ },
+ {
+  "name": "web: alice saves Date and Time after the refusals, unchanged",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "editEngine": "true",
+   "timezone": "",
+   "date-format": "",
+   "time-format": "",
+   "week-start-day": ""
+  }
+ }
+]

@@ -909,11 +909,10 @@ async fn explain_diff<S: WebState>(
     }
     let scope = Scope::new(state, viewer);
     let request = scope.request();
-    let Some(diff) =
-        phab_app_differential::diff_search::explained_diff(&request, &Phid::new(phid))
-            .await
-            .map_err(harbormaster::method_error)?
-            .ok_or(PageError::NotFound)?
+    let Some(diff) = phab_app_differential::diff_search::explained_diff(&request, &Phid::new(phid))
+        .await
+        .map_err(harbormaster::method_error)?
+        .ok_or(PageError::NotFound)?
     else {
         return Err(hidden_diff(state, viewer, &request, phid).await?);
     };

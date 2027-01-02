@@ -818,7 +818,9 @@ mod tests {
         assert!(setting.validate(&context, &json!("")).is_ok());
         // `wip/system-tail-5`: the message of the form's refusal.
         assert_eq!(
-            setting.select_refusal(&context, &json!("mine1234")).as_deref(),
+            setting
+                .select_refusal(&context, &json!("mine1234"))
+                .as_deref(),
             Some(
                 "Value \"mine1234\" is not valid for setting \"Search Scope\": valid values \
                  are all, application, open."

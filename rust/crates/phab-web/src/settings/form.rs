@@ -42,6 +42,9 @@ pub(crate) struct FieldView {
     pub(super) text: Option<String>,
     /// Whether the field holds the value of a refused post.
     pub(super) invalid: bool,
+    /// The field's value (stored, or posted and refused): a select marks
+    /// the option of that key, none when it offers no such option.
+    pub(super) value: String,
 }
 
 /// A post PHP refuses: the form shows the posted values (`posted`, by
@@ -222,7 +225,7 @@ async fn render<S: WebState>(
                     ),
                     None,
                 ),
-                Some(Control::Text) => (None, Some(current.into_owned())),
+                Some(Control::Text) => (None, Some(current.to_string())),
                 None => (None, None),
             };
             FieldView {
@@ -234,6 +237,7 @@ async fn render<S: WebState>(
                 invalid: refusal
                     .as_ref()
                     .is_some_and(|refused| refused.invalid == setting.key),
+                value: current.into_owned(),
             }
         })
         .collect();
@@ -376,11 +380,14 @@ fn refusal<S: WebState>(
         return None;
     };
     // `wip/system-tail-5`: a value a select doesn't offer (an unknown time
-    // zone or translation): PHP's exception lists the options' keys.
-    if let Some(message) = settings
-        .iter()
-        .find(|setting| setting.key == *key)
-        .and_then(|setting| setting.select_refusal(context, value))
+    // zone or translation): PHP's exception lists the options' keys. The
+    // form shows it again selecting no option, unless a numeric text
+    // (`01`, ` 1`, `1e0`) matches a key loosely (`==`): PHP's.
+    if (!looks_numeric(text) || is_canonical_integer(text))
+        && let Some(message) = settings
+            .iter()
+            .find(|setting| setting.key == *key)
+            .and_then(|setting| setting.select_refusal(context, value))
     {
         return Some(Refused {
             posted: posted
@@ -409,9 +416,35 @@ fn refusal<S: WebState>(
     })
 }
 
+/// Whether PHP 8 could read `text` as a number (a numeric string, with
+/// leading or trailing whitespace), broadly: anything a float parse takes.
+fn looks_numeric(text: &str) -> bool {
+    let trimmed = text.trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    trimmed.parse::<f64>().is_ok() || trimmed.starts_with('.') || trimmed.ends_with('.')
+}
+
+/// `0`, `7`, `-3`: an integer in the form PHP prints it, which `==`
+/// matches to the same key only.
+fn is_canonical_integer(text: &str) -> bool {
+    text.parse::<i64>()
+        .is_ok_and(|number| number.to_string() == text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `wip/system-tail-5`: the refusals Rust draws are those whose value
+    /// no key matches loosely either.
+    #[test]
+    fn numeric_texts_which_match_loosely_are_told_apart() {
+        for text in ["7", "0", "-3", "Mars/Olympus", "bogus", "1a"] {
+            assert!(!looks_numeric(text) || is_canonical_integer(text), "{text}");
+        }
+        for text in ["01", " 1", "1 ", "1e0", "1.0", "+1", ".5", "1."] {
+            assert!(looks_numeric(text) && !is_canonical_integer(text), "{text}");
+        }
+    }
 
     /// `wip/people-tail-5` review: a save of the global defaults never
     /// reaches the editor, which writes the viewer's preferences.

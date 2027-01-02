@@ -2998,9 +2998,13 @@ SYSTEM_TAIL_4_VISITOR_PAGES = [
 # policy exception) and of a diff in a repository (the repository as the
 # extended policy), searches with uppercase Latin letters, and the
 # redirects and robots.txt Rust answers (now marked as its pages are:
-# object names, search box jumps, a menu's configuration, the favicon), as
-# alice and admin. Nothing here writes but the searches' saved queries
-# (PHP's page first: both sides find the row); no seed.
+# object names, search box jumps, a menu's configuration, the favicon),
+# the "Unknown Object" handles of revisions, diffs and projects which don't
+# exist, and the invites' list and its "Saved Queries" (administrators';
+# PHP's 403 for alice), as alice and admin, after `seed-system-tail-5.py`
+# (invites, for admin's list; the list is the same without it, empty).
+# Nothing here writes but the searches' saved queries (PHP's page first:
+# both sides find the row).
 SYSTEM_TAIL_5_PAGES = [
     f"/typeahead/help/{source}/" for source in (
         "NoSuchDatasource", "ManiphestTaskPriorityDatasource",
@@ -3013,7 +3017,9 @@ SYSTEM_TAIL_5_PAGES = [
     "/search/?query=%C3%96lm%C3%BChle", "/search/?query=%C3%89T%C3%89%20%C5%81%C3%B3d%C5%BA",
     "/object/F1/", "/object/@alice/", "/object/D1/", "/object/R2/", "/search/?query=F1",
     "/search/?query=u%20alice", "/project/3/item/configure/",
-    "/home/menu/builtin/home.dashboard/", "/favicon.ico", "/robots.txt"]
+    "/home/menu/builtin/home.dashboard/", "/favicon.ico", "/robots.txt"] + [
+    f"/search/handle/PHID-{kind}-nothing00000000000000/" for kind in ("DREV", "DIFF", "PROJ")] + [
+    "/people/invite/", "/people/invite/query/all/", "/people/invite/query/edit/"]
 # The same for a logged-out visitor of a public install (the diffs are
 # hidden from them: the login page of their policy dialogs), with the
 # policy dialogs of applications whose policy is a custom one (its rules,
@@ -3627,6 +3633,12 @@ NEW_FILE_LISTS = ("diffusion-files", "logged-out-6-anonymous")
 NORMALIZE_FILES = os.environ.get("PAGE_COMPARE_NAME_FILES") == "1"
 
 
+# The page of a file a request makes (a raw file view's redirect: each
+# side writes its own file, `newFromFileData()`), in the lists of
+# `NEW_FILE_LISTS`.
+NEW_FILE_PAGE = re.compile(r"^(https?://[^/]+/)F[0-9]+$")
+
+
 def name_files(body):
     """The page with its file PHIDs and keys named in order."""
     named = {}
@@ -3663,7 +3675,7 @@ def fetch_phabricator(path, phsid, rust):
         location = next((line.split(":", 1)[1].strip() for line in head.split("\r\n")
                          if line.lower().startswith("location:")), None)
         if NORMALIZE_FILES and location:
-            location = name_files(location)
+            location = NEW_FILE_PAGE.sub(r"\1F<new>", name_files(location))
         body = f"Location: {location}\n{body}"
     cookies = [NEXT_URI_TIME.sub("next_uri=<time>%2C", CLIENT_ID.sub("phcid=<client>", ANONYMOUS_TOKEN.sub(
                    "phsid=<anonymous>",

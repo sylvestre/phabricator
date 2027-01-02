@@ -994,30 +994,9 @@ async fn robots_favicon_and_typeahead_help(test_db: &TestDatabase) {
         ALICE,
     )
     .await;
-    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(response.headers().get(FALLBACK_HEADER).is_none());
-    let warning = String::from_utf8(
-        body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(
-        warning.contains(
-            "<div class=\"exception-message\">Undefined array key &quot;description&quot;</div>"
-        ),
-        "{warning}"
-    );
-    assert!(
-        warning.contains("Unhandled Exception (&quot;RuntimeException&quot;)"),
-        "{warning}"
-    );
-    // A redirect Rust answers to a `GET` is marked as its pages are
-    // (`wip/system-tail-5`), so the parity scripts compare it.
-    let response = get(test_db, "/object/@alice/", ALICE).await;
-    assert_eq!(response.status(), StatusCode::FOUND);
-    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    // The handler's exception, which the error pages' layer draws (the
+    // page: `styles.rs`).
+    assert_eq!(fallback_reason(&response), "PHP's unhandled exceptions");
     let response = get(
         test_db,
         "/typeahead/help/PhabricatorPeopleDatasource/?parameters=%7B%7D",

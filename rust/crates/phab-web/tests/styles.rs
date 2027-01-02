@@ -4965,16 +4965,91 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
     test_db
         .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
         .await;
-    for path in ["/people/invite/", "/people/invite/send/"] {
-        let response = get(&test_db, path, Some(ALICE)).await;
+    let response = get(&test_db, "/people/invite/send/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the invites of an install");
+    administrators_invite_list(&test_db).await;
+    invite_form_posts(&test_db, true).await;
+    test_db.drop_databases().await;
+}
+
+/// `wip/system-tail-5`: the invites' list of an administrator (alice):
+/// "All", empty then with an invite bob accepted; the "Saved Queries"
+/// page; the advanced search and the modern style stay PHP's.
+async fn administrators_invite_list(test_db: &TestDatabase) {
+    // The chrome of administrators counts the setup issues PHP recorded.
+    record_setup_issues(test_db, "[]", NOW - 60).await;
+    test_db
+        .execute(
+            "CREATE TABLE IF NOT EXISTS `{ns}_user`.user_authinvite ( \
+               id int(10) unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, \
+               authorPHID varbinary(64) NOT NULL, \
+               emailAddress varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL, \
+               verificationHash binary(12) NOT NULL, \
+               acceptedByPHID varbinary(64) DEFAULT NULL, \
+               dateCreated int(10) unsigned NOT NULL, \
+               dateModified int(10) unsigned NOT NULL, \
+               phid varbinary(64) NOT NULL) \
+               ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+        )
+        .await;
+    for path in ["/people/invite/", "/people/invite/query/all/"] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(
+            page.contains("<td colspan=\"4\">No data available.</td>"),
+            "{path}: {page}"
+        );
+        assert!(page.contains("<th class=\"right\">Invited</th>"), "{path}");
+        assert!(
+            page.contains("<a href=\"/people/invite/send/\" class=\"phui-crumbs-action\""),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains("<span class=\"phui-crumb-name\"> Invites</span>"),
+            "{path}"
+        );
+    }
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_authinvite (authorPHID, emailAddress, \
+               verificationHash, acceptedByPHID, dateCreated, dateModified, phid) VALUES \
+             ((SELECT phid FROM `{ns}_user`.user WHERE userName = 'alice'), \
+               'first@example.com', 'aaaaaaaaaaaa', \
+               (SELECT phid FROM `{ns}_user`.user WHERE userName = 'bob'), 1, 1, \
+               'PHID-AINV-first'), \
+             ((SELECT phid FROM `{ns}_user`.user WHERE userName = 'alice'), \
+               'second<@example.com', 'bbbbbbbbbbbb', NULL, 2, 2, 'PHID-AINV-second')",
+        )
+        .await;
+    let response = get(test_db, "/people/invite/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    let second = page
+        .find("second&lt;@example.com")
+        .expect("the second invite");
+    let first = page.find("first@example.com").expect("the first invite");
+    assert!(second < first, "newest first: {page}");
+    assert!(page.contains(">bob</a>"), "{page}");
+    assert!(!page.contains("No data available."), "{page}");
+    let response = get(test_db, "/people/invite/query/edit/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(text(response).await.contains("Saved Queries"));
+    for (path, cookie) in [
+        ("/people/invite/query/advanced/", ALICE),
+        ("/people/invite/", ALICE_MODERN),
+    ] {
+        let response = get(test_db, path, Some(cookie)).await;
         assert_eq!(
             fallback_reason(&response),
             "the invites of an install",
             "{path}"
         );
     }
-    invite_form_posts(&test_db, true).await;
-    test_db.drop_databases().await;
+    test_db
+        .execute("DELETE FROM `{ns}_user`.user_authinvite")
+        .await;
 }
 
 /// `wip/people-tail-5`: the empty advanced searches of the settings list
@@ -18792,6 +18867,51 @@ async fn visitors_get_phps_answers_on_home_menu_forms() {
     test_db.drop_databases().await;
 }
 
+/// `wip/system-tail-5`: the help of the test datasource, PHP's warning
+/// (its `getDatasourceFunctions()` has no description), drawn whatever
+/// the token, for users and visitors of a public install alike.
+#[tokio::test]
+async fn the_test_datasource_help_is_php_warning() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let path = "/typeahead/help/PhabricatorTypeaheadTestNumbersDatasource/";
+    for response in [
+        get(&test_db, path, Some(ALICE)).await,
+        get_logged_out(&test_db, path, None).await,
+    ] {
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{reason:?}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains(
+                "<div class=\"exception-message\">Undefined array key &quot;description&quot;</div>"
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains("Unhandled Exception (&quot;RuntimeException&quot;)"),
+            "{page}"
+        );
+    }
+    // A redirect Rust answers to a `GET` is marked as its pages are, so
+    // the parity scripts compare it.
+    let response = get(&test_db, "/object/@alice/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    test_db.drop_databases().await;
+}
+
 /// `/policy/explain/PHID-DIFF-.../view/` (`wip/system-tail-3`): a diff of
 /// a revision inherits its policies (the revision's tag, the most open
 /// policy), a diff without one has its own and its author's rule.
@@ -18844,20 +18964,20 @@ async fn policies_of_diffs_are_explained() {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
     }
-    for (path, reason) in [
-        (
-            "/policy/explain/PHID-DIFF-73/view/",
-            "the policies of objects the viewer can't see",
-        ),
-        // The repository's (here missing) view policy hides it.
-        (
-            "/policy/explain/PHID-DIFF-74/view/",
-            "the policies of objects the viewer can't see",
-        ),
-    ] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(fallback_reason(&response), reason, "{path}");
-    }
+    // Bob's diff: the policy exception (`wip/system-tail-5`).
+    let response = get(&test_db, "/policy/explain/PHID-DIFF-73/view/", Some(ALICE)).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert!(reason.is_none(), "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("You Shall Not Pass: Restricted Differential Diff"),
+        "{page}"
+    );
+    assert!(page.contains("The author of a diff can see it."), "{page}");
+    // The repository doesn't exist: the extended check's `<bad-ref>`
+    // rejection is PHP's.
+    let response = get(&test_db, "/policy/explain/PHID-DIFF-74/view/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a diff the viewer can't see");
     test_db.drop_databases().await;
 }
 
@@ -19043,13 +19163,48 @@ async fn handles_of_commits_and_repositories_render_in_the_phabricator_style() {
             "{path}"
         );
     }
-    // The modern style of a hidden object and query strings stay PHP's.
-    for (path, cookie, reason) in [
+    // An object which doesn't exist: the "Unknown Object" handle, with the
+    // icon of its type (Differential's for revisions and diffs).
+    for (path, name) in [
         (
             "/search/handle/PHID-DREV-missing/",
-            ALICE,
-            "handles of objects which don't exist",
+            "Unknown Object (Differential Revision)",
         ),
+        (
+            "/search/handle/PHID-DIFF-missing/",
+            "Unknown Object (Differential Diff)",
+        ),
+        (
+            "/search/handle/PHID-PROJ-missing/",
+            "Unknown Object (Project)",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(
+            page.contains(&format!("<td class=\"wide\">{name}</td>")),
+            "{path}: {page}"
+        );
+        assert!(page.contains("phui-tag-blue"), "{path}: {page}");
+        assert!(!page.contains("fa-lock"), "{path}: {page}");
+        let icon = if path.contains("PROJ") {
+            "fa-briefcase bluegrey"
+        } else {
+            "fa-cog"
+        };
+        assert!(
+            page.contains(&format!("phui-font-fa {icon}\"")),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains(&format!("<span class=\"phui-handle\">{name}</span>")),
+            "{path}: {page}"
+        );
+    }
+    // The modern style of a hidden object and query strings stay PHP's.
+    for (path, cookie, reason) in [
         (
             "/search/handle/PHID-CMIT-bobs/",
             ALICE_MODERN,

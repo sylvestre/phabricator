@@ -197,6 +197,196 @@ pub(crate) async fn invites<S: WebState>(
     Err(PageError::Fallback("the invites of an install"))
 }
 
+/// `GET /people/invite/` and `/people/invite/query/{key}/` in the
+/// Phabricator style (`wip/system-tail-5`): the builtin "All" (the
+/// engine's form has no field) and the "Saved Queries" page; a page of
+/// invites at most. The advanced search (which PHP saves), saved queries
+/// and the modern style are PHP's, as are the invite form and posts
+/// ([`invites`]).
+pub(crate) async fn invite_list<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    style: Style,
+    headers: HeaderMap,
+    key: Option<Path<String>>,
+    uri: Uri,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    system::require_admin(state, &viewer, application::PEOPLE).await?;
+    let key = key.as_ref().map(|Path(key)| key.as_str());
+    if style != Style::Phabricator || key == Some("advanced") {
+        return Err(PageError::Fallback("the invites of an install"));
+    }
+    let invite = invite_action(state, &viewer).await?;
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            &viewer,
+            &headers,
+            &INVITE_ENGINE,
+            (uri.query(), vec![invite]),
+        )
+        .await;
+    }
+    let (key, title) = INVITE_ENGINE
+        .check(state, &viewer, key, uri.query())
+        .await?;
+    let invites = load_invites(state.database(), INVITE_PAGE_SIZE + 1).await?;
+    if invites.len() > INVITE_PAGE_SIZE {
+        return Err(PageError::Fallback("more than a page of invites"));
+    }
+    let phids: Vec<Phid> = invites
+        .iter()
+        .flat_map(|invite| {
+            std::iter::once(&invite.author_phid).chain(invite.accepted_by_phid.as_ref())
+        })
+        .filter(|phid| !phid.is_empty())
+        .map(|phid| Phid::new(phid.as_str()))
+        .collect();
+    let handles = PageHandles::load(state, &viewer, &phids).await?;
+    let frame = Frame::load(state, &viewer, &headers).await?;
+    // Rendered once first, so that what it can't render goes to PHP.
+    invite_table(&mut Resources::new(0), &frame.chrome, &invites, &handles)?;
+    let chrome = &frame.chrome;
+    let path = match key {
+        "all" if uri.path() == "/people/invite/" => "/people/invite/".to_owned(),
+        key => format!("/people/invite/query/{key}/"),
+    };
+    let query = search_page::Query {
+        key,
+        title,
+        controls: Vec::new(),
+        crumb_actions: vec![invite],
+        result_actions: Vec::new(),
+        table: true,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            invite_table(resources, chrome, &invites, &handles).unwrap_or_default()
+        }),
+    };
+    search_page::render(
+        state,
+        &viewer,
+        &headers,
+        &path,
+        &INVITE_ENGINE,
+        &frame,
+        Resources::new(0),
+        query,
+    )
+}
+
+/// The engine's page (`getPageSize()`'s default).
+const INVITE_PAGE_SIZE: usize = 100;
+
+/// `PhabricatorAuthInviteSearchEngine`, under People's controller
+/// (`PhabricatorPeopleInviteListController`, whose crumbs add "Invites").
+const INVITE_ENGINE: Engine = Engine {
+    class: "PhabricatorAuthInviteSearchEngine",
+    base: "/people/invite/",
+    application_uri: "/people/",
+    parent_crumbs: &[("Invites", "/people/invite/")],
+    application: &crate::people_search::PEOPLE,
+    builtins: &[("all", "All")],
+    can_export: false,
+    can_use_in_panel: false,
+    menu_crumb_actions: false,
+    application_crumb: None,
+    more_navigation: &[],
+};
+
+/// "Invite Users": disabled, as a workflow, for viewers without the
+/// capability to create users.
+async fn invite_action<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<crate::phui::views::CrumbAction, PageError> {
+    let can_invite = crate::favorites::has_application_capability(
+        state,
+        &viewer.user.viewer(),
+        application::PEOPLE,
+        ("people.create.users", "admin"),
+    )
+    .await?;
+    Ok(crate::phui::views::CrumbAction {
+        name: "Invite Users".to_owned(),
+        href: "/people/invite/send/".to_owned(),
+        icon: Some("fa-plus-square".to_owned()),
+        workflow: !can_invite,
+        disabled: !can_invite,
+    })
+}
+
+/// A row of `auth_invite`.
+struct Invite {
+    email: String,
+    author_phid: String,
+    accepted_by_phid: Option<String>,
+    date_created: i64,
+}
+
+/// The newest invites first (`PhabricatorAuthInviteQuery`'s order).
+async fn load_invites(database: &Database, limit: usize) -> Result<Vec<Invite>, PageError> {
+    let sql = format!(
+        "SELECT emailAddress, authorPHID, acceptedByPHID, dateCreated FROM {} \
+         ORDER BY id DESC LIMIT ?",
+        database.table("user", "user_authinvite")
+    );
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(u64::try_from(limit).unwrap_or(u64::MAX))
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    rows.iter()
+        .map(|row| {
+            Ok(Invite {
+                email: rows::text(row, "emailAddress")?,
+                author_phid: rows::text(row, "authorPHID")?,
+                accepted_by_phid: rows::opt_text(row, "acceptedByPHID")?,
+                date_created: rows::int(row, "dateCreated")?,
+            })
+        })
+        .collect::<Result<_, DbError>>()
+        .map_err(PageError::from)
+}
+
+/// `renderResultList()`: address, author, the user who accepted, date.
+fn invite_table(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    invites: &[Invite],
+    handles: &PageHandles,
+) -> Result<String, PageError> {
+    let mut rows = Vec::with_capacity(invites.len());
+    for invite in invites {
+        let mut link = |phid: Option<&str>| -> Result<Option<String>, PageError> {
+            phid.filter(|phid| !phid.is_empty())
+                .map(|phid| handles.link(resources, &Phid::new(phid), false))
+                .transpose()
+        };
+        let author = link(Some(&invite.author_phid))?;
+        let accepted = link(invite.accepted_by_phid.as_deref())?;
+        rows.push(vec![
+            Some(escape(&invite.email)),
+            author,
+            accepted,
+            Some(escape(&chrome.datetime(invite.date_created))),
+        ]);
+    }
+    let table = TableView {
+        headers: ["Email Address", "Sent By", "Accepted By", "Invited"]
+            .map(str::to_owned)
+            .to_vec(),
+        column_classes: vec!["", "", "wide", "right"],
+        rows,
+        zebra: true,
+        ..TableView::default()
+    };
+    Ok(table.render(resources))
+}
+
 /// `GET /people/logs/query/{key}/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,

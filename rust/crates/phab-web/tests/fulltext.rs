@@ -393,11 +393,11 @@ async fn other_requests_go_to_php(test_db: &TestDatabase) {
     assert!(all.contains("Edit Query"), "{all}");
     assert!(!all.contains("Save Query"), "{all}");
     let open = page(test_db, "/search/query/advanced/?query=open", ALICE).await;
-    assert!(open.contains("<title>Query: Open Documents</title>"), "{open}");
     assert!(
-        open.contains(r#"value="open" checked="checked""#),
+        open.contains("<title>Query: Open Documents</title>"),
         "{open}"
     );
+    assert!(open.contains(r#"value="open" checked="checked""#), "{open}");
     let response = get(test_db, "/search/query/missing00001/", ALICE).await;
     assert_ne!(response.status(), StatusCode::OK);
 }

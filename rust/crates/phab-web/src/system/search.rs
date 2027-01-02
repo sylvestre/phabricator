@@ -1222,15 +1222,30 @@ async fn hidden_handle_phabricator<S: WebState>(
 ) -> Result<Response, PageError> {
     use crate::phui::views::{Icon, Tag};
     no_handle_query(query)?;
-    let (application, type_name) = match phid.phid_type() {
-        PhidType::COMMIT => ("PhabricatorDiffusionApplication", "Diffusion Commit"),
-        PhidType::REPOSITORY => ("PhabricatorDiffusionApplication", "Repository"),
+    // The type's application, name and icon (`getTypeIcon()`: the
+    // application's unless the type has its own).
+    let (application, type_name, type_icon) = match phid.phid_type() {
+        PhidType::COMMIT => (
+            "PhabricatorDiffusionApplication",
+            "Diffusion Commit",
+            "fa-code",
+        ),
+        PhidType::REPOSITORY => ("PhabricatorDiffusionApplication", "Repository", "fa-code"),
         PhidType::REVISION => (
             "PhabricatorDifferentialApplication",
             "Differential Revision",
+            "fa-cog",
         ),
-        PhidType::DIFF => ("PhabricatorDifferentialApplication", "Differential Diff"),
-        _ => ("PhabricatorProjectApplication", "Project"),
+        PhidType::DIFF => (
+            "PhabricatorDifferentialApplication",
+            "Differential Diff",
+            "fa-cog",
+        ),
+        _ => (
+            "PhabricatorProjectApplication",
+            "Project",
+            "fa-briefcase bluegrey",
+        ),
     };
     if !harbormaster::can_use(state, viewer, application).await? {
         return Err(PageError::Fallback(
@@ -1244,15 +1259,17 @@ async fn hidden_handle_phabricator<S: WebState>(
         // A revision, a project or a diff without a revision the viewer
         // can't see: the handle `PhabricatorHandleQuery` filters
         // ("Restricted <type>", no URI); one which doesn't exist is an
-        // "Unknown Object", PHP's, as is a diff whose revision the viewer
-        // can't see (`willFilterPage()` drops it without a policy
-        // rejection).
-        if !exists(state, phid).await? {
-            return Err(PageError::Fallback("handles of objects which don't exist"));
-        }
+        // "Unknown Object (<type>)", as is a diff whose revision the
+        // viewer can't see (`willFilterPage()` drops it without a policy
+        // rejection), with the type's icon (`wip/system-tail-5`).
+        let name = if exists(state, phid).await? {
+            format!("Restricted {type_name}")
+        } else {
+            format!("Unknown Object ({type_name})")
+        };
         harbormaster::Handle {
-            name: format!("Restricted {type_name}"),
-            full_name: format!("Restricted {type_name}"),
+            full_name: name.clone(),
+            name,
             uri: None,
             closed: false,
         }
@@ -1279,7 +1296,7 @@ async fn hidden_handle_phabricator<S: WebState>(
         )
     } else {
         (
-            "fa-code",
+            type_icon,
             "blue",
             format!(
                 "<span class=\"phui-handle\">{}</span>",

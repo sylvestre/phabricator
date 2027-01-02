@@ -903,7 +903,26 @@ async fn saves_php_refuses_go_to_php() {
             1,
             "{field}: {page}"
         );
+        // The refused value selects no option (not the default's).
+        let select = page
+            .split(&format!("name=\"{field}\">"))
+            .nth(1)
+            .and_then(|rest| rest.split("</select>").next())
+            .unwrap_or_else(|| panic!("{field}: {page}"));
+        assert!(!select.contains("selected"), "{field}: {select}");
     }
+    // A numeric text PHP's `==` matches to a key (`01` and Monday): PHP's.
+    let response = post(
+        &test_db,
+        "/settings/user/alice/page/datetime/",
+        &[
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("week-start-day", "01"),
+        ],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "settings PHP refuses");
     assert_eq!(preferences(&test_db).await, Vec::<String>::new());
     assert_eq!(tasks(&test_db).await, Vec::new());
 
