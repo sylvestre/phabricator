@@ -4446,11 +4446,12 @@ def files_edits(viewer, minted, csrf, record):
     post("rename", [("name", f"renamed-{name}"), ("alt", "a note"), ("policy.view", policy)], [])
 
 
-def parity_copy(environ, proxy, database):
+def parity_copy(environ, proxy, database, php=None):
     """The parity copy `PARITY_COPY` names, when `proxy` is its proxy (the
-    port `parity-copy.sh` wrote in `/tmp/parity-<copy>/port`) and
-    `database` its database (`<copy>-db`); else the script stops. The
-    modes that have PHP write check it before any request."""
+    port `parity-copy.sh` wrote in `/tmp/parity-<copy>/port`), `database`
+    its database (`<copy>-db`) and `php`, when given, its PHP container
+    (`<copy>-php`); else the script stops. The modes that have PHP write
+    check it before any request."""
     copy = environ.get("PARITY_COPY", "")
     if not re.fullmatch(r"fab[0-9]+", copy):
         raise SystemExit("PARITY_COPY must name a parity copy: "
@@ -4464,6 +4465,8 @@ def parity_copy(environ, proxy, database):
         raise SystemExit(f"PHAB_COMPARE_PROXY {proxy!r} isn't {copy}'s proxy")
     if database != f"{copy}-db":
         raise SystemExit(f"PHAB_COMPARE_DB {database!r} isn't {copy}'s database")
+    if php is not None and php != f"{copy}-php":
+        raise SystemExit(f"PHAB_COMPARE_PHP {php!r} isn't {copy}'s PHP container")
     return copy
 
 
@@ -4473,7 +4476,7 @@ def php_thumbnails():
     nginx hands PHP the 421s of transforms not made yet; returns how many
     it asked. A copy only, reads and requests alike: PHP stores new
     files."""
-    parity_copy(os.environ, PROXY, DB)
+    parity_copy(os.environ, PROXY, DB, PHP)
     asked = 0
     for phid, key in query(
             "SELECT phid, secretKey FROM phabricator_file.file "
@@ -5543,6 +5546,10 @@ def main():
     parser.add_argument("--cold-caches", action="store_true",
                         help="delete the caches PHP fills as it draws pages first")
     args = parser.parse_args()
+    if args.thumbnails:
+        # PHP writes files: the copy is checked before the sessions, the
+        # favicon and the census write anything.
+        parity_copy(os.environ, PROXY, DB, PHP)
     if args.search_corpus:
         import json
         minted = sessions([args.search_corpus])

@@ -567,6 +567,59 @@ class FilesTail5ScriptsTest(unittest.TestCase):
                 sweep.php_thumbnails()
         self.assertEqual(calls, [])
 
+    def run_sweep(self, sweep, argv, environ):
+        calls = []
+        with mock.patch.object(sweep.subprocess, "run",
+                               side_effect=lambda *a, **k: calls.append(a)), \
+                mock.patch.object(sweep.sys, "argv", ["fallback-sweep.py", *argv]), \
+                mock.patch.dict(os.environ, environ, clear=True):
+            with self.assertRaises(SystemExit):
+                sweep.main()
+        return calls
+
+    def test_files_thumbnails_refuse_before_sessions_without_a_copy(self):
+        sweep = load_script("fallback_sweep", "fallback-sweep.py")
+        self.assertEqual(self.run_sweep(sweep, ["--files", "--thumbnails"], {}), [])
+
+    def with_port_file(self, copy, port):
+        path = f"/tmp/parity-{copy}/port"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(port)
+        self.addCleanup(shutil.rmtree, os.path.dirname(path))
+
+    def test_parity_copy_checks_the_php_container(self):
+        sweep = load_script("fallback_sweep", "fallback-sweep.py")
+        self.with_port_file("fab999", "1999")
+        environ = {"PARITY_COPY": "fab999"}
+        proxy = "http://127.0.0.1:1999"
+        self.assertEqual(sweep.parity_copy(environ, proxy, "fab999-db", "fab999-php"), "fab999")
+        with self.assertRaises(SystemExit):
+            sweep.parity_copy(environ, proxy, "fab999-db", "phabricator-phabricator-1")
+        with self.assertRaises(SystemExit):
+            sweep.parity_copy(environ, "http://localhost:1090", "fab999-db", "fab999-php")
+        with mock.patch.object(sweep, "PROXY", proxy), \
+                mock.patch.object(sweep, "DB", "fab999-db"), \
+                mock.patch.object(sweep, "PHP", "phabricator-phabricator-1"):
+            self.assertEqual(self.run_sweep(sweep, ["--files", "--thumbnails"], environ), [])
+
+    def test_the_files_seed_writes_in_one_transaction(self):
+        seed = load_script("seed_files_tail_5", "seed-files-tail-5.py")
+        sent = []
+
+        def mysql(database, sql):
+            sent.append(sql)
+            if "storageHandle" in sql:
+                return "12\tabc\t99"
+            return "0"
+        with mock.patch.object(seed, "copy_database", return_value="fab65-db"), \
+                mock.patch.object(seed, "mysql", side_effect=mysql):
+            seed.main()
+        writes = [sql for sql in sent if "INSERT" in sql]
+        self.assertEqual(len(writes), 1)
+        self.assertTrue(writes[0].startswith("SET autocommit = 0;\nSTART TRANSACTION;\n"))
+        self.assertTrue(writes[0].endswith("\nCOMMIT;"))
+
     def test_the_files_seed_writes_nothing_over_existing_blobs(self):
         seed = load_script("seed_files_tail_5", "seed-files-tail-5.py")
         sent = []
