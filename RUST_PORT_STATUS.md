@@ -10849,4 +10849,7 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 8").
   proxy; visitor and hidden-project guards in the commit page test. Tests fail on the old
   code (the commit page's and `test_page_compare.py`'s; the revision test is a guard, revisions
   already went to PHP for visitors by another check).
-- **Parity-all**: PARITY_ALL.
+- **Parity-all** (release build of 4669680641, fresh fab65 and fab66): writes 1873 / 60 / 0
+  (1933), web-writes 3286 / 159 / 0 (3445), verdicts == scenarios: the tag's totals exactly
+  (no corpus added or changed). Output in `/home/sylvestre/parity-runs/diffusion-tail-8`.
+  Workspace tests after the review fixes: 2421 passed, 0 failed (210 binaries); clippy clean.
