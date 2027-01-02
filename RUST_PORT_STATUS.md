@@ -10772,3 +10772,4 @@ rust/FALLBACK_AUDIT.md has the tables ("Dashboards, panels, portals and menus, f
   195 / 0 / 0. Workspace tests with MySQL (13320) 2420 passed / 0 failed; the dashboard tests
   again after the last fix; nginx routing 581 ok / 0 other; `test_page_compare.py` OK;
   `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
+- **Write parity** (release build of 4bd46bf35e, fresh fab72 and fab73, after the review fix): full `parity-all.sh`: writes 1873 / 60 / 0 (1933), web-writes 3286 / 159 / 0 (3445), as at the tag, verdicts == scenarios. The review (coordinator, read-only) found one low issue: "public" checked as the view policy also let the editor set it as the edit policy (one flat list); fixed in 4bd46bf35e with per-capability checks and a test; the dashboard lists and the after-census were run again on fresh copies with the same results.

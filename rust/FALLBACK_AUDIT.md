@@ -3553,3 +3553,5 @@ The first after-run on the public copy asked 57 fewer link requests (PHP's pages
 Kept with PHP: the edit form's policy exception (`/portal/edit/<id>/` for a viewer who can't edit), projects the actor can't see, milestones and policies which would exclude the actor, "public" as an edit policy, view policy changes of objects with files PHP would scramble, nonexistent projects in policy transactions, tags posted both as a list and as text.
 
 Evidence: page-compare's `dashboards-tail-4` (alice 14 / 0 / 0, admin 13 / 1 / 0) and `dashboards-tail-4-anonymous` (8 / 0 / 0) after the four seeds; tests in `phab-web/tests/styles.rs` and `dashboard_edit.rs`, each failing on the tag's code. No new parity corpus: the writes are the existing `core:view-policy`, `core:edit-policy` and `core:edge` transactions, checked by the tests and by the census's PHP replays.
+
+Checks: full `parity-all.sh` (release build of 4bd46bf35e, fresh fab72 and fab73) writes 1873 / 60 / 0, web-writes 3286 / 159 / 0, as at the tag. Review: one low finding (public kept as the view policy also set as the edit policy), fixed in 4bd46bf35e with a test.
