@@ -147,6 +147,31 @@ class AjaxCompareCopyTest(unittest.TestCase):
             WP.reload_php()
         self.assertEqual(run.call_args[0][0][:4], ["curl", "-q", "--noproxy", ""])
 
+    def test_the_rust_conduit_body_is_curls_without_a_request(self):
+        """write-parity's Rust calls: curl --data-urlencode's body, made in
+        Python (the same bytes, checked against curl on every write
+        corpus), so no request leaves the host."""
+        WP = ajax_compare.WWP.WP
+        params = {"constraints": {"phids": ["PHID-A", "PHID-B"]}, "n": None,
+                  "title": "h\u00e9 ~ & = + / ? # % *!()$,;:@[] \"q\" <b>\n",
+                  "__conduit__": {"token": "api-x"}}
+        self.assertEqual(
+            WP.conduit_body(params),
+            "params=%7B%22constraints%22%3A+%7B%22phids%22%3A+%5B%22PHID-A%22%2C+%22PHID-B"
+            "%22%5D%7D%2C+%22n%22%3A+null%2C+%22title%22%3A+%22h%5Cu00e9+~+%26+%3D+%2B+%2F"
+            "+%3F+%23+%25+%2A%21%28%29%24%2C%3B%3A%40%5B%5D+%5C%22q%5C%22+%3Cb%3E%5Cn%22%2C"
+            "+%22__conduit__%22%3A+%7B%22token%22%3A+%22api-x%22%7D%7D"
+            "&output=json&__conduit__=1")
+        done = unittest.mock.Mock(stdout=b'{"result":null}', stderr=b" 200 ",
+                                  returncode=0)
+        with mock.patch.object(WP.subprocess, "run", return_value=done) as run:
+            try:
+                WP.call("rust", {"method": "conduit.ping"}, "api-x")
+            except Exception:  # what follows the request doesn't matter here
+                pass
+        self.assertTrue(all(c[0][0][0] != "curl" for c in run.call_args_list),
+                        run.call_args_list)
+
 
 class CopyDatabaseTest(unittest.TestCase):
     """page-compare changes the markup cache of a parity copy only."""

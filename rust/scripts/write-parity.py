@@ -61,6 +61,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 
 # Another stack (a copy of the development database, with its own MySQL,
 # PHP and nginx) may be named in the environment.
@@ -496,6 +497,14 @@ class Snapshots:
         raise SystemExit(f"--snapshots verify: {why}")
 
 
+def conduit_body(params):
+    """The body `curl --data-urlencode params=... -d output=json -d
+    __conduit__=1` sends (spaces as `+`, every other byte but
+    `A-Za-z0-9-._~` as `%XX`), made here so no request leaves."""
+    return ("params=" + urllib.parse.quote_plus(json.dumps(params), safe="")
+            + "&output=json&__conduit__=1")
+
+
 def call(side, scenario, token):
     params = dict(scenario.get("params", {}))
     params["__conduit__"] = {"token": token}
@@ -506,10 +515,7 @@ def call(side, scenario, token):
                   "-H", "X-Phab-Skip-Rust: 1", "-x", PROXY,
                   f"{STACK}/api/{scenario['method']}"] + data)
     elif side == "rust":
-        body = subprocess.run(
-            ["curl", "-s", "-o", "/dev/null", "-w", "%{url_effective}",
-             "--get", "http://x/"] + data, capture_output=True,
-            text=True).stdout.split("?", 1)[1]
+        body = conduit_body(params)
         done = subprocess.run(
             ["docker", "exec", WEB, "wget", "-S", "-qO-", "--post-data", body,
              f"http://phab-rust:8080/api/{scenario['method']}"],
