@@ -3939,13 +3939,24 @@ async fn the_revision_page_shows_the_code_and_navigation_php_cached() {
     assert_page_contains(&test_db, "/D2", &[&format!("<p>Summary {nav}.</p>")]).await;
 
     // The typeahead's help is a one-off whose navigation sequences PHP
-    // renders as it fills the cache.
+    // renders as it fills the cache (`preprocessText()`): the search icon
+    // takes the page's first metadata ID, and the main menu's the next
+    // ones, as on PHP's first visit (a cached help keeps the icon's ID
+    // and numbers the menu from 0).
     let path = "/typeahead/help/DifferentialReviewerDatasource/";
-    let response = get(&test_db, path, Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "one-off markup PHP hasn't cached"
-    );
+    assert_page_contains(
+        &test_db,
+        path,
+        &[
+            "<span class=\"remarkup-nav-sequence\"><span class=\"phui-tag-view \
+             phui-tag-type-shade phui-tag-grey phui-tag-shade phui-tag-icon-view \"><span \
+             class=\"phui-tag-core \"><span class=\"visual-only phui-icon-view phui-font-fa \
+             fa-search\" data-meta=\"0_0\" aria-hidden=\"true\"></span></span></span></span>",
+            "phabricator-expand-application-menu\" data-sigil=\"jx-toggle-class\" \
+             data-meta=\"0_1\"",
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 

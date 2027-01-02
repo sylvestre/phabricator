@@ -3526,3 +3526,36 @@ What stays PHP's, and why:
 - MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope; Mercurial (commit names are only read from the database).
 
 Evidence: `parity/web-writes/differential-tail-9-alice.json` (11: the edit form posted unchanged, with the bug ID's spaces, without a test plan; D6's commit selector by filter, exclusion, name, PHID, hash and short hash; the dialog's workflow opening), `parity/web-writes-public/differential-tail-9-anonymous.json` (4: visitors' Login Required dialogs and login page), page-compare's `differential-tail-9` and `differential-tail-9-anonymous`; tests `relationships.rs` (`the_commit_source_lists_commits_like_php`, `the_commit_dialog_is_phps`, `reads_commit_names_like_php`), `revision_edit.rs` (`a_form_posted_unchanged_saves_the_revision_as_php_does`), `styles.rs` (builtin "Edit Query", changeset queries for users and visitors, the test plan's error), `anonymous.rs` (the Login Required dialogs), unit tests of `revision_view` (`raw_diffs_are_named_like_phps`, `diff_parameters_are_plain_ids`). No seed script.
+
+## Cold markup caches: pages PHP renders without a markup cache row (`wip/cold-markup-1`)
+
+From `fabrique-20270101.2` (2149a6ac51), on fresh copies of the dump (`cebu-20261216.sql`), release builds: each side on its own fresh copy, the tag's binary then the branch's, `fallback-sweep.py --viewers alice,admin,emilio,valentin --remarkup --cold-caches` then `--differential --cold-caches` (the markup cache, inline line maps and contexts deleted first, as `cold_caches()` does).
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| users `--remarkup --cold-caches` | 52 of 5,244 | 52 of 5,244 |
+| users `--differential --cold-caches` | 153 of 45,243 | 156 of 45,243 |
+
+| Reason (users `--remarkup --cold-caches`) | before | after |
+|---|---|---|
+| remarkup Rust can't render like PHP (construct probes: builds, handles, images...) | 44 | 44 |
+| references the pages don't resolve | 8 | 8 |
+
+| Reason (users `--differential --cold-caches`) | before | after |
+|---|---|---|
+| Bugzilla bug IDs of users without a BMO account | 102 | 102 |
+| Bugzilla bug IDs BMO doesn't confirm | 50 | 50 |
+| internal error (MySQL deadlocks between the census's own concurrent `differential.revision.edit` calls, in the Rust logs) | 1 | 4 |
+
+Neither census asks the typeahead's help, which is the one page the branch ports. Their revision pages, changesets and previews already rendered without a cache row, as PHP does. The page lists measure the change (RUST_PORT_STATUS.md): alice 839 / 0 / 31 → 870 / 0 / 0 on a fresh copy, realdata-anonymous 761 / 12 / 30 → 791 / 12 / 0, and the same again after emptying the caches.
+
+Ported:
+
+1. **The typeahead's help without a cache row** (`system/typeahead_help.rs`, `remarkup::render_phui_view_uncached_too()`): its one-off has `{nav icon=search}`, whose icon PHP's `preprocessText()` renders, numbering its metadata, on the visit that fills `cache_markupcache`. Rust now numbers it at the same point (before the `restore()` views and the chrome) instead of going to PHP ("one-off markup PHP hasn't cached").
+
+Found, nothing to port: the revision pages, changesets and feed stories whose comments hold Review Helper blocks or navigation sequences already render like PHP in both states. Without a row, the early views take new IDs (`number_all_marks()`). With a row, they keep the stored IDs (`cached_early_ids()`). The first-run DIFFERENTs of the tag's page lists (alice 31, realdata-anonymous 30) were page-compare fetching PHP first: PHP's uncached render filled the row that Rust then read. page-compare now compares each side at one cache state at a time (`same_state_verdict()`; see RUST_PORT_STATUS.md).
+
+What stays PHP's, and why:
+
+- Other one-offs with block views and no cache row (`render_phui_views()` and `render_phui_instructions()` callers, dashboards' text panels): several of them number their marks later in the page, or into a `Resources` they throw away, where PHP's new IDs can't be reproduced without checking each caller. The Conduit token handshake stays PHP's by rule.
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope; Mercurial.

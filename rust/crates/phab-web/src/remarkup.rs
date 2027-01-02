@@ -464,7 +464,15 @@ pub(crate) async fn render_phui_oneoff<S: WebState>(
         "{}:oneoff",
         phab_core::hash::digest_for_index(text.as_bytes())
     );
-    let mut outputs = render_phui_cached(state, viewer, &[text], &[fragment], config).await?;
+    let mut outputs = render_phui_cached(
+        state,
+        viewer,
+        &[text],
+        &[fragment],
+        config,
+        Uncached::Fallback,
+    )
+    .await?;
     Ok(outputs.pop().unwrap_or_default())
 }
 
@@ -844,7 +852,22 @@ pub(crate) async fn render_phui_views<S: WebState>(
         .map(|text| oneoff_cache_fragment(text, None))
         .collect();
     let config = phab_app_differential::markup::engine_config(state.config());
-    render_phui_cached(state, viewer, texts, &fragments, config).await
+    render_phui_cached(state, viewer, texts, &fragments, config, Uncached::Fallback).await
+}
+
+/// What [`render_phui_cached()`] does with a text whose block views
+/// (navigation sequences, Review Helper's icons) PHP hasn't cached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Uncached {
+    /// Goes to PHP.
+    Fallback,
+    /// Renders them as PHP does when it fills the cache
+    /// (`loadPreprocessorCaches()` without a row: `preprocessText()`
+    /// renders the block views then, taking the next metadata IDs before
+    /// `postprocessText()` restores the others): their marks stay `early`
+    /// for [`number_marks()`], which numbers them first. Only for a caller
+    /// which numbers the marks where PHP renders the view.
+    RenderNow,
 }
 
 /// [`render_phui_marked()`] of `texts` with `config`, whose block views
@@ -857,6 +880,7 @@ async fn render_phui_cached<S: WebState>(
     texts: &[&str],
     fragments: &[String],
     config: phab_remarkup::Config,
+    uncached: Uncached,
 ) -> Result<Vec<String>, PageError> {
     let mut cached = Vec::with_capacity(texts.len());
     let mut code = CachedCode::default();
@@ -891,7 +915,9 @@ async fn render_phui_cached<S: WebState>(
                     }
                 }
             }
-            None if output.contains(EARLY_MARK) || output.contains("remarkup-nav-sequence") => {
+            None if uncached == Uncached::Fallback
+                && (output.contains(EARLY_MARK) || output.contains("remarkup-nav-sequence")) =>
+            {
                 return Err(PageError::Fallback("one-off markup PHP hasn't cached"));
             }
             None => {}
@@ -917,6 +943,35 @@ pub(crate) async fn render_phui_view<S: WebState>(
     Ok(crate::phui::div("phabricator-remarkup", &output))
 }
 
+/// [`render_phui_view()`], whose block views PHP hasn't cached render as
+/// PHP renders them on the visit which fills the cache: their metadata IDs
+/// are numbered now, before those of the views `restore()` renders
+/// ([`Uncached::RenderNow`]). `resources` must be the page's, at the point
+/// PHP renders the view.
+pub(crate) async fn render_phui_view_uncached_too<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    resources: &mut crate::phui::Resources,
+    text: &str,
+) -> Result<String, PageError> {
+    let fragments = [oneoff_cache_fragment(text, None)];
+    let config = phab_app_differential::markup::engine_config(state.config());
+    let mut output = render_phui_cached(
+        state,
+        viewer,
+        &[text],
+        &fragments,
+        config,
+        Uncached::RenderNow,
+    )
+    .await?
+    .pop()
+    .unwrap_or_default();
+    number_marks(resources, &mut output);
+    resources.require("phabricator-remarkup-css");
+    Ok(crate::phui::div("phabricator-remarkup", &output))
+}
+
 /// [`render_phui_view()`] of form instructions
 /// (`appendRemarkupInstructions()`): a `PHUIRemarkupView` with
 /// `OPTION_PRESERVE_LINEBREAKS` off, whose one-off PHP caches under the
@@ -932,10 +987,17 @@ pub(crate) async fn render_phui_instructions<S: WebState>(
         ..phab_app_differential::markup::engine_config(state.config())
     };
     let fragments = [oneoff_cache_fragment(text, None)];
-    let mut output = render_phui_cached(state, viewer, &[text], &fragments, config)
-        .await?
-        .pop()
-        .unwrap_or_default();
+    let mut output = render_phui_cached(
+        state,
+        viewer,
+        &[text],
+        &fragments,
+        config,
+        Uncached::Fallback,
+    )
+    .await?
+    .pop()
+    .unwrap_or_default();
     number_marks(resources, &mut output);
     resources.require("phabricator-remarkup-css");
     Ok(crate::phui::div("phabricator-remarkup", &output))

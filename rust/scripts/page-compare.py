@@ -1801,6 +1801,38 @@ DIFFERENTIAL_TAIL_9_VISITOR_PAGES = [
     "/search/rel/revision.has-child/PHID-DREV-5fgap3ce554j55iyper7/",
 ]
 
+# `wip/cold-markup-1`: pages whose remarkup holds views PHP renders as it
+# marks the text up (`preprocessText()`: Review Helper's icons, navigation
+# sequences), which take new metadata IDs when PHP renders the text
+# without a markup cache row and keep the IDs of that render once it is
+# cached. Each page is compared with an empty markup cache (Rust first,
+# then PHP, which fills it) and again with the cache PHP filled
+# (`compare_cold_and_warm()`), whatever the copy held before: the revision
+# pages and changesets of the Mozilla sample with Review Helper comments,
+# the typeahead's help, the projects feed. As alice and admin; on a public
+# copy (after `seed-public-install.sh`), the revisions' diffs for a
+# logged-out visitor.
+COLD_MARKUP_1_PAGES = """
+    /D9115 /D9116 /D9118 /D9119 /D9121 /D9123 /D9124 /D9126 /D9127 /D9128 /D9129
+    /D9131 /D9132 /D9133 /D9138 /D9140 /D9143 /D9145 /D9146 /D9147 /D9148 /D9149
+    /D9151 /D9152 /D9153 /D9155 /D9156 /D9157 /D9158
+    /differential/changeset/?ref=91279 /differential/changeset/?ref=91374
+    /differential/changeset/?ref=91611 /differential/changeset/?ref=91618
+    /differential/changeset/?ref=91699
+    /typeahead/help/DifferentialReviewerDatasource/
+    /typeahead/help/PhabricatorPeopleDatasource/
+    /typeahead/help/PhabricatorProjectLogicalDatasource/
+    /typeahead/help/PhabricatorViewerDatasource/
+    /feed/query/projects/
+""".split()
+COLD_MARKUP_1_VISITOR_PAGES = """
+    /D9116?id=9123 /D9121?id=9133 /D9124?id=9138 /D9126?id=9142 /D9127?id=9149
+    /D9128?id=9156 /D9131?id=9164 /D9132?id=9170 /D9133?id=9174 /D9140?id=9194
+    /D9145?id=9203 /D9146?id=9206 /D9147?id=9209
+    /D9116 /D9124 /D9128 /D9131 /D9146
+    /typeahead/help/PhabricatorPeopleDatasource/
+""".split()
+
 # `wip/files-tail-4`, after `seed-files-tail-4.py`, as alice and admin:
 # F9401's timeline (view policies, subscribers, a name) through its source
 # and hexdump engines and its edit form; the detach dialogs of files which
@@ -3075,11 +3107,9 @@ SEARCH_TAIL_5_VISITOR_PAGES = [
     "/project/query/advanced/",
     "/project/query/edit/",
     "/spaces/query/edit/"]
-# Pages whose remarkup PHP renders and caches on its first visit, as
-# production holds it after any visit (`PhabricatorMarkupOneOff`: Rust
-# reads PHP's cache and goes to PHP without it): PHP draws them once
-# before the comparison.
-PHP_FIRST_VISIT_PAGES = set(TYPEAHEAD_CATALOG_HELP_PAGES)
+# The lists whose pages are compared with and without their markup cache
+# rows (`compare_cold_and_warm()`).
+COLD_MARKUP_LISTS = {"cold-markup-1", "cold-markup-1-anonymous"}
 
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
@@ -3245,6 +3275,11 @@ VIEWER_PAGES = {
     "differential-tail-9": DIFFERENTIAL_TAIL_9_PAGES,
     # The pages of `wip/differential-tail-9` for a logged-out visitor.
     "differential-tail-9-anonymous": DIFFERENTIAL_TAIL_9_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/cold-markup-1`, as alice and admin,
+    # each with and without its markup cache rows.
+    "cold-markup-1": COLD_MARKUP_1_PAGES,
+    # The pages of `wip/cold-markup-1` for a logged-out visitor.
+    "cold-markup-1-anonymous": COLD_MARKUP_1_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/files-tail-4`, after
     # `seed-files-tail-4.py`, as alice and admin.
     "files-tail-4": FILES_TAIL_4_PAGES,
@@ -3477,31 +3512,203 @@ def fetch_phabricator(path, phsid, rust):
     return status, body, served
 
 
-def compare_phabricator(phsid, pages):
+# Where `parity-copy.sh` writes the proxy port of copy `<prefix>`.
+COPY_PORT_FILE = "/tmp/parity-{}/port"
+# The table `cache_markupcache` is saved in while a cold-markup list runs.
+MARKUP_CACHE = "phabricator_cache.cache_markupcache"
+MARKUP_CACHE_SAVED = "phabricator_cache.cache_markupcache_page_compare"
+
+
+def copy_database():
+    """The database container of the parity copy compared, or `None`:
+    page-compare only changes the caches of a copy `parity-copy.sh` made,
+    whose database is `<prefix>-db` and whose proxy (`PHAB_COMPARE_PROXY`)
+    is that copy's (`/tmp/parity-<prefix>/port`). Anything else (the
+    shared stack, a container ID, a copy's database behind another proxy)
+    is left alone."""
+    database = os.environ.get("PHAB_COMPARE_DB", "")
+    match = re.fullmatch(r"([a-z][a-z0-9]*)-db", database)
+    if not match:
+        return None
+    try:
+        with open(COPY_PORT_FILE.format(match.group(1))) as port_file:
+            port = port_file.read().strip()
+    except OSError:
+        return None
+    if not port.isdigit() or PROXY not in (f"http://127.0.0.1:{port}",
+                                           f"http://localhost:{port}"):
+        return None
+    return database
+
+
+def sql_quote(value):
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def copy_sql(sql):
+    """Runs `sql` on the copy's database (`copy_database()`, which must
+    be set); its rows."""
+    done = subprocess.run(
+        ["docker", "exec", "-i", copy_database(), "mysql", "-uroot", "-ppassword", "-N"],
+        input=sql, capture_output=True, text=True, check=True)
+    return done.stdout.splitlines()
+
+
+def markup_cache_keys():
+    """The keys of the copy's markup cache rows, or `None` off a copy."""
+    if copy_database() is None:
+        return None
+    return set(copy_sql(f"SELECT cacheKey FROM {MARKUP_CACHE}"))
+
+
+def delete_markup_cache_keys(keys):
+    """Deletes the copy's markup cache rows of `keys` (those PHP wrote
+    while drawing a page), back to what the cache held before."""
+    if copy_database() is None or not keys:
+        return
+    copy_sql(f"DELETE FROM {MARKUP_CACHE} WHERE cacheKey IN "
+             f"({', '.join(sql_quote(key) for key in sorted(keys))})")
+
+
+def save_markup_cache():
+    """Saves the copy's markup cache before a cold-markup list empties it.
+    A saved table left by a run which died before restoring it is the
+    only copy of the cache: it is never dropped or overwritten, the list
+    refuses to run instead (`CREATE TABLE` fails on it)."""
+    try:
+        copy_sql(f"CREATE TABLE {MARKUP_CACHE_SAVED} LIKE {MARKUP_CACHE}; "
+                 f"INSERT INTO {MARKUP_CACHE_SAVED} SELECT * FROM {MARKUP_CACHE}")
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(
+            f"a previous run left its saved cache ({MARKUP_CACHE_SAVED}), or it can't be "
+            f"saved: restore it first ({(error.stderr or '').strip()})") from None
+
+
+def empty_markup_cache():
+    copy_sql(f"DELETE FROM {MARKUP_CACHE}")
+
+
+def restore_markup_cache():
+    """Puts back the rows `save_markup_cache()` saved, and only them, in
+    one transaction; the saved table is dropped only once it committed."""
+    copy_sql(f"START TRANSACTION; DELETE FROM {MARKUP_CACHE}; "
+             f"INSERT INTO {MARKUP_CACHE} SELECT * FROM {MARKUP_CACHE_SAVED}; COMMIT; "
+             f"DROP TABLE {MARKUP_CACHE_SAVED}")
+
+
+def same_state_verdict(cold, warm):
+    """The verdict of a page compared at two cache states, each pair
+    fetched at the same state on both sides: `cold` (PHP and Rust without
+    the page's markup cache rows) and `warm` (both with the rows PHP
+    filled), each `(php_status, php, rust_status, rust, served)`. "same"
+    only if both pairs are the same; DIFFERENT if either differs (the pair
+    which differs is the one shown); a fallback of Rust at either state is
+    PHP's page. Returns the verdict and the pair to show."""
+    for name, (php_status, php, rust_status, rust, served) in (("uncached", cold),
+                                                               ("cached", warm)):
+        pair = (php_status, php, rust_status, rust)
+        if served is None:
+            return f"(PHP serves it {name})", pair
+        if isinstance(served, str):
+            return f"(PHP serves it {name}: {served})", pair
+        if php != rust or php_status != rust_status:
+            return "DIFFERENT", pair
+    return "same", warm[:4]
+
+
+def compare_uncached(path, phsid, filled):
+    """`wip/cold-markup-1`: PHP rendered `path` without markup cache rows
+    and filled them (`filled`, their keys: `loadPreprocessorCaches()`, the
+    block views its `preprocessText()` rendered took new metadata IDs),
+    then Rust read them, so the two pages were fetched at different cache
+    states. Compares again at the same state each time: with the rows PHP
+    filled (PHP, then Rust), then without them (those keys deleted; Rust
+    first, then PHP, which fills them again). `same_state_verdict()`."""
+    php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+    rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+    warm = (php_status, php, rust_status, rust, served)
+    delete_markup_cache_keys(filled)
+    rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+    php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+    cold = (php_status, php, rust_status, rust, served)
+    return same_state_verdict(cold, warm)
+
+
+def compare_cold_and_warm(path, phsid):
+    """The lists of `COLD_MARKUP_LISTS`: `path` with an empty markup
+    cache (Rust first, then PHP, which fills it), then with the rows PHP
+    filled (PHP, then Rust). `same_state_verdict()`. The list saves the
+    cache before and restores it after (`compare_phabricator()`)."""
+    empty_markup_cache()
+    rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+    php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+    cold = (php_status, php, rust_status, rust, served)
+    php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+    rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+    warm = (php_status, php, rust_status, rust, served)
+    return same_state_verdict(cold, warm)
+
+
+def compare_phabricator(phsid, pages, cold_lists=False):
+    if cold_lists:
+        if copy_database() is None:
+            raise SystemExit("the cold-markup lists empty the markup cache: "
+                             "a parity copy only (PHAB_COMPARE_DB and PHAB_COMPARE_PROXY)")
+        import signal
+
+        def terminated(signum, frame):
+            # `kill` runs the `finally` below, which restores the cache.
+            raise SystemExit(f"stopped by signal {signum}")
+        save_markup_cache()
+        previous = signal.signal(signal.SIGTERM, terminated)
+        try:
+            compare_pages(phsid, pages, cold_lists)
+        finally:
+            restore_markup_cache()
+            signal.signal(signal.SIGTERM, previous)
+        return
+    compare_pages(phsid, pages, cold_lists)
+
+
+def compare_pages(phsid, pages, cold_lists):
     print(f"{'page':48} {'php':>4} {'rust':>4}  verdict")
     for path in pages:
-        if path in PHP_FIRST_VISIT_PAGES:
-            fetch_phabricator(path, phsid, rust=False)
+        if cold_lists:
+            verdict, (php_status, php, rust_status, rust) = compare_cold_and_warm(path, phsid)
+            report(path, verdict, php_status, php, rust_status, rust)
+            continue
+        before = None if RUST_FIRST else markup_cache_keys()
         if RUST_FIRST:
             rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
             php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
         else:
             php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+            filled = None if before is None else markup_cache_keys() - before
             rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
         if served is None:
             verdict = "(PHP serves it)"
         elif isinstance(served, str):
             verdict = f"(PHP serves it: {served})"
+        elif not RUST_FIRST and filled:
+            # PHP's page was its first render of texts it hadn't cached,
+            # Rust's read the cache PHP filled: two cache states. Both are
+            # compared again, each at one state on both sides, so the
+            # page gives the same verdict whatever ran before it.
+            verdict, (php_status, php, rust_status, rust) = compare_uncached(path, phsid, filled)
         elif php == rust and php_status == rust_status:
             verdict = "same"
         else:
             verdict = "DIFFERENT"
-        print(f"{path:48} {php_status:>4} {rust_status:>4}  {verdict}")
-        if verdict == "DIFFERENT":
-            at = next((i for i, (a, b) in enumerate(zip(php, rust)) if a != b),
-                      min(len(php), len(rust)))
-            print(f"    PHP:  {php[max(at - 80, 0):at + 120]!r}")
-            print(f"    Rust: {rust[max(at - 80, 0):at + 120]!r}")
+        report(path, verdict, php_status, php, rust_status, rust)
+
+
+def report(path, verdict, php_status, php, rust_status, rust):
+    print(f"{path:48} {php_status:>4} {rust_status:>4}  {verdict}")
+    if verdict == "DIFFERENT":
+        at = next((i for i, (a, b) in enumerate(zip(php, rust)) if a != b),
+                  min(len(php), len(rust)))
+        print(f"    PHP:  {php[max(at - 80, 0):at + 120]!r}")
+        print(f"    Rust: {rust[max(at - 80, 0):at + 120]!r}")
 
 
 def words(page):
@@ -3554,7 +3761,8 @@ def listed_pages(args):
                                                       ["herald-tail-4-anonymous"],
                                                       ["herald-tail-5-anonymous"],
                                                       ["feed-tail-4-anonymous"],
-                                                      ["differential-tail-9-anonymous"]):
+                                                      ["differential-tail-9-anonymous"],
+                                                      ["cold-markup-1-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         pages = VIEWER_PAGES[args[1]]
@@ -3574,7 +3782,8 @@ def listed_pages(args):
 def main():
     args = sys.argv[1:]
     if args[:2] == ["--style", "phabricator"]:
-        compare_phabricator(*phabricator_pages(args[2:]))
+        cold_lists = args[2:3] == ["--viewer-pages"] and args[3:4] and args[3] in COLD_MARKUP_LISTS
+        compare_phabricator(*phabricator_pages(args[2:]), cold_lists=bool(cold_lists))
         return
     phsid = args[0]
     pages = PAGES
