@@ -38,7 +38,8 @@ class ColdMarkupListsTest(unittest.TestCase):
 class TagOrder1ListsTest(unittest.TestCase):
     """The tag-order-1 lists give the same result anywhere in the tag order:
     none of their commits is one `seed-feed-tail-4.py` audits (R2's second
-    and third, whose pages go to PHP once audited)."""
+    and third, whose pages went to PHP once audited before
+    `wip/diffusion-tail-9`)."""
 
     AUDITED = ("a0b1c2d3e4f5061728394a5b6c7d8e9f00112233",
                "b1c2d3e4f5a6071829304a5b6c7d8e9f00112244")
@@ -612,6 +613,96 @@ class PhabricatorPagesTest(unittest.TestCase):
                 '<a href="/">x</a>')
         self.assertEqual(page_compare.BRAND.sub("BRAND", page, count=1),
                          'BRAND<a href="/">x</a>')
+
+
+class DiffusionTail9ListsTest(unittest.TestCase):
+    """The diffusion-tail-9 lists: the commits `seed-feed-tail-4.py` and
+    `seed-diffusion-tail-9.py` audit, and the commit lists; visitors get
+    no bucket a user's query needs."""
+
+    def test_the_lists(self):
+        session, pages = page_compare.phabricator_pages(
+            ["--viewer-pages", "diffusion-tail-9", "s"])
+        self.assertEqual(session, "s")
+        for commit in TagOrder1ListsTest.AUDITED:
+            self.assertIn(f"/R2:{commit}", pages)
+            self.assertIn(f"/diffusion/2/commit/{commit}/", pages)
+        self.assertIn("/diffusion/commit/query/audited/", pages)
+        session, visitor_pages = page_compare.phabricator_pages(
+            ["--viewer-pages", "diffusion-tail-9-anonymous"])
+        self.assertEqual(session, page_compare.ANONYMOUS)
+        self.assertEqual(visitor_pages[-1], "/diffusion/commit/query/all/")
+        for page in ("/diffusion/commit/query/active/", "/diffusion/commit/query/authored/",
+                     "/diffusion/commit/query/audited/"):
+            self.assertNotIn(page, visitor_pages)
+
+
+class SeedDiffusionTail9Test(unittest.TestCase):
+    """`seed-diffusion-tail-9.py` writes only through a parity copy's proxy,
+    and reads only the copy's database."""
+
+    def load(self):
+        spec = importlib.util.spec_from_file_location(
+            "seed_diffusion_tail_9",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "seed-diffusion-tail-9.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def run_main(self, environ, port="1170"):
+        seed = self.load()
+        real_open = open
+
+        def fake_open(path, *args, **kwargs):
+            if path == "/tmp/parity-fab70/port":
+                return io.StringIO(port + "\n")
+            if path.startswith("/tmp/parity-"):
+                raise FileNotFoundError(path)
+            return real_open(path, *args, **kwargs)
+
+        def fake_run(argv, **kwargs):
+            answer = mock.Mock()
+            answer.stdout = "0\n" if argv[0] == "docker" else '{"result": {"transactions": []}}'
+            return answer
+
+        environ = dict(environ, PARITY_ADMIN_TOKEN="api-a", PARITY_ALICE_TOKEN="api-b")
+        with mock.patch.dict(os.environ, environ, clear=True), \
+                mock.patch("builtins.open", fake_open), \
+                mock.patch("builtins.print"), \
+                mock.patch.object(seed.time, "sleep"), \
+                mock.patch.object(seed.subprocess, "run", side_effect=fake_run) as run:
+            try:
+                seed.main()
+            except SystemExit:
+                return run, True
+        return run, False
+
+    def test_it_stops_before_any_request_off_a_copy(self):
+        for environ in ({"PHAB_COMPARE_PROXY": "http://127.0.0.1:1170",
+                         "PHAB_COMPARE_DB": "fab70-db"},
+                        {"PARITY_COPY": "fab70", "PHAB_COMPARE_PROXY": "http://127.0.0.1:80",
+                         "PHAB_COMPARE_DB": "fab70-db"},
+                        {"PARITY_COPY": "fab70", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1170",
+                         "PHAB_COMPARE_DB": "phabricator-phabdb-1"},
+                        {"PARITY_COPY": "fab70", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1170"},
+                        {"PARITY_COPY": "fab71", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1170",
+                         "PHAB_COMPARE_DB": "fab71-db"}):
+            run, stopped = self.run_main(environ)
+            self.assertTrue(stopped, environ)
+            run.assert_not_called()
+
+    def test_it_edits_through_the_copy_proxy(self):
+        run, stopped = self.run_main(
+            {"PARITY_COPY": "fab70", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1170",
+             "PHAB_COMPARE_DB": "fab70-db"})
+        self.assertFalse(stopped)
+        calls = [call[0][0] for call in run.call_args_list]
+        self.assertEqual(len(calls), 6)
+        for argv in calls[:5]:
+            self.assertEqual(argv[:7], ["curl", "-q", "--noproxy", "", "-s", "-x",
+                                        "http://127.0.0.1:1170"])
+            self.assertIn("X-Phab-Skip-Rust: 1", argv)
+        self.assertEqual(calls[5][:4], ["docker", "exec", "-i", "fab70-db"])
 
 
 class SeedDiffusionTail8Test(unittest.TestCase):

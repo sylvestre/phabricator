@@ -89,12 +89,18 @@ def edit(viewer, commit, transactions):
     time.sleep(1.1)
 
 
-def wait_for_the_daemons():
+def copy_database(environ):
+    """The database container of the parity copy (`<copy>-db`), which
+    `PHAB_COMPARE_DB` must name; else the script stops."""
+    database = environ.get("PHAB_COMPARE_DB", "")
+    if database != f"{environ.get('PARITY_COPY', '')}-db":
+        raise SystemExit(f"PHAB_COMPARE_DB {database!r} isn't the copy's database")
+    return database
+
+
+def wait_for_the_daemons(database):
     """PHP publishes the stories and notifications in its daemons' tasks:
     waits until the copy's queue is empty, so both sides see them."""
-    database = os.environ["PHAB_COMPARE_DB"]
-    if not re.fullmatch(rf"{os.environ['PARITY_COPY']}-db", database):
-        raise SystemExit(f"PHAB_COMPARE_DB {database!r} isn't the copy's database")
     for _ in range(90):
         left = subprocess.run(
             ["docker", "exec", "-i", database, "mysql", "-uroot", "-ppassword", "-N"],
@@ -109,6 +115,7 @@ def wait_for_the_daemons():
 def main():
     global PROXY
     PROXY = copy_proxy(os.environ)
+    database = copy_database(os.environ)
     TOKENS.update({"admin": os.environ["PARITY_ADMIN_TOKEN"],
                    "alice": os.environ["PARITY_ALICE_TOKEN"]})
     edit("admin", THIRD, [{"type": "auditors.add", "value": [ALICE, BOB]}])
@@ -118,7 +125,7 @@ def main():
     edit("alice", THIRD, [{"type": "resign", "value": True}])
     edit("admin", THIRD, [{"type": "auditors.remove", "value": [BOB]}])
     edit("admin", SECOND, [{"type": "auditors.set", "value": [CAROL]}])
-    wait_for_the_daemons()
+    wait_for_the_daemons(database)
 
 
 if __name__ == "__main__":
