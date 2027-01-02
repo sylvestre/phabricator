@@ -3985,7 +3985,7 @@ async fn custom_policy_rules_name_projects_which_dont_exist() {
         &test_db,
         "/policy/explain/PHID-DREV-two/view/",
         &[
-            r#"<p><strong>Can View:</strong> Custom Policy</p>"#,
+            r"<p><strong>Can View:</strong> Custom Policy</p>",
             r#"aria-hidden="true">Allow members of all projects</span><span class=""><span class="phui-handle" data-sigil="hovercard" data-meta="0_3">Unknown Object (Project)</span></span></div>"#,
             "&quot;hovercardSpec&quot;:{&quot;objectPHID&quot;:&quot;PHID-PROJ-nosuchproject&quot;}",
         ],
