@@ -255,7 +255,10 @@ pub(crate) async fn invite_list<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: Vec::new(),
+        // `buildSearchForm()` adds no field: the form is its button.
+        controls: vec![Control::Submit {
+            value: "Search".to_owned(),
+        }],
         crumb_actions: vec![invite],
         result_actions: Vec::new(),
         table: true,

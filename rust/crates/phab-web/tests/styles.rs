@@ -5010,6 +5010,10 @@ async fn administrators_invite_list(test_db: &TestDatabase) {
             page.contains("<span class=\"phui-crumb-name\"> Invites</span>"),
             "{path}"
         );
+        assert!(
+            page.contains("<button type=\"submit\" name=\"__submit__\">Search</button>"),
+            "{path}: {page}"
+        );
     }
     test_db
         .execute(
