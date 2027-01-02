@@ -4446,7 +4446,26 @@ def files_edits(viewer, minted, csrf, record):
     post("rename", [("name", f"renamed-{name}"), ("alt", "a note"), ("policy.view", policy)], [])
 
 
-def files_census(viewers, minted, jobs):
+def php_thumbnails():
+    """`--thumbnails`: has PHP make the thumbnails of every image the copy
+    has (the transforms `files_census()` asks), as real browsing does when
+    nginx hands PHP the 421s of transforms not made yet; returns how many
+    it asked. A copy only: PHP stores new files."""
+    if DB == "phabricator-phabdb-1":
+        raise SystemExit("--thumbnails only runs on a parity copy")
+    asked = 0
+    for phid, key in query(
+            "SELECT phid, secretKey FROM phabricator_file.file "
+            "WHERE mimeType LIKE 'image/%' ORDER BY id"):
+        for transform in ("preview", "thumbgrid", "profile"):
+            subprocess.run(["curl", "-q", "--noproxy", "", "-s", "-o", "/dev/null", "-x", PROXY,
+                            "-H", "X-Phab-Skip-Rust: 1",
+                            f"{STACK}/file/xform/{transform}/{phid}/{key}/"], check=False)
+            asked += 1
+    return asked
+
+
+def files_census(viewers, minted, jobs, thumbnails=False):
     """`--files`: what real use writes, then every request of every file's
     pages (its edit and delete forms too), the list (its queries, the
     parameters of links, the search form's posts) and the detach dialogs
@@ -4471,6 +4490,8 @@ def files_census(viewers, minted, jobs):
         answers = ask_rust([(url, minted[users[0]]) for url in stored], jobs)
         results += [(users[0], "stored by browsing", url, status, reason)
                     for url, (status, reason) in zip(stored, answers)]
+    if thumbnails:
+        print(f"PHP made {php_thumbnails()} thumbnails", file=sys.stderr)
     files = query("SELECT id, phid FROM phabricator_file.file ORDER BY id")
     attached = [phid for (phid,) in query(
         "SELECT DISTINCT objectPHID FROM phabricator_file.file_attachment")]
@@ -5483,6 +5504,11 @@ def main():
                         "drops, raw diffs), then every file's pages, data, transforms, "
                         "documents, forms and Conduit reads, the list and its search "
                         "form's posts instead")
+    parser.add_argument("--thumbnails", action="store_true",
+                        help="with --files, first let PHP make the thumbnails of every "
+                        "image (preview, thumbgrid, profile), as browsers have it do when "
+                        "nginx hands it Rust's 421s (a copy only): the census then sees "
+                        "the thumbnail files and their own thumbnails, as after real use")
     parser.add_argument("--system", action="store_true",
                         help="the pages, dialogs, search box posts and Conduit calls of the "
                         "administration and infrastructure applications instead")
@@ -5514,7 +5540,7 @@ def main():
         mark_unread(viewers, args.unread)
     warm_favicon(next(iter(minted.values())))
     if args.files:
-        results = files_census(viewers, minted, args.jobs)
+        results = files_census(viewers, minted, args.jobs, args.thumbnails)
         if args.only:
             results = [r for r in results if re.search(args.only, r[2])]
         urls = sorted({r[2] for r in results})

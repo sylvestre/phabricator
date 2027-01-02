@@ -9,7 +9,7 @@
 //! (Harbormaster's build logs), and thumbnails of visible files. Left to
 //! PHP: names with more than 16 ngrams (PHP joins 16 of them, chosen at
 //! random) or text Rust doesn't lowercase as PHP, files attached to other
-//! objects or thumbnails of thumbnails. Saved and
+//! objects or chains of thumbnails deeper than four. Saved and
 //! builtin queries and the vectors of the builtin orders are ported.
 
 use std::collections::{HashMap, HashSet};
@@ -365,40 +365,6 @@ pub async fn view_exception(request: &ApiRequest<'_>, file: &File) -> MethodErro
     )
 }
 
-/// The files the viewer can see among `files`, granted by an attached
-/// object they can see, without following thumbnails.
-async fn visible_by_attachment(
-    request: &ApiRequest<'_>,
-    files: Vec<File>,
-    others: &OtherObjects,
-) -> Result<Vec<File>, MethodError> {
-    let database = &request.context.database;
-    let attachments = crate::attached_objects(database, &files).await?;
-    let mut objects: Vec<Phid> = attachments.values().flatten().cloned().collect();
-    objects.sort();
-    objects.dedup();
-    let visible = visible_objects(request, &objects, others).await?;
-    let granted: HashSet<Phid> = files
-        .iter()
-        .filter(|file| {
-            attachments
-                .get(&file.phid)
-                .is_some_and(|objects| objects.iter().any(|phid| visible.contains(phid)))
-        })
-        .map(|file| file.phid.clone())
-        .collect();
-    crate::visible(
-        database,
-        &request.context.config,
-        &request.viewer,
-        files,
-        &granted,
-        request.now,
-    )
-    .await
-    .map_err(MethodError::internal)
-}
-
 /// `PhabricatorEmbedFileRemarkupRule::loadObjects()` for the editor: the
 /// files with these IDs the actor can see, deleted ones included (its query
 /// doesn't call `withIsDeleted()`).
@@ -427,6 +393,11 @@ pub async fn visible_files(
     visible_files_with(request, candidates, &OtherObjects::default()).await
 }
 
+/// How many thumbnails of thumbnails [`visible_files_with()`] follows
+/// before it leaves the file to PHP (a file which is a transform of
+/// itself, through others, would never end).
+const THUMBNAIL_DEPTH: usize = 4;
+
 /// [`visible_files()`], with attached objects of other applications the
 /// caller checked.
 pub async fn visible_files_with(
@@ -434,25 +405,56 @@ pub async fn visible_files_with(
     candidates: Vec<File>,
     others: &OtherObjects,
 ) -> Result<Vec<File>, MethodError> {
+    visible_files_at(request, candidates, others, 0).await
+}
+
+/// [`visible_files_with()`] for thumbnails `depth` transforms below the
+/// files asked. PHP loads a thumbnail's original through
+/// `PhabricatorObjectQuery`, that is with `PhabricatorFileQuery` again:
+/// the original of a thumbnail which is itself a thumbnail (the previews
+/// of the favicons PHP composes, thumbnails of thumbnails the file list
+/// shows) is visible only when its own original is, and so on; an
+/// original the viewer can't see rejects its thumbnails.
+fn visible_files_at<'a>(
+    request: &'a ApiRequest<'a>,
+    candidates: Vec<File>,
+    others: &'a OtherObjects,
+    depth: usize,
+) -> Pin<Box<dyn Future<Output = Result<Vec<File>, MethodError>> + Send + 'a>> {
+    Box::pin(async move {
+        let database = &request.context.database;
+        let originals = crate::originals(database, &candidates).await?;
+        let original_phids: Vec<Phid> = originals
+            .values()
+            .filter(|phid| phid.phid_type() != PhidType::VOID)
+            .cloned()
+            .collect();
+        let original_files = crate::load_by_phids(database, &original_phids).await?;
+        let visible_originals: HashSet<Phid> = if original_files.is_empty() {
+            HashSet::new()
+        } else if depth >= THUMBNAIL_DEPTH {
+            return Err(MethodError::Unsupported("thumbnails of thumbnails, too deep"));
+        } else {
+            visible_files_at(request, original_files, others, depth + 1)
+                .await?
+                .into_iter()
+                .map(|file| file.phid)
+                .collect()
+        };
+        visible_with_originals(request, candidates, others, &originals, &visible_originals).await
+    })
+}
+
+/// The rest of [`visible_files_at()`], once the originals the viewer can
+/// see are known.
+async fn visible_with_originals(
+    request: &ApiRequest<'_>,
+    candidates: Vec<File>,
+    others: &OtherObjects,
+    originals: &HashMap<Phid, Phid>,
+    visible_originals: &HashSet<Phid>,
+) -> Result<Vec<File>, MethodError> {
     let database = &request.context.database;
-    let originals = crate::originals(database, &candidates).await?;
-    let original_phids: Vec<Phid> = originals
-        .values()
-        .filter(|phid| phid.phid_type() != PhidType::VOID)
-        .cloned()
-        .collect();
-    let original_files = crate::load_by_phids(database, &original_phids).await?;
-    if !crate::originals(database, &original_files)
-        .await?
-        .is_empty()
-    {
-        return Err(MethodError::Unsupported("thumbnails of thumbnails"));
-    }
-    let visible_originals: HashSet<Phid> = visible_by_attachment(request, original_files, others)
-        .await?
-        .into_iter()
-        .map(|file| file.phid)
-        .collect();
     let mut kept = Vec::new();
     let mut thumbnails = HashSet::new();
     for file in candidates {

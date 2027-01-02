@@ -161,6 +161,57 @@ async fn shows_what_the_viewer_can_see() {
     test_db.drop_databases().await;
 }
 
+/// Thumbnails of thumbnails (`wip/files-tail-5`): PHP loads a thumbnail's
+/// original with `PhabricatorFileQuery` again, so the original's own
+/// original decides, down the chain; a chain that loops goes to PHP.
+#[tokio::test]
+async fn thumbnails_of_thumbnails_follow_their_chain() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    for id in [7, 8, 9, 10, 11] {
+        test_db
+            .execute(&format!(
+                "INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, \
+                   storageEngine, storageFormat, storageHandle, dateCreated, dateModified, \
+                   authorPHID, secretKey, metadata, mailKey, viewPolicy, isExplicitUpload, \
+                   isPartial, isDeleted) VALUES \
+                 ({id}, 'PHID-FILE-{id}', 'preview-{id}.png', 'image/png', 10, 'blob', 'raw', \
+                   'h{id}', {id}00, {id}01, NULL, 'key{id:0>17}', '{{}}', 'm', 'no-one', \
+                   0, 0, 0)"
+            ))
+            .await;
+    }
+    // 7: a thumbnail of 4 (itself a thumbnail of 2, which Bob sees); 8: of
+    // 3 (hidden), 9: of 8; 10 and 11: of each other.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES \
+             ('PHID-FILE-4', 'preview', 'PHID-FILE-7', 1, 1), \
+             ('PHID-FILE-3', 'preview', 'PHID-FILE-8', 1, 1), \
+             ('PHID-FILE-8', 'thumbgrid', 'PHID-FILE-9', 1, 1), \
+             ('PHID-FILE-11', 'preview', 'PHID-FILE-10', 1, 1), \
+             ('PHID-FILE-10', 'preview', 'PHID-FILE-11', 1, 1)",
+        )
+        .await;
+
+    assert_eq!(
+        ids(&context, json!({"constraints": {"ids": [7, 8, 9]}})).await,
+        [7]
+    );
+    assert_eq!(
+        ids(&context, json!({"constraints": {"ids": [9, 8, 7, 4, 2]}})).await,
+        [7, 4, 2]
+    );
+    assert!(matches!(
+        query(&context, json!({"constraints": {"ids": [10]}})).await,
+        Response::Fallback(_)
+    ));
+
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn filters_and_pages() {
     let Some((test_db, context)) = setup().await else {
