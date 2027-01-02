@@ -405,11 +405,30 @@ impl ObjectCurtain {
         resources: &mut Resources,
         action_list_id: &str,
         actions: &[Action],
-        mut panels: Vec<(String, String)>,
+        panels: Vec<(String, String)>,
     ) -> String {
+        match self.render_with(resources, action_list_id, actions, |_| {
+            Ok::<_, std::convert::Infallible>(panels)
+        }) {
+            Ok(html) => html,
+            Err(never) => match never {},
+        }
+    }
+
+    /// [`Self::render()`] with the controller's panels rendered once the
+    /// action list is, as PHP renders them (their metadata follows the
+    /// actions').
+    pub(crate) fn render_with<E>(
+        &self,
+        resources: &mut Resources,
+        action_list_id: &str,
+        actions: &[Action],
+        panels: impl FnOnce(&mut Resources) -> Result<Vec<(String, String)>, E>,
+    ) -> Result<String, E> {
         resources.require("phui-curtain-view-css");
         let list =
             crate::phui::views::action_list_with_id(resources, actions, Some(action_list_id));
+        let mut panels = panels(resources)?;
         panels.extend(self.panels(resources));
         let mut panels_html = String::new();
         for (header, body) in panels {
@@ -431,7 +450,7 @@ impl ObjectCurtain {
             .push("phui-two-column-properties".to_owned());
         curtain_box.children = Box::new(move |_| format!("{list}{panels_html}"));
         let rendered = curtain_box.render(resources);
-        TagView::default().render(resources, "div", Attrs::new(), Some(&rendered))
+        Ok(TagView::default().render(resources, "div", Attrs::new(), Some(&rendered)))
     }
 
     /// The "Referenced Files" and "Subscribers" panels.

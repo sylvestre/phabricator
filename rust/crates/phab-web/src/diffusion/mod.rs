@@ -1297,13 +1297,13 @@ async fn dispatch<S: WebState>(
             ));
         }
         if request.style == Style::Phabricator {
-            return commit_page::render(
+            return Box::pin(commit_page::render(
                 &*state,
                 &viewer,
                 &request.headers,
                 context,
                 (hash, query, uri.path()),
-            )
+            ))
             .await;
         }
         return commit::page(&*state, &viewer, context, hash.to_owned()).await;

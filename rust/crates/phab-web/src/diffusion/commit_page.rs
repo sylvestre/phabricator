@@ -3,7 +3,9 @@
 //! "Edit Commit", "Download Raw Diff", the related objects, the
 //! subscription, mute and flag actions and their panels; the description
 //! and the details (provenance, parents, branches and tags, references);
-//! the timeline of the "committed" transaction; the merged changes; then
+//! the timeline (the "committed" transaction, comments, subscribers and
+//! project tags, drawn by the revision timeline from the audit tables);
+//! the "Tags" panel; the merged changes; then
 //! the table of contents with Diffusion's history and browse links, the
 //! changesets' placeholders (their content comes from `diff/`) and the
 //! comment form with the audit actions, all in the paths panel's
@@ -16,7 +18,9 @@
 //! with audits or an audit status, with several revisions or one the
 //! viewer can't see, reverts of objects other than commits the viewer
 //! sees, a reviewer who isn't a user,
-//! projects, comments or other transactions, empty commits and commits of more than 100 paths, moves
+//! timelines with other transactions (audit actions, auditors...), inline
+//! comments, mentions or more than a page of events, empty commits and
+//! commits of more than 100 paths, moves
 //! and copies, more than 50 merged commits, and the viewer's paths panel
 //! and editor settings.
 
@@ -29,7 +33,7 @@ use phab_app_diffusion::merged_commits_query::MergedCommitsQuery;
 use phab_app_diffusion::query::Query;
 use phab_app_diffusion::refs_query::RefsQuery;
 use phab_core::{Phid, PhidType};
-use phab_db::{edges, rows};
+use phab_db::edges;
 use phab_diff::{ChangeType, Changeset, FileType};
 use serde_json::{Value, json};
 
@@ -43,7 +47,6 @@ use crate::object_curtain::{ObjectCurtain, UserRef};
 use crate::phui::comment::{self, CommentActions, CommentForm, tokenizer_action};
 use crate::phui::layout::{self, Formation, StatusItem};
 use crate::phui::page::{self, Chrome, Page};
-use crate::phui::timeline::{self, Event, Title};
 use crate::phui::views::{Action, Crumb, Header, ListItem, ObjectBox, ObjectList};
 use crate::phui::{Attrs, Resources, div, javelin_tag_lazy, phutil_tag};
 use crate::revision_view::contents::{self, ListSource};
@@ -58,63 +61,6 @@ const MERGE_LIMIT: usize = 50;
 const COMMIT_REVERTS_COMMIT: i64 = 55;
 /// `DiffusionCommitRevertedByCommitEdgeType`.
 const COMMIT_REVERTED_BY_COMMIT: i64 = 56;
-
-/// A transaction of the timeline: the "committed" transaction of the
-/// import.
-struct Transaction {
-    id: i64,
-    phid: String,
-    author: Phid,
-    value: Value,
-    date: i64,
-    source: &'static str,
-}
-
-/// The commit's transactions, all "committed" ones without comments, or
-/// a fallback.
-async fn transactions<S: WebState>(
-    state: &S,
-    commit: &Commit,
-) -> Result<Vec<Transaction>, PageError> {
-    let database = state.database();
-    let sql = format!(
-        "SELECT id, phid, authorPHID, transactionType, newValue, contentSource, commentPHID, \
-         dateCreated FROM {} WHERE objectPHID = ? ORDER BY id",
-        database.table("audit", "audit_transaction")
-    );
-    let found = phab_db::sqlx::query(&sql)
-        .bind(commit.phid.as_str())
-        .fetch_all(database.pool())
-        .await
-        .map_err(phab_db::DbError::from)?;
-    let mut transactions = Vec::new();
-    for row in &found {
-        if rows::text(row, "transactionType")? != "audit:commit"
-            || rows::opt_text(row, "commentPHID")?.is_some()
-        {
-            return Err(PageError::Fallback("commits with other transactions"));
-        }
-        let source = rows::json(row, "contentSource")?;
-        let source = source
-            .get("source")
-            .and_then(Value::as_str)
-            .and_then(timeline::source_name)
-            .ok_or(PageError::Fallback("unusual content sources"))?;
-        transactions.push(Transaction {
-            id: rows::int(row, "id")?,
-            phid: rows::text(row, "phid")?,
-            author: Phid::new(rows::text(row, "authorPHID")?),
-            value: rows::json(row, "newValue")?,
-            date: rows::int(row, "dateCreated")?,
-            source,
-        });
-    }
-    // Transactions of a single group render as one event.
-    if transactions.len() > 1 {
-        return Err(PageError::Fallback("commits with several transactions"));
-    }
-    Ok(transactions)
-}
 
 /// A user's token in a tokenizer's value (`getWireFormat()`).
 fn user_token(user: &phab_auth::User) -> Value {
@@ -150,7 +96,8 @@ struct Facts {
     /// The commit as the URI names it, which the links keep.
     requested: String,
     message: String,
-    transaction: Option<Transaction>,
+    /// The projects (`PhabricatorProjectsCurtainExtension`), newest first.
+    projects: Vec<Phid>,
     parents: Vec<Commit>,
     merges: Vec<crate::phui::views::ObjectItem>,
     refs: Vec<String>,
@@ -481,17 +428,17 @@ async fn load<S: WebState>(
             edges::COMMIT_HAS_REVISION,
             COMMIT_REVERTS_COMMIT,
             COMMIT_REVERTED_BY_COMMIT,
-            edges::OBJECT_HAS_PROJECT,
         ],
         None,
     )
     .await?;
-    if related
-        .iter()
-        .any(|edge| edge.edge_type == edges::OBJECT_HAS_PROJECT)
-    {
-        return Err(PageError::Fallback("commits with projects"));
-    }
+    let projects = edges::load_destination_phids(
+        database,
+        std::slice::from_ref(&commit.phid),
+        &[edges::OBJECT_HAS_PROJECT],
+        None,
+    )
+    .await?;
     // "Reverts" and "Reverted By": `renderHandleList()` of the commits,
     // in the edges' order.
     let reverts = revert_handles(state, viewer, &related, COMMIT_REVERTS_COMMIT).await?;
@@ -526,7 +473,6 @@ async fn load<S: WebState>(
         }
         _ => return Err(PageError::Fallback("commits with several revisions")),
     };
-    let transactions = transactions(state, &commit).await?;
 
     // `loadCommitState()`: PHP catches the queries' `CommandException`s,
     // then asks `diffusion.existsquery`: a commit Git no longer has is the
@@ -659,12 +605,7 @@ async fn load<S: WebState>(
         super::history_page::graph_items(state, viewer, context, &hashes).await?
     };
 
-    // The people: the author and committer (`newCommitAuthorView()`), the
-    // transaction's author and the users its title names.
-    let user = |phid: Option<Phid>, what: &'static str| {
-        phid.filter(|phid| phid.phid_type() == PhidType::USER)
-            .ok_or(PageError::Fallback(what))
-    };
+    // The people: the author and committer (`newCommitAuthorView()`).
     let author = commit.author();
     let committer = if commit.is_author_committer() {
         None
@@ -703,23 +644,6 @@ async fn load<S: WebState>(
     let author = provenance(author)?;
     let committer = provenance(committer)?;
     phids.extend(reviewer.clone());
-    let transaction = transactions.into_iter().next();
-    if let Some(transaction) = &transaction {
-        phids.push(transaction.author.clone());
-        for key in ["authorPHID", "committerPHID"] {
-            if let Some(phid) = transaction
-                .value
-                .get(key)
-                .and_then(Value::as_str)
-                .filter(|phid| !phid.is_empty())
-            {
-                phids.push(user(
-                    Some(Phid::new(phid)),
-                    "transactions of other objects",
-                )?);
-            }
-        }
-    }
     phids.sort();
     phids.dedup();
     let refs_of_users = crate::object_curtain::load_user_refs(state, viewer, &phids).await?;
@@ -729,7 +653,7 @@ async fn load<S: WebState>(
         commit,
         requested: hash.to_owned(),
         message,
-        transaction,
+        projects,
         parents,
         merges,
         refs,
@@ -767,50 +691,6 @@ async fn has_hint<S: WebState>(
         .await
         .map_err(phab_db::DbError::from)?
         .is_some())
-}
-
-/// The "committed" title of the transaction
-/// (`PhabricatorAuditTransaction::getTitle()`): its links render now.
-fn committed_title(
-    resources: &mut Resources,
-    context: &Context,
-    facts: &Facts,
-    transaction: &Transaction,
-) -> Result<String, PageError> {
-    // The transaction's author, which this title doesn't show.
-    crate::hovercard::handle_link(resources, &facts.user(&transaction.author)?.handle, true);
-    let person = |resources: &mut Resources, phid: &str, name: &str| -> Result<_, PageError> {
-        match transaction
-            .value
-            .get(phid)
-            .and_then(Value::as_str)
-            .filter(|phid| !phid.is_empty())
-        {
-            Some(phid) => Ok(Some(crate::hovercard::handle_link(
-                resources,
-                &facts.user(&Phid::new(phid))?.handle,
-                true,
-            ))),
-            None => Ok(transaction
-                .value
-                .get(name)
-                .and_then(Value::as_str)
-                .filter(|name| !name.is_empty())
-                .map(escape)),
-        }
-    };
-    let mut author = person(resources, "authorPHID", "authorName")?;
-    let committer = match person(resources, "committerPHID", "committerName")? {
-        Some(committer) => Some(committer),
-        None => author.take(),
-    };
-    let commit =
-        crate::hovercard::handle_link(resources, &commit_handle(context, &facts.commit), true);
-    let committer = committer.unwrap_or_default();
-    Ok(match author {
-        Some(author) => format!("{committer} committed {commit} (authored by {author})."),
-        None => format!("{committer} committed {commit}."),
-    })
 }
 
 /// `buildPropertyListView()`: the details box.
@@ -1020,7 +900,7 @@ fn comment_form(
     facts: &Facts,
     form: (&WebUser, &str, &comment::Draft),
     (curtain, chunk_threshold, can_author_close): (&ObjectCurtain, Option<i64>, bool),
-    viewer_image: &str,
+    (viewer_image, project_tokens): (&str, &[(String, Value)]),
 ) -> String {
     let (viewer, comment_id, draft) = form;
     let commit = &facts.commit;
@@ -1062,7 +942,7 @@ fn comment_form(
             "PhabricatorProjectDatasource",
             "Type a project name...",
             None,
-            &[],
+            project_tokens,
         ),
     ));
     let subscribers: Vec<(String, Value)> = curtain
@@ -1143,6 +1023,35 @@ pub(crate) async fn render<S: WebState>(
         commit.author_phid.as_ref() == Some(&user.phid),
     )
     .await?;
+    // `buildComments()`: the timeline, whose start the viewer's comments
+    // hide; the handles it and the Tags panel render; the quote reference
+    // (`getMonogram()`).
+    let mut commit_timeline =
+        crate::revision_view::timeline::load_commit(state, viewer, &commit.phid).await?;
+    let mut handle_phids = commit_timeline.handles();
+    handle_phids.extend(facts.projects.iter().cloned());
+    let timeline_handles = crate::revision_view::load_handles(state, viewer, &handle_phids).await?;
+    // The projects' tokens of the comment form's "Change Project Tags",
+    // which logged-out visitors don't get.
+    let project_tokens = if viewer.is_anonymous() {
+        Vec::new()
+    } else {
+        facts
+            .projects
+            .iter()
+            .rev()
+            .map(|project| {
+                Ok((
+                    project.as_str().to_owned(),
+                    crate::revision_view::comment::token(&timeline_handles, project)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, PageError>>()?
+    };
+    let quote_ref = match &context.repository.callsign {
+        Some(callsign) => format!("r{callsign}{}", commit.identifier),
+        None => format!("R{}:{}", context.repository.id, commit.identifier),
+    };
     let draft = comment::load_draft(
         state,
         ("audit", "audit_transaction"),
@@ -1192,6 +1101,7 @@ pub(crate) async fn render<S: WebState>(
     } else {
         None
     };
+    commit_timeline.terminate = logged_out_form == Some(false);
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     // The controller.
@@ -1361,42 +1271,21 @@ pub(crate) async fn render<S: WebState>(
                 return String::new();
             }
         }
-        let mut events = Vec::new();
-        if let Some(transaction) = &facts.transaction {
-            let title = match committed_title(resources, &context, &facts, transaction) {
-                Ok(title) => title,
-                Err(error) => {
-                    failure = Some(error);
-                    return String::new();
-                }
-            };
-            let author = match facts.user(&transaction.author) {
-                Ok(author) => author,
-                Err(error) => {
-                    failure = Some(error);
-                    return String::new();
-                }
-            };
-            events.push(Event {
-                anchor: transaction.id,
-                phid: transaction.phid.clone(),
-                date: transaction.date,
-                source: transaction.source,
-                author: Some((author.user.user_name.clone(), author.image.clone())),
-                titles: vec![Title {
-                    html: title,
-                    icon: "fa-pencil",
-                    color: None,
-                }],
-            });
-        }
-        main.push_str(&timeline::render(
+        // `buildComments()`: the timeline, quoting into the comment form.
+        match commit_timeline.render(
             resources,
+            &timeline_handles,
             &chrome,
-            &events,
+            &comment_id,
+            &quote_ref,
             &json!([]),
-            logged_out_form == Some(false),
-        ));
+        ) {
+            Ok(html) => main.push_str(&html),
+            Err(error) => {
+                failure = Some(error);
+                return String::new();
+            }
+        }
         if !facts.merges.is_empty() {
             let mut merges = ObjectBox::new();
             merges.header_text = Some("Merged Changes".to_owned());
@@ -1448,12 +1337,23 @@ pub(crate) async fn render<S: WebState>(
             },
         ];
         actions.extend(curtain.actions());
-        let side = curtain.render(
+        let side = match curtain.render_with(
             resources,
             &action_list_id,
             &actions,
-            vec![("Tags".to_owned(), "<em>None</em>".to_owned())],
-        );
+            |resources: &mut Resources| {
+                Ok(vec![(
+                    "Tags".to_owned(),
+                    crate::revision_view::tag_list(resources, &timeline_handles, &facts.projects)?,
+                )])
+            },
+        ) {
+            Ok(side) => side,
+            Err(error) => {
+                failure = Some(error);
+                return String::new();
+            }
+        };
 
         // The footer: the table of contents, the changesets, the form.
         let mut footer = String::new();
@@ -1490,7 +1390,7 @@ pub(crate) async fn render<S: WebState>(
                 &facts,
                 (viewer, &comment_id, &draft),
                 (&curtain, chunk_threshold, can_author_close),
-                chrome.profile_image(),
+                (chrome.profile_image(), &project_tokens),
             )),
         }
 

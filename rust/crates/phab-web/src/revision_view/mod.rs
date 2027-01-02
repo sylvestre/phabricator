@@ -51,7 +51,7 @@
 
 pub(crate) mod adjust;
 mod ai_box;
-mod comment;
+pub(crate) mod comment;
 pub(crate) mod contents;
 mod stack;
 pub(crate) mod timeline;

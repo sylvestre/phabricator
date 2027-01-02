@@ -4104,6 +4104,137 @@ async fn the_revision_page_renders_single_user_policies() {
     test_db.drop_databases().await;
 }
 
+/// `wip/diffusion-tail-8` review: a transaction or comment whose view
+/// policy is "users" is hidden from logged-out visitors by PHP's filter.
+/// The revision page stops before its timeline for them ("logged out"
+/// whenever a row isn't public); "Show Older Changes" reads the timeline,
+/// which leaves such rows, a cursor on one, and one just past the page to
+/// PHP for visitors (a signed-in viewer still gets Rust's answer).
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page, the older events, the cursor and the page's edge"
+)]
+async fn visitors_leave_users_only_transactions_to_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+             WHERE id = 2; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/D2", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    let marker = "&quot;viewData&quot;:";
+    let start = page.find(marker).unwrap() + marker.len();
+    let end = start + page[start..].find('}').unwrap() + 1;
+    let view_data = page[start..end].replace("&quot;", "\"");
+    let older = |extra: &str| {
+        format!(
+            "/transactions/showolder/PHID-DREV-two/?{extra}quoteTargetID=UQ0_2&quoteRef=D2&\
+             viewData={}&__ajax__=1",
+            form_urlencoded::byte_serialize(view_data.as_bytes()).collect::<String>()
+        )
+    };
+    let response = get_logged_out(&test_db, &older(""), None).await;
+    assert_eq!(
+        (response.status(), response.headers().get(FALLBACK_HEADER)),
+        (StatusCode::OK, None)
+    );
+    for (table, reason) in [
+        (
+            "differential_transaction_comment",
+            "comments with custom policies",
+        ),
+        (
+            "differential_transaction",
+            "transactions with custom policies",
+        ),
+    ] {
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_differential`.{table} SET viewPolicy = 'users'"
+            ))
+            .await;
+        let response = get_logged_out(&test_db, "/D2", None).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{table}");
+        let response = get_logged_out(&test_db, &older(""), None).await;
+        assert_eq!(fallback_reason(&response), reason, "{table}");
+        let response = get(&test_db, "/D2", Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{table}");
+        let response = get(&test_db, &older(""), Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{table}");
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_differential`.{table} SET viewPolicy = 'public'"
+            ))
+            .await;
+    }
+    // A cursor on a row visitors can't see (PHP's pager doesn't load it).
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction SET viewPolicy = 'users' \
+             WHERE id = 31",
+        )
+        .await;
+    let response = get_logged_out(&test_db, &older("after=31&"), None).await;
+    assert_eq!(fallback_reason(&response), "a cursor outside the timeline");
+    let response = get(&test_db, &older("after=31&"), Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // The row just past a full page (100 events): PHP's policy-aware pager skips one the
+    // visitor can't see to tell whether there are older events.
+    let rows = (49..=150)
+        .map(|id| {
+            let policy = if id == 49 { "users" } else { "public" };
+            format!(
+                "({id}, 'PHID-XACT-DREV-page{id:05}', '{BOB_PHID}', 'PHID-DREV-two', \
+                 '{policy}', '{BOB_PHID}', NULL, 0, 'core:create', 'null', 'null', \
+                 '{{\"source\":\"web\"}}', '{{\"core.create\":true}}', {id}, {id})"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_differential`.differential_transaction WHERE id IN (30, 31); \
+             DELETE FROM `{{ns}}_differential`.differential_transaction_comment; \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES {rows}"
+        ))
+        .await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction SET viewPolicy = 'public' \
+             WHERE id = 49",
+        )
+        .await;
+    let response = get_logged_out(&test_db, &older("after=150&"), None).await;
+    assert_eq!(
+        (response.status(), response.headers().get(FALLBACK_HEADER)),
+        (StatusCode::OK, None)
+    );
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction SET viewPolicy = 'users' \
+             WHERE id = 49",
+        )
+        .await;
+    let response = get_logged_out(&test_db, &older("after=150&"), None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "transactions with custom policies"
+    );
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn visitors_paths_panel_follows_the_global_default() {
     let Some(test_db) = setup().await else {
@@ -6959,6 +7090,173 @@ async fn commit_revisions_render(test_db: &TestDatabase, hash: &str) {
     assert_eq!(fallback_reason(&response), "commits with several revisions");
 }
 
+/// `wip/diffusion-tail-8`: a commit's timeline with subscribers, a
+/// project and a comment, drawn by the revision timeline from the audit
+/// tables, and the Tags panel; mentions and audit actions stay PHP's.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the rows, the page for alice and a visitor, then its fallbacks"
+)]
+async fn commit_timelines_render(test_db: &TestDatabase, hash: &str) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (9, 'Gamma', 'PHID-PROJ-gamma', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'g', 0, 'k009', '{{}}', 'default', 'gamma'); \
+             INSERT INTO `{{ns}}_repository`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-CMIT-delete', 41, 'PHID-PROJ-gamma', 1, 0); \
+             INSERT INTO `{{ns}}_audit`.audit_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentVersion, commentPHID, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-CMIT-sub', '{ALICE_PHID}', 'PHID-CMIT-delete', 'public', '{ALICE_PHID}', \
+               0, NULL, 'core:subscribers', '[]', '[\"{ALICE_PHID}\"]', \
+               '{{\"source\":\"web\"}}', '{{}}', 1794700000, 1794700000), \
+             ('PHID-XACT-CMIT-edge', '{ALICE_PHID}', 'PHID-CMIT-delete', 'public', '{ALICE_PHID}', \
+               0, NULL, 'core:edge', '[]', '[\"PHID-PROJ-gamma\"]', \
+               '{{\"source\":\"web\"}}', '{{\"edge:type\":41}}', 1794700000, 1794700000), \
+             ('PHID-XACT-CMIT-comment', '{ALICE_PHID}', 'PHID-CMIT-delete', 'public', \
+               '{ALICE_PHID}', 1, 'PHID-XCMT-commit', 'core:comment', 'null', 'null', \
+               '{{\"source\":\"web\"}}', '{{}}', 1794800000, 1794800000); \
+             INSERT INTO `{{ns}}_audit`.audit_transaction_comment (phid, transactionPHID, \
+               authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, \
+               isDeleted, dateCreated, dateModified, isNewFile, lineNumber, lineLength, \
+               hasReplies, attributes) VALUES \
+             ('PHID-XCMT-commit', 'PHID-XACT-CMIT-comment', '{ALICE_PHID}', 'public', \
+               '{ALICE_PHID}', 1, 'Looks **right**.', '{{\"source\":\"web\"}}', 0, \
+               1794800000, 1794800000, 0, 0, 0, 0, '[]')"
+        ))
+        .await;
+    assert_page_contains(
+        test_db,
+        &format!("/R1:{hash}"),
+        &[
+            r#"<div class="phui-curtain-panel-header">Tags</div><div class="phui-curtain-panel-body"><ul class="phabricator-handle-tag-list ">"#,
+            ">Gamma</span></a>",
+            " added a project: ",
+            " added a subscriber: ",
+            "<p>Looks <strong>right</strong>.</p>",
+            "Quote Comment",
+            &format!("R1:{hash}#"),
+            " committed <a href=\"/R1:20fb56cd8ff000f2f791dc647906b4c5a9bef267\" class=\"phui-handle\" data-sigil=\"hovercard\"",
+        ],
+    )
+    .await;
+    // A logged-out visitor of a public install sees the project as
+    // "Restricted Project", and no comment form to carry its token.
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'public' WHERE id = 1; \
+             INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(test_db, &format!("/R1:{hash}"), None).await;
+    assert_eq!(
+        (response.status(), response.headers().get(FALLBACK_HEADER)),
+        (StatusCode::OK, None)
+    );
+    let page = text(response).await;
+    assert!(
+        page.contains("</span>Restricted Project</span></span></li></ul>")
+            && page.contains("<p>Looks <strong>right</strong>.</p>"),
+        "{page}"
+    );
+    // Nothing of the project but "Restricted Project": no name, slug or
+    // link, in the title either, and no project token (no comment form).
+    assert!(
+        !page.contains("Gamma")
+            && !page.contains("/tag/")
+            && !page.contains("PhabricatorProjectDatasource")
+            && page
+                .contains(" added a project: <span class=\"phui-handle\" data-sigil=\"hovercard\""),
+        "{page}"
+    );
+    // Comments and transactions whose view policy is "users": PHP hides
+    // them from visitors, Rust leaves the page to PHP.
+    for (table, reason) in [
+        ("audit_transaction_comment", "comments with custom policies"),
+        ("audit_transaction", "transactions with custom policies"),
+    ] {
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_audit`.{table} SET viewPolicy = 'users' \
+                 WHERE phid LIKE 'PHID-X%-comm%'"
+            ))
+            .await;
+        let response = get_logged_out(test_db, &format!("/R1:{hash}"), None).await;
+        assert_eq!(fallback_reason(&response), reason);
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_audit`.{table} SET viewPolicy = 'public' \
+                 WHERE phid LIKE 'PHID-X%-comm%'"
+            ))
+            .await;
+    }
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'users' WHERE id = 1; \
+             DELETE FROM `{ns}_auth`.auth_hmackey WHERE keyName = 'csrf.alternate'",
+        )
+        .await;
+    // A project alice can't see among the commit's tags: its token is
+    // PHP's, and Rust draws nothing of it.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (10, 'Hidden', 'PHID-PROJ-hidden', 'x', 1, 1, '0', 'no-one', 'no-one', \
+               'no-one', 'project', 'red', 'k', 0, 0, 0, 'h', 0, 'k010', '{}', 'default', \
+               'hidden'); \
+             INSERT INTO `{ns}_repository`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-CMIT-delete', 41, 'PHID-PROJ-hidden', 1, 1)",
+        )
+        .await;
+    let response = get(test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "handles Rust can't render");
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_repository`.edge WHERE dst = 'PHID-PROJ-hidden'; \
+             DELETE FROM `{ns}_project`.project WHERE id = 10",
+        )
+        .await;
+    // A mention's tag names the commit as its context: PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_audit`.audit_transaction_comment SET content = 'Thanks @bob.' \
+             WHERE phid = 'PHID-XCMT-commit'",
+        )
+        .await;
+    let response = get(test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "mentions in commit comments");
+    // Audit actions are PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_audit`.audit_transaction_comment SET content = 'Fine.' \
+             WHERE phid = 'PHID-XCMT-commit'; \
+             UPDATE `{ns}_audit`.audit_transaction SET transactionType = \
+               'diffusion.commit.accept', newValue = 'true' WHERE phid = 'PHID-XACT-CMIT-sub'",
+        )
+        .await;
+    let response = get(test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "commit transactions Rust can't show"
+    );
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_audit`.audit_transaction WHERE phid IN \
+               ('PHID-XACT-CMIT-sub', 'PHID-XACT-CMIT-edge', 'PHID-XACT-CMIT-comment'); \
+             DELETE FROM `{ns}_audit`.audit_transaction_comment; \
+             DELETE FROM `{ns}_repository`.edge WHERE type = 41",
+        )
+        .await;
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -6987,7 +7285,7 @@ async fn commit_pages_render_in_the_phabricator_style() {
                viewPolicy, editPolicy, commentVersion, transactionType, oldValue, newValue, \
                contentSource, metadata, dateCreated, dateModified) VALUES \
              ('PHID-XACT-CMIT-delete', '{ALICE_PHID}', 'PHID-CMIT-delete', 'public', \
-               'public', 0, 'audit:commit', 'null', \
+               'no-one', 0, 'audit:commit', 'null', \
                '{{\"authorName\":\"alice\",\"authorPHID\":\"{ALICE_PHID}\",\
                \"committerName\":\"alice\",\"committerPHID\":\"{ALICE_PHID}\"}}', \
                '{{\"source\":\"daemon\",\"params\":[]}}', '{{}}', 1794600300, 1794600300)"
@@ -7047,6 +7345,7 @@ async fn commit_pages_render_in_the_phabricator_style() {
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     commits_without_changes_render(&test_db).await;
+    commit_timelines_render(&test_db, hash).await;
     commit_revisions_render(&test_db, hash).await;
     test_db
         .execute(

@@ -10792,3 +10792,76 @@ rust/FALLBACK_AUDIT.md has the tables ("Dashboards, panels, portals and menus, f
   again after the last fix; nginx routing 581 ok / 0 other; `test_page_compare.py` OK;
   `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
 - **Write parity** (release build of 4bd46bf35e, fresh fab72 and fab73, after the review fix): full `parity-all.sh`: writes 1873 / 60 / 0 (1933), web-writes 3286 / 159 / 0 (3445), as at the tag, verdicts == scenarios. The review (coordinator, read-only) found one low issue: "public" checked as the view policy also let the editor set it as the edit policy (one flat list); fixed in 4bd46bf35e with per-capability checks and a test; the dashboard lists and the after-census were run again on fresh copies with the same results.
+
+## 2027-01-02 (Diffusion, eighth pass: commit timelines with comments, subscribers and project tags)
+
+Branch `wip/diffusion-tail-8`, from `rust-port` a3975f50e3 (`fabrique-20270102.1`);
+rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 8").
+
+- **Census**: on the dump alone nothing is left but PHP's by rule or by host (users 368 of 2,645,
+  visitors 0 of 1,296 before and after: Mercurial 251, R3's working copy 97, R1's commit edits 10
+  and `hg` pages 4, the symbol search 2, the sync log's export 2, a malformed
+  `lastmodifiedquery` 2). The dump's commits carry only the import's transaction, so the census
+  ran on fresh fab67 (private) and fab66 (public) seeded with the new `seed-diffusion-tail-8.py`,
+  the tag's release binary then the branch's on the same copies: `--diffusion --file-ajax` users
+  376 → 368 of 2,645, visitors 8 → 0 of 1,296 ("commits with projects", and behind it "commits
+  with other transactions" and "several transactions": R2's 101 and 102, both URIs).
+- **Ported** (Phabricator style, Git): commit pages whose timeline has comments, subscribers
+  added or removed and project tags added or removed, drawn by the revision timeline from the
+  audit tables (the import's "committed" title with PHP's strength and author/committer names,
+  comments with "Quote Comment", grouping and hiding as PHP's); the "Tags" panel (restricted
+  projects as "Restricted Project"); the comment form's project tokens (none for visitors).
+- **Left to PHP**: audit actions and auditors (the header's audit status, the Auditors
+  properties: no copy has any), inline comments on commits, comments with mentions (context
+  tags), timelines longer than a page, the commit comment form's preview and post (not routed);
+  all of the seventh pass's leftovers.
+- **Shared code** (minimal): `revision_view/timeline.rs`: the transaction loader takes its
+  tables (`load_transactions()`, differential's or audit's; `load_page()` unchanged in
+  behaviour), a `Committed` title piece and the `audit:commit` strength, `stands_alone()` for
+  `diffusion.commit.state`, `load_commit()`; `Timeline`, `handles()`, `render()` and `terminate`
+  `pub(crate)`. `object_curtain.rs`: `render_with()` draws the controller's panels after the
+  action list (`render()` delegates to it). `revision_view/comment.rs`: `token()` `pub(crate)`.
+- **Seed order**: `seed-diffusion-tail-8.py` (PHP's `diffusion.commit.edit` through the copy's
+  proxy with `X-Phab-Skip-Rust`) runs at the end of the private and of the public run, after
+  the diffusion-tail-7 lists; then the `diffusion-tail-8` lists (alice, admin) and
+  `diffusion-tail-8-anonymous`. The diffusion-tail-7 lists give 22 / 0 / 0 and 8 / 0 / 0 before
+  and after it.
+- New: page-compare's `diffusion-tail-8` (4 pages) and `diffusion-tail-8-anonymous` (4); test
+  `commit_timelines_render` in `styles.rs`'s commit page test (timeline, Tags, visitor, mention
+  and audit fallbacks), failing on the tag's code; no web-writes corpus (no write), no new nginx
+  route. The tag run's order-dependent diffusion-tail-7 16 / 6 / 0 for alice was not reproduced:
+  on fresh fab67 Rust served the three commits on first request, before PHP had seen them (only
+  the favicon, which PHP composes on any first page, fell back), and the list gave 22 / 0 / 0 as
+  the first list run.
+- **Checks** (release build of 4669680641): page lists on fresh fab68 (private) and fab69
+  (public), first runs, same / PHP / DIFFERENT: alice 870 / 0 / 0 (887 / 0 / 0 with
+  `--imported`), admin 934 / 4 / 0, common 65 / 14 / 0, after `seed-herald-tail.py` realdata
+  522 / 31 / 0, diffusion-tail-7 22 / 0 / 0 (alice before the seed, admin after),
+  diffusion-tail-8 4 / 0 / 0 (alice, admin); public: realdata-anonymous 791 / 12 / 0,
+  anonymous 61 / 0 / 0, diffusion-tail-7-anonymous 8 / 0 / 0 (before and after the seed),
+  diffusion-tail-8-anonymous 4 / 0 / 0: the tag's numbers. nginx routing 581 ok / 0 other;
+  `test_page_compare.py` OK (50 tests); `cargo +nightly fmt --check` and clippy `--workspace
+  --all-targets -D warnings` clean; workspace tests with MySQL (13319) 2420 passed, 0 failed (210 binaries).
+- **Review** (read-only, another agent; no high or medium, three low, fixed in eb068ff990):
+  transactions and comments whose view policy is "users" now go to PHP for logged-out visitors
+  (commit and revision timelines, the cursor check, Herald transcripts' titles; PHP's filter
+  hides them); the seed stops unless `PARITY_COPY` names a copy whose port file matches the
+  proxy; visitor and hidden-project guards in the commit page test. Tests fail on the old
+  code (the commit page's and `test_page_compare.py`'s; the revision test is a guard, revisions
+  already went to PHP for visitors by another check).
+- **Parity-all** (release build of 4669680641, fresh fab65 and fab66): writes 1873 / 60 / 0
+  (1933), web-writes 3286 / 159 / 0 (3445), verdicts == scenarios: the tag's totals exactly
+  (no corpus added or changed). Output in `/home/sylvestre/parity-runs/diffusion-tail-8`.
+  Workspace tests after the review fixes: 2421 passed, 0 failed (210 binaries); clippy clean.
+- **Second review** (5f18dd656d..bd48e4eef6; two low and a check, fixed after): the revision
+  test now goes through visitors' "Show Older Changes" (users-only transaction, comment and
+  cursor; `/D2`'s own "logged out" reason), failing with `visible_policy()` reverted; the seed
+  calls `curl -q --noproxy '' -x <proxy>`; a users-only row just past a full page (100 events)
+  leaves the pager to PHP for visitors (PHP's policy-aware pager skips it), tested. Only
+  visitors' fallbacks change: no page output, no parity rerun.
+- **After the review** (release build of eb068ff990, fresh fab67 private and fab68 public,
+  first runs, the seed run with the copy's env as the tag script will): alice 870 / 0 / 0, admin
+  934 / 4 / 0, common 65 / 14 / 0, diffusion-tail-7 22 / 0 / 0 (alice, admin), diffusion-tail-8
+  4 / 0 / 0 (alice, admin); realdata-anonymous 791 / 12 / 0, anonymous 61 / 0 / 0,
+  diffusion-tail-7-anonymous 8 / 0 / 0 (before and after the seed), diffusion-tail-8-anonymous
+  4 / 0 / 0.

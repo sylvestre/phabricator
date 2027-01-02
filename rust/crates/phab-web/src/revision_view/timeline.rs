@@ -32,6 +32,7 @@
 //! comments with policies other than public or "All Users".
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use phab_app_differential::storage::Revision;
 use phab_core::{Phid, PhidType};
@@ -357,6 +358,8 @@ impl Transaction {
                 }
             }
             "differential:update" => 200,
+            // `PhabricatorAuditTransaction::getActionStrength()`.
+            "audit:commit" => 300,
             "differential.revision.wrong" | "differential.builds.wrong" => 400,
             kind if ACTIONS.contains(&kind) => 300,
             _ => 100,
@@ -472,6 +475,47 @@ enum Piece {
     List(Vec<Phid>),
     /// The Bugzilla field's `renderFieldLink()` of a value.
     Bug(String),
+    /// `PhabricatorAuditTransaction`'s "committed" title
+    /// (`TYPE_COMMIT`): its links render in another order than they show
+    /// (the author, the committer, then the commit), and the author
+    /// commits when no one else is named.
+    Committed {
+        author: Actor,
+        committer: Option<Actor>,
+        commit: Phid,
+    },
+}
+
+/// A commit's author or committer in its "committed" title: a user's
+/// link, or the name Git recorded.
+#[derive(Debug, Clone)]
+enum Actor {
+    Link(Phid),
+    Name(String),
+}
+
+impl Piece {
+    /// The PHIDs of [`Piece::Committed`]'s links.
+    fn committed_phids(&self) -> Vec<Phid> {
+        let Self::Committed {
+            author,
+            committer,
+            commit,
+        } = self
+        else {
+            return Vec::new();
+        };
+        let mut phids: Vec<Phid> = [Some(author), committer.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|actor| match actor {
+                Actor::Link(phid) => Some(phid.clone()),
+                Actor::Name(_) => None,
+            })
+            .collect();
+        phids.push(commit.clone());
+        phids
+    }
 }
 
 /// `renderPolicyName()` of the global policies.
@@ -561,6 +605,28 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
             pieces.push(text(" created this revision."));
         }
         "core:comment" => simple(&mut pieces, " added a comment."),
+        // `PhabricatorAuditTransaction::getTitle()` of `TYPE_COMMIT`:
+        // the author's and the committer's links, or their names.
+        "audit:commit" => {
+            let actor =
+                |phid: &str, name: &str| match transaction.new.get(phid).and_then(Value::as_str) {
+                    Some(phid) if phab_core::php::is_truthy_str(phid) => {
+                        Some(Actor::Link(Phid::new(phid)))
+                    }
+                    Some(_) | None => transaction
+                        .new
+                        .get(name)
+                        .and_then(Value::as_str)
+                        .filter(|name| phab_core::php::is_truthy_str(name))
+                        .map(|name| Actor::Name(name.to_owned())),
+                };
+            let author = actor("authorPHID", "authorName").unwrap_or(Actor::Name(String::new()));
+            pieces.push(Piece::Committed {
+                author,
+                committer: actor("committerPHID", "committerName"),
+                commit: transaction.object.clone(),
+            });
+        }
         "core:view-policy" | "core:edit-policy" => {
             let name = policy_display_name(&transaction.new).ok_or_else(unsupported)?;
             if !transaction.flag("core.create") {
@@ -959,6 +1025,7 @@ impl TitledTransaction {
                 }
                 Piece::Links(list) | Piece::List(list) => phids.extend(list.iter().cloned()),
                 Piece::Text(_) | Piece::Html(_) | Piece::Bug(_) => {}
+                Piece::Committed { .. } => phids.extend(piece.committed_phids()),
             }
         }
         phids
@@ -1003,7 +1070,7 @@ pub(crate) async fn load_titles<S: WebState>(
     let mut transactions = Vec::new();
     for row in &found {
         let view_policy = rows::text(row, "viewPolicy")?;
-        if !matches!(view_policy.as_str(), "public" | "users") {
+        if !visible_policy(&view_policy, !viewer.is_anonymous()) {
             return Err(PageError::Fallback("transactions with custom policies"));
         }
         let transaction = Transaction {
@@ -1043,6 +1110,7 @@ pub(crate) async fn load_titles<S: WebState>(
                 }
                 Piece::Links(list) | Piece::List(list) => handle_phids.extend(list.iter().cloned()),
                 Piece::Text(_) | Piece::Html(_) | Piece::Bug(_) => {}
+                Piece::Committed { .. } => handle_phids.extend(piece.committed_phids()),
             }
         }
         titled.insert(
@@ -1092,7 +1160,7 @@ pub(crate) async fn load_project_titles<S: WebState>(
         if rows::text(row, "objectPHID")? != project.as_str() {
             return Err(PageError::Fallback("transactions of another object"));
         }
-        if !matches!(rows::text(row, "viewPolicy")?.as_str(), "public" | "users") {
+        if !visible_policy(&rows::text(row, "viewPolicy")?, !viewer.is_anonymous()) {
             return Err(PageError::Fallback("transactions with custom policies"));
         }
         let created = match rows::text(row, "transactionType")?.as_str() {
@@ -1501,7 +1569,7 @@ struct Event {
 }
 
 /// The timeline of a revision, ready to render.
-pub(super) struct Timeline {
+pub(crate) struct Timeline {
     transactions: Vec<Transaction>,
     /// The groups of events, in order.
     groups: Vec<Vec<Event>>,
@@ -1533,7 +1601,7 @@ pub(super) struct Timeline {
     /// `setShouldTerminate()`: the comment form isn't shown (a viewer
     /// without an edit form, as logged-out visitors may be), so the
     /// timeline ends with "the world's end".
-    pub(super) terminate: bool,
+    pub(crate) terminate: bool,
 }
 
 /// An inline comment of a summary: its ID, line and length, rendered
@@ -1556,6 +1624,16 @@ type BuiltEvent<'a> = (
     Option<String>,
     (Option<String>, Vec<InlineGroup>),
 );
+
+/// The status transactions `shouldDisplayGroupWith()` shows alone: a
+/// revision's (`DifferentialRevisionStatusTransaction`) and a commit's
+/// (`DiffusionCommitStateTransaction`).
+fn stands_alone(kind: &str) -> bool {
+    matches!(
+        kind,
+        "differential.revision.status" | "diffusion.commit.state"
+    )
+}
 
 /// `buildEvents()`: the transactions shown (`filterHiddenTransactions()`),
 /// grouped (`groupRelatedTransactions()`, `groupDisplayTransactions()`)
@@ -1596,10 +1674,10 @@ fn build_groups(
     for entry in related {
         let transaction = &loaded[entry.0];
         let joins = display.last().is_some_and(|group| {
-            transaction.kind != "differential.revision.status"
+            !stands_alone(&transaction.kind)
                 && group.iter().all(|(other, _)| {
                     let other = &loaded[*other];
-                    other.kind != "differential.revision.status"
+                    !stands_alone(&other.kind)
                         && other.author == transaction.author
                         && !other.is_comment()
                         && other.source == transaction.source
@@ -1682,18 +1760,50 @@ pub(super) async fn load<S: WebState>(
     load_page(state, viewer, revision, (sides, comparison), Page::Revision).await
 }
 
-/// [`load()`] of a page of the timeline.
+/// The transaction and comment tables of an object's timeline, and the
+/// column of the inline comments' changeset (a commit's path).
+#[derive(Clone, Copy)]
+struct Tables {
+    transactions: (&'static str, &'static str),
+    comments: (&'static str, &'static str),
+    inline_column: &'static str,
+}
+
+/// A revision's (`DifferentialTransaction`).
+const REVISION_TABLES: Tables = Tables {
+    transactions: ("differential", "differential_transaction"),
+    comments: ("differential", "differential_transaction_comment"),
+    inline_column: "changesetID",
+};
+
+/// A commit's (`PhabricatorAuditTransaction`).
+const COMMIT_TABLES: Tables = Tables {
+    transactions: ("audit", "audit_transaction"),
+    comments: ("audit", "audit_transaction_comment"),
+    inline_column: "pathID",
+};
+
+/// Whether a transaction's or comment's view policy is one Rust checks
+/// itself: "public", or "users" for a signed-in viewer (a logged-out
+/// visitor of a public install doesn't pass it, and PHP hides the row).
+/// Anything else is PHP's.
+fn visible_policy(policy: &str, signed_in: bool) -> bool {
+    policy == "public" || (policy == "users" && signed_in)
+}
+
+/// The transactions of a page of `object`'s timeline, with their comments,
+/// and the cursor of the next page; and the comments' texts and PHIDs to
+/// mark up.
 #[expect(
     clippy::too_many_lines,
-    reason = "the query, the hiding and the grouping, in PHP's order"
+    reason = "the query, the pager and the comments, in PHP's order"
 )]
-pub(super) async fn load_page<S: WebState>(
+async fn load_transactions<S: WebState>(
     state: &S,
-    viewer: &WebUser,
-    revision: &Revision,
-    ((left, right), comparison): ((&DiffRow, &DiffRow), &super::versus::Comparison),
+    (object, signed_in): (&Phid, bool),
+    tables: Tables,
     page: Page,
-) -> Result<Timeline, PageError> {
+) -> Result<(Vec<Transaction>, Option<i64>, Vec<String>, Vec<String>), PageError> {
     let database = state.database();
     let (before, order) = match page {
         Page::Older(Some(_)) => (" AND id < ?", "DESC"),
@@ -1704,28 +1814,27 @@ pub(super) async fn load_page<S: WebState>(
         "SELECT id, phid, authorPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
            transactionType, oldValue, newValue, contentSource, metadata, dateCreated \
          FROM {} WHERE objectPHID = ?{before} ORDER BY id {order} LIMIT {}",
-        database.table("differential", "differential_transaction"),
+        database.table(tables.transactions.0, tables.transactions.1),
         PAGE_SIZE + 1
     );
-    let mut query = phab_db::sqlx::query(&sql).bind(revision.phid.as_str());
+    let mut query = phab_db::sqlx::query(&sql).bind(object.as_str());
     if let Page::Older(Some(after)) | Page::Newer(after) = page {
         // The pager loads the transaction of its cursor, as the viewer
         // (`newInternalCursorFromExternalCursor()`): PHP fails or raises
         // the policy exception of its object when it doesn't load; the
-        // pages' cursors are transactions of the revision.
+        // pages' cursors are transactions of the object.
         let cursor = format!(
             "SELECT viewPolicy FROM {} WHERE id = ? AND objectPHID = ?",
-            database.table("differential", "differential_transaction")
+            database.table(tables.transactions.0, tables.transactions.1)
         );
         let found = phab_db::sqlx::query(&cursor)
             .bind(after)
-            .bind(revision.phid.as_str())
+            .bind(object.as_str())
             .fetch_optional(database.pool())
             .await
             .map_err(DbError::from)?;
         match found {
-            Some(row) if matches!(rows::text(&row, "viewPolicy")?.as_str(), "public" | "users") => {
-            }
+            Some(row) if visible_policy(&rows::text(&row, "viewPolicy")?, signed_in) => {}
             _ => return Err(PageError::Fallback("a cursor outside the timeline")),
         }
         query = query.bind(after);
@@ -1738,6 +1847,12 @@ pub(super) async fn load_page<S: WebState>(
         .await
         .map_err(DbError::from)?;
     let next_page = if found.len() > PAGE_SIZE {
+        // The row past the page only says whether there are older ones;
+        // PHP's policy-aware pager skips rows the viewer can't see, so one
+        // Rust doesn't know the viewer sees leaves the pager to PHP.
+        if !visible_policy(&rows::text(&found[PAGE_SIZE], "viewPolicy")?, signed_in) {
+            return Err(PageError::Fallback("transactions with custom policies"));
+        }
         found.truncate(PAGE_SIZE);
         // Before a cursor (loaded oldest first), the cursor of the "Show
         // Older Changes" link is the page's oldest transaction too.
@@ -1758,7 +1873,7 @@ pub(super) async fn load_page<S: WebState>(
     let mut comment_phids = Vec::new();
     for row in &found {
         let view_policy = rows::text(row, "viewPolicy")?;
-        if !matches!(view_policy.as_str(), "public" | "users") {
+        if !visible_policy(&view_policy, signed_in) {
             return Err(PageError::Fallback("transactions with custom policies"));
         }
         // Only the author edits a comment: `hasAutomaticCapability()`, and
@@ -1787,7 +1902,7 @@ pub(super) async fn load_page<S: WebState>(
                 id: rows::int(row, "id")?,
                 phid: Phid::new(rows::text(row, "phid")?),
                 author: Phid::new(author),
-                object: revision.phid.clone(),
+                object: object.clone(),
                 kind: rows::text(row, "transactionType")?,
                 old: rows::json(row, "oldValue")?,
                 new: rows::json(row, "newValue")?,
@@ -1805,9 +1920,10 @@ pub(super) async fn load_page<S: WebState>(
     let mut comments = HashMap::new();
     if !comment_phids.is_empty() {
         let sql = format!(
-            "SELECT id, phid, authorPHID, viewPolicy, content, isDeleted, changesetID, \
+            "SELECT id, phid, authorPHID, viewPolicy, content, isDeleted, {} AS changesetID, \
                isNewFile, lineNumber, lineLength FROM {} WHERE phid IN ({})",
-            database.table("differential", "differential_transaction_comment"),
+            tables.inline_column,
+            database.table(tables.comments.0, tables.comments.1),
             phab_db::placeholders(comment_phids.len())
         );
         let found = phab_db::bind_all(
@@ -1829,7 +1945,7 @@ pub(super) async fn load_page<S: WebState>(
                 _ => return Err(PageError::Fallback("removed comments")),
             };
             let view_policy = rows::text(row, "viewPolicy")?;
-            if !matches!(view_policy.as_str(), "public" | "users") {
+            if !visible_policy(&view_policy, signed_in) {
                 return Err(PageError::Fallback("comments with custom policies"));
             }
             comments.insert(
@@ -1881,6 +1997,29 @@ pub(super) async fn load_page<S: WebState>(
         }
         loaded.push(transaction);
     }
+    Ok((loaded, next_page, texts, text_phids))
+}
+
+/// [`load()`] of a page of the timeline.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, the hiding and the grouping, in PHP's order"
+)]
+pub(super) async fn load_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    ((left, right), comparison): ((&DiffRow, &DiffRow), &super::versus::Comparison),
+    page: Page,
+) -> Result<Timeline, PageError> {
+    let (mut loaded, next_page, texts, text_phids) = load_transactions(
+        state,
+        (&revision.phid, !viewer.is_anonymous()),
+        REVISION_TABLES,
+        page,
+    )
+    .await?;
+    let database = state.database();
     resolve_closings(state, viewer, &mut loaded).await?;
     let markup = render_comments(state, viewer, (&texts, &text_phids), Some(revision)).await?;
 
@@ -2047,9 +2186,90 @@ pub(super) async fn load_page<S: WebState>(
     })
 }
 
+/// The transaction types of a commit's timeline Rust shows: the import's
+/// "committed", comments, subscribers and edges (projects, mentions).
+const COMMIT_TIMELINE_TYPES: [&str; 4] = [
+    "audit:commit",
+    "core:comment",
+    "core:subscribers",
+    "core:edge",
+];
+
+/// The timeline of a commit page (`DiffusionCommitController::buildComments()`:
+/// `PhabricatorAuditTransactionView`), with the viewer's hiding.
+///
+/// Left to PHP: transaction types other than [`COMMIT_TIMELINE_TYPES`]
+/// (audits, auditors, buildables...), inline comments, timelines longer
+/// than a page, and comments whose markup names objects in tags the
+/// engine's context object (the commit) changes: mentions.
+pub(crate) async fn load_commit<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    commit: &Phid,
+) -> Result<Timeline, PageError> {
+    let (loaded, next_page, texts, text_phids) = load_transactions(
+        state,
+        (commit, !viewer.is_anonymous()),
+        COMMIT_TABLES,
+        Page::Revision,
+    )
+    .await?;
+    if next_page.is_some() {
+        return Err(PageError::Fallback("long commit timelines"));
+    }
+    for transaction in &loaded {
+        if !COMMIT_TIMELINE_TYPES.contains(&transaction.kind.as_str()) {
+            return Err(PageError::Fallback("commit transactions Rust can't show"));
+        }
+        if transaction
+            .comment
+            .as_ref()
+            .is_some_and(|comment| comment.changeset.is_some())
+        {
+            return Err(PageError::Fallback("inline comments on commits"));
+        }
+    }
+    let markup = render_comments(state, viewer, (&texts, &text_phids), None).await?;
+    if markup.iter().any(|output| has_context_tag(output)) {
+        return Err(PageError::Fallback("mentions in commit comments"));
+    }
+    let filtered = policy_filtered_mentions(state, viewer, &loaded).await?;
+    let (groups, shown_from) = build_groups(&loaded, Some(&viewer.user.phid), &filtered)?;
+    let hidden = shown_from.map(|index| {
+        let first: &Event = &groups[index][0];
+        (index, loaded[first.transaction].id)
+    });
+    Ok(Timeline {
+        transactions: loaded,
+        groups,
+        hidden,
+        next_page,
+        markup,
+        paths: HashMap::new(),
+        viewer: viewer.user.phid.clone(),
+        revision_id: 0,
+        left_id: 0,
+        right_id: 0,
+        comment_history: false,
+        terminate: false,
+        preview: false,
+    })
+}
+
+/// Whether a marked output has a tag whose hovercard names the markup
+/// engine's context object (`\x02<n>:PHID-...\x02`: a mention's
+/// `PHUITagView`), which a markup without context renders otherwise.
+fn has_context_tag(output: &str) -> bool {
+    output.split('\x02').skip(1).step_by(2).any(|mark| {
+        mark.split_once(':').is_some_and(|(number, target)| {
+            number.parse::<u64>().is_ok() && target.starts_with("PHID-")
+        })
+    })
+}
+
 impl Timeline {
     /// The handles the timeline renders.
-    pub(super) fn handles(&self) -> Vec<Phid> {
+    pub(crate) fn handles(&self) -> Vec<Phid> {
         let mut phids = Vec::new();
         for group in &self.groups {
             for event in group {
@@ -2065,6 +2285,7 @@ impl Timeline {
                             phids.extend(list.iter().cloned());
                         }
                         Piece::Text(_) | Piece::Html(_) | Piece::Bug(_) => {}
+                        Piece::Committed { .. } => phids.extend(piece.committed_phids()),
                     }
                 }
             }
@@ -2395,7 +2616,7 @@ impl Timeline {
     }
 
     /// `PhabricatorApplicationTransactionView::render()`.
-    pub(super) fn render(
+    pub(crate) fn render(
         &self,
         resources: &mut Resources,
         handles: &Handles,
@@ -3069,6 +3290,33 @@ fn render_title(
                     &Attrs::new().with("class", ""),
                     Some(&links.join(", ")),
                 ));
+            }
+            Piece::Committed {
+                author,
+                committer,
+                commit,
+            } => {
+                let actor = |resources: &mut Resources, actor: &Actor| match actor {
+                    Actor::Link(phid) => handles.hovercard(resources, phid, None),
+                    Actor::Name(name) => Ok(escape(name)),
+                };
+                let mut author = Some(actor(resources, author)?);
+                let committer = match committer {
+                    Some(committer) => actor(resources, committer)?,
+                    None => author.take().unwrap_or_default(),
+                };
+                let commit = handles.hovercard(resources, commit, None)?;
+                match author {
+                    Some(author) => {
+                        let _ = write!(
+                            html,
+                            "{committer} committed {commit} (authored by {author})."
+                        );
+                    }
+                    None => {
+                        let _ = write!(html, "{committer} committed {commit}.");
+                    }
+                }
             }
         }
     }
