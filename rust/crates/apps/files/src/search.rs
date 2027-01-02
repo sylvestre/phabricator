@@ -463,46 +463,83 @@ fn visible_files_at<'a>(
     depth: usize,
 ) -> Pin<Box<dyn Future<Output = Result<Vec<File>, MethodError>> + Send + 'a>> {
     Box::pin(async move {
-        let database = &request.context.database;
-        let originals = crate::originals(database, &candidates).await?;
-        let mut visible_originals = HashSet::new();
-        let mut to_load: Vec<Phid> = Vec::new();
-        for phid in originals.values() {
-            if phid.phid_type() == PhidType::VOID || to_load.contains(phid) {
-                continue;
-            }
-            if workspace.contains(phid) {
-                visible_originals.insert(phid.clone());
-            } else if !in_flight.contains(phid) {
-                to_load.push(phid.clone());
-            }
-        }
-        let original_files = crate::load_by_phids(database, &to_load).await?;
-        if !original_files.is_empty() {
-            if depth >= THUMBNAIL_DEPTH {
-                return Err(MethodError::Unsupported(
-                    "thumbnails of thumbnails, too deep",
-                ));
-            }
-            let mut deeper = in_flight.clone();
-            deeper.extend(to_load);
-            let loaded: Vec<Phid> = visible_files_at(
-                request,
-                original_files,
-                others,
-                &deeper,
-                workspace,
-                depth + 1,
-            )
-            .await?
-            .into_iter()
-            .map(|file| file.phid)
-            .collect();
-            workspace.extend(loaded.iter().cloned());
-            visible_originals.extend(loaded);
-        }
+        let (originals, visible_originals) =
+            visible_originals(request, &candidates, others, in_flight, workspace, depth).await?;
         visible_with_originals(request, candidates, others, &originals, &visible_originals).await
     })
+}
+
+/// The originals of `candidates`' thumbnails (by thumbnail) and those of
+/// them the viewer sees, as `loadPage()` loads them: from the workspace,
+/// else with an object query (not those in flight).
+async fn visible_originals<'a>(
+    request: &'a ApiRequest<'a>,
+    candidates: &[File],
+    others: &'a OtherObjects,
+    in_flight: &'a HashSet<Phid>,
+    workspace: &'a Workspace,
+    depth: usize,
+) -> Result<(HashMap<Phid, Phid>, HashSet<Phid>), MethodError> {
+    let database = &request.context.database;
+    let originals = crate::originals(database, candidates).await?;
+    let mut visible_originals = HashSet::new();
+    let mut to_load: Vec<Phid> = Vec::new();
+    for phid in originals.values() {
+        if phid.phid_type() == PhidType::VOID || to_load.contains(phid) {
+            continue;
+        }
+        if workspace.contains(phid) {
+            visible_originals.insert(phid.clone());
+        } else if !in_flight.contains(phid) {
+            to_load.push(phid.clone());
+        }
+    }
+    let original_files = crate::load_by_phids(database, &to_load).await?;
+    if !original_files.is_empty() {
+        if depth >= THUMBNAIL_DEPTH {
+            return Err(MethodError::Unsupported(
+                "thumbnails of thumbnails, too deep",
+            ));
+        }
+        let mut deeper = in_flight.clone();
+        deeper.extend(to_load);
+        let loaded: Vec<Phid> = visible_files_at(
+            request,
+            original_files,
+            others,
+            &deeper,
+            workspace,
+            depth + 1,
+        )
+        .await?
+        .into_iter()
+        .map(|file| file.phid)
+        .collect();
+        workspace.extend(loaded.iter().cloned());
+        visible_originals.extend(loaded);
+    }
+    Ok((originals, visible_originals))
+}
+
+/// `loadPage()`'s own rejections: the thumbnails of `rows` whose original
+/// the viewer can't see leave the page before the policy filter, so the
+/// page `execute()` counts (and pages after) is shorter.
+async fn without_rejected_thumbnails(
+    request: &ApiRequest<'_>,
+    rows: Vec<File>,
+    workspace: &Workspace,
+) -> Result<Vec<File>, MethodError> {
+    let others = OtherObjects::default();
+    let (originals, visible) =
+        visible_originals(request, &rows, &others, &HashSet::new(), workspace, 0).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|file| {
+            originals.get(&file.phid).is_none_or(|original| {
+                original.phid_type() == PhidType::VOID || visible.contains(original)
+            })
+        })
+        .collect())
 }
 
 /// The rest of [`visible_files_at()`], once the originals the viewer can
@@ -640,7 +677,12 @@ impl PolicyAwareQuery for Files<'_> {
             .into_iter()
             .map(|file| (file.id, file))
             .collect();
-        Ok(page.iter().filter_map(|id| loaded.remove(id)).collect())
+        let rows: Vec<File> = page.iter().filter_map(|id| loaded.remove(id)).collect();
+        if ids.is_some() {
+            // The cursor's row: `filter_cursor()` rejects it.
+            return Ok(rows);
+        }
+        without_rejected_thumbnails(self.request, rows, &self.workspace).await
     }
 
     async fn filter(&self, rows: Vec<File>) -> Result<Vec<File>, MethodError> {

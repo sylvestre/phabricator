@@ -213,6 +213,17 @@ async fn thumbnails_of_thumbnails_follow_their_chain() {
         ids(&context, json!({"constraints": {"ids": [9, 8, 7, 4, 2]}})).await,
         [4, 2]
     );
+    // `loadPage()` drops 9 and 8 (their originals are hidden) from the raw
+    // page of three: the page is short, so `execute()` stops there, before
+    // 4 and 2.
+    assert_eq!(
+        ids(
+            &context,
+            json!({"constraints": {"ids": [9, 8, 7, 4, 2]}, "limit": 2})
+        )
+        .await,
+        [7]
+    );
     // 4 and its original 2 are both loaded for the page's thumbnails.
     assert_eq!(
         ids(&context, json!({"constraints": {"ids": [7, 4]}})).await,
