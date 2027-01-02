@@ -6962,6 +6962,10 @@ async fn commit_revisions_render(test_db: &TestDatabase, hash: &str) {
 /// `wip/diffusion-tail-8`: a commit's timeline with subscribers, a
 /// project and a comment, drawn by the revision timeline from the audit
 /// tables, and the Tags panel; mentions and audit actions stay PHP's.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the rows, the page for alice and a visitor, then its fallbacks"
+)]
 async fn commit_timelines_render(test_db: &TestDatabase, hash: &str) {
     test_db
         .execute(&format!(

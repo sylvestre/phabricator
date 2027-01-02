@@ -146,13 +146,13 @@ pub(crate) async fn show<S: WebState>(
         if canonical != uri.path() {
             return Ok(super::redirect(state.config(), &canonical));
         }
-        return super::commit_page::render(
+        return Box::pin(super::commit_page::render(
             &*state,
             &viewer,
             &headers,
             context,
             (&hash, query.as_deref(), uri.path()),
-        )
+        ))
         .await;
     }
     super::offset(query.as_deref())?;

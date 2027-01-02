@@ -32,6 +32,7 @@
 //! comments with policies other than public or "All Users".
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use phab_app_differential::storage::Revision;
 use phab_core::{Phid, PhidType};
@@ -496,7 +497,7 @@ enum Actor {
 impl Piece {
     /// The PHIDs of [`Piece::Committed`]'s links.
     fn committed_phids(&self) -> Vec<Phid> {
-        let Piece::Committed {
+        let Self::Committed {
             author,
             committer,
             commit,
@@ -607,8 +608,8 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
         // `PhabricatorAuditTransaction::getTitle()` of `TYPE_COMMIT`:
         // the author's and the committer's links, or their names.
         "audit:commit" => {
-            let actor = |phid: &str, name: &str| {
-                match transaction.new.get(phid).and_then(Value::as_str) {
+            let actor =
+                |phid: &str, name: &str| match transaction.new.get(phid).and_then(Value::as_str) {
                     Some(phid) if phab_core::php::is_truthy_str(phid) => {
                         Some(Actor::Link(Phid::new(phid)))
                     }
@@ -618,8 +619,7 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
                         .and_then(Value::as_str)
                         .filter(|name| phab_core::php::is_truthy_str(name))
                         .map(|name| Actor::Name(name.to_owned())),
-                }
-            };
+                };
             let author = actor("authorPHID", "authorName").unwrap_or(Actor::Name(String::new()));
             pieces.push(Piece::Committed {
                 author,
@@ -2170,7 +2170,12 @@ pub(super) async fn load_page<S: WebState>(
 
 /// The transaction types of a commit's timeline Rust shows: the import's
 /// "committed", comments, subscribers and edges (projects, mentions).
-const COMMIT_TIMELINE_TYPES: [&str; 4] = ["audit:commit", "core:comment", "core:subscribers", "core:edge"];
+const COMMIT_TIMELINE_TYPES: [&str; 4] = [
+    "audit:commit",
+    "core:comment",
+    "core:subscribers",
+    "core:edge",
+];
 
 /// The timeline of a commit page (`DiffusionCommitController::buildComments()`:
 /// `PhabricatorAuditTransactionView`), with the viewer's hiding.
@@ -2233,8 +2238,9 @@ pub(crate) async fn load_commit<S: WebState>(
 /// `PHUITagView`), which a markup without context renders otherwise.
 fn has_context_tag(output: &str) -> bool {
     output.split('\x02').skip(1).step_by(2).any(|mark| {
-        mark.split_once(':')
-            .is_some_and(|(number, target)| number.parse::<u64>().is_ok() && target.starts_with("PHID-"))
+        mark.split_once(':').is_some_and(|(number, target)| {
+            number.parse::<u64>().is_ok() && target.starts_with("PHID-")
+        })
     })
 }
 
@@ -3279,11 +3285,14 @@ fn render_title(
                 let commit = handles.hovercard(resources, commit, None)?;
                 match author {
                     Some(author) => {
-                        html.push_str(&format!(
+                        let _ = write!(
+                            html,
                             "{committer} committed {commit} (authored by {author})."
-                        ));
+                        );
                     }
-                    None => html.push_str(&format!("{committer} committed {commit}.")),
+                    None => {
+                        let _ = write!(html, "{committer} committed {commit}.");
+                    }
                 }
             }
         }
