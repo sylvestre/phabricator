@@ -10830,3 +10830,4 @@ rust/FALLBACK_AUDIT.md has the tables ("Search, flags and subscriptions, seventh
   `custom_policy_rules_name_projects_which_dont_exist`), `hovercard.rs`
   (`identity_cards_are_php_answers`), `typeahead.rs` (`transaction_object_type_typeaheads`),
   `anonymous.rs` (visitors' diff query pages), each failing on the tag's code.
+- **Review** (coordinator, read-only, of 359db21078): no high or medium issue; one low finding, the application gates had no tests. Now tested: the identity cards of a viewer who can't use Diffusion are PHP's ("plain hovercards of applications the viewer can't use", shown to fail when the gate is removed). Feed and Transactions can't be uninstalled, so PHP ignores a configured view policy for them (`getCustomPolicySetting()` checks `isCapabilityEditable()`). The tests pin that too: with "no-one" configured, the transaction logs' pages render and save as usual, and the Object Types typeahead answers as usual.

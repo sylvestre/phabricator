@@ -1235,6 +1235,24 @@ async fn transaction_object_type_typeaheads() {
             r#"["Bulk Job",null,"BULK",null,null,null,null,null,"fa-pied-piper-alt",null,null,null,null,null,null,"prefix"]]"#,
         )
     );
+    // Transactions can't be uninstalled, so its view policy isn't editable
+    // (`isCapabilityEditable()`): PHP ignores a configured one, and the
+    // source answers as for anyone.
+    let response = post_configured(
+        &test_db,
+        "/typeahead/class/PhabricatorTransactionsObjectTypeDatasource/",
+        "q=bu&raw=bu&__ajax__=1",
+        json!({"phabricator.application-settings": {
+            "PHID-APPS-PhabricatorTransactionsApplication": {"policy": {"view": "no-one"}}
+        }}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.contains(r#"["Build",null,"HMBD","#), "{text}");
     test_db.drop_databases().await;
 }
 

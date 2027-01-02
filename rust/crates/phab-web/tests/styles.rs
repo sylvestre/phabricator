@@ -17710,6 +17710,26 @@ async fn advanced_searches_of_applications_the_viewer_cant_use_save_nothing() {
     let page = ok_text(get(&test_db, "/flag/query/advanced/", Some(ALICE)).await).await;
     assert!(page.contains("Query: Advanced Search</title>"), "{page}");
     assert_eq!(text_rows(&test_db, count).await, ["1"]);
+    // `wip/search-tail-7`: Feed can't be uninstalled, so its view policy
+    // isn't editable (`isCapabilityEditable()`): PHP ignores a configured
+    // one and everyone uses it. The transaction logs' pages render as for
+    // any user, and the advanced search saves its query.
+    let feed_hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorFeedApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    for (path, title) in [
+        (
+            "/feed/transactions/query/advanced/",
+            "Query: Advanced Search</title>",
+        ),
+        ("/feed/transactions/query/edit/", "Saved Queries</title>"),
+    ] {
+        let response = get_configured(&test_db, path, Some(ALICE), &feed_hidden).await;
+        let page = ok_text(response).await;
+        assert!(page.contains(title), "{path}: {page}");
+    }
+    assert_eq!(text_rows(&test_db, count).await, ["2"]);
     test_db.drop_databases().await;
 }
 

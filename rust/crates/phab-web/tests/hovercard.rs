@@ -493,6 +493,23 @@ async fn identity_cards_are_php_answers() {
         )),
         "{html}"
     );
+    // A viewer who can't use Diffusion: PHP's handle query loads nothing.
+    let mut diffusion_hidden = Map::new();
+    diffusion_hidden.insert(
+        "phabricator.application-settings".to_owned(),
+        json!({"PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "no-one"}}}),
+    );
+    let response = send_configured(
+        &test_db,
+        "/search/hovercard/",
+        &[("__ajax__", "1"), ("cards", cards)],
+        diffusion_hidden,
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "plain hovercards of applications the viewer can't use"
+    );
     for (phid, reason) in [
         ("PHID-RIDT-latin", "identity names in another encoding"),
         (
