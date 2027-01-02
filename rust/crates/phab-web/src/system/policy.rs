@@ -1676,12 +1676,63 @@ fn shown_rules(rules: &Value) -> Result<Vec<ShownRule<'_>>, PageError> {
     Ok(shown)
 }
 
+/// The projects among `objects` which have no handle and don't exist:
+/// `PhabricatorHandleQuery` gives them an empty handle, "Unknown Object
+/// (Project)". Other objects without a handle are left to
+/// [`crate::revision_view::Handles::hovercard()`], which hands them to PHP.
+async fn unknown_projects<S: WebState>(
+    state: &S,
+    objects: &[Phid],
+    handles: &crate::revision_view::Handles,
+) -> Result<std::collections::HashSet<Phid>, PageError> {
+    let mut candidates: Vec<Phid> = objects
+        .iter()
+        .filter(|phid| {
+            phid.phid_type() == phab_core::PhidType::PROJECT
+                && !handles.links.contains_key(*phid)
+                && !handles.restricted.contains_key(*phid)
+        })
+        .cloned()
+        .collect();
+    candidates.sort();
+    candidates.dedup();
+    if candidates.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let existing: std::collections::HashSet<Phid> =
+        phab_app_project::storage::load_by_phid(state.database(), &candidates)
+            .await?
+            .into_iter()
+            .map(|project| project.phid)
+            .collect();
+    Ok(candidates
+        .into_iter()
+        .filter(|phid| !existing.contains(phid))
+        .collect())
+}
+
+/// `renderHovercardLink()` of an object which doesn't exist: a `span`
+/// (no URI), named after its type, without the lock of hidden objects.
+fn unknown_hovercard(resources: &mut crate::phui::Resources, phid: &Phid) -> String {
+    resources.init_behavior("phui-hovercards");
+    let meta = resources.add_metadata(serde_json::json!({
+        "hovercardSpec": {"objectPHID": phid.as_str()},
+    }));
+    format!(
+        "<span class=\"phui-handle\" data-sigil=\"hovercard\" data-meta=\"{meta}\">Unknown \
+         Object (Project)</span>"
+    )
+}
+
 /// `PhabricatorPolicyRulesView` in PHP's markup: the rules, their handle
 /// lists (inline `PHUIHandleListView`s) and the default action.
 pub(crate) struct RulesView {
     rules: Vec<(String, &'static str, Option<Vec<Phid>>, String)>,
     default_action: String,
     handles: crate::revision_view::Handles,
+    /// `wip/search-tail-7`: the projects of the rules which don't exist,
+    /// whose handles PHP names "Unknown Object (Project)".
+    unknown: std::collections::HashSet<Phid>,
 }
 
 impl std::fmt::Debug for RulesView {
@@ -1709,6 +1760,7 @@ impl RulesView {
             .cloned()
             .collect();
         let handles = crate::revision_view::load_handles(state, viewer, &objects).await?;
+        let unknown = unknown_projects(state, &objects, &handles).await?;
         Ok(Self {
             rules: shown
                 .into_iter()
@@ -1723,6 +1775,7 @@ impl RulesView {
                 .collect(),
             default_action: default_action.to_owned(),
             handles,
+            unknown,
         })
     }
 
@@ -1756,7 +1809,13 @@ impl RulesView {
                 Some(phids) => {
                     let links = phids
                         .iter()
-                        .map(|phid| self.handles.hovercard(resources, phid, None))
+                        .map(|phid| {
+                            if self.unknown.contains(phid) {
+                                Ok(unknown_hovercard(resources, phid))
+                            } else {
+                                self.handles.hovercard(resources, phid, None)
+                            }
+                        })
                         .collect::<Result<Vec<_>, _>>()?;
                     format!("<span class=\"\">{}</span>", links.join(", "))
                 }

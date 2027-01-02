@@ -3094,6 +3094,28 @@ SEARCH_TAIL_6_VISITOR_PAGES = [
     "/diffusion/synclog/query/advanced/",
     "/diffusion/synclog/query/edit/",
 ] + SEARCH_TAIL_6_HARBORMASTER_PAGES
+# The pages of `wip/search-tail-7`, as alice and admin: the query pages of
+# diffs (PHP's 404: the engine has no pages), the transaction logs'
+# advanced search and "Saved Queries" page, and the policy explanation of
+# a revision whose custom policy names a project which doesn't exist
+# (alice's: the rules, "Unknown Object (Project)"; admin's: PHP's
+# refusal). The identity hovercards are
+# `parity/ajax/search-tail-7-ajax.json`.
+SEARCH_TAIL_7_DIFF_QUERY_PAGES = [
+    "/differential/diff/query/all/",
+    "/differential/diff/query/advanced/",
+    "/differential/diff/query/edit/",
+]
+SEARCH_TAIL_7_TRANSACTION_PAGES = [
+    "/feed/transactions/query/advanced/",
+    "/feed/transactions/query/edit/",
+]
+SEARCH_TAIL_7_PAGES = SEARCH_TAIL_7_DIFF_QUERY_PAGES + SEARCH_TAIL_7_TRANSACTION_PAGES + [
+    "/policy/explain/PHID-DREV-paritysecure00/view/",
+]
+# For a logged-out visitor of a public install: the login page for the
+# diffs' query pages, the transaction logs' pages.
+SEARCH_TAIL_7_VISITOR_PAGES = SEARCH_TAIL_7_DIFF_QUERY_PAGES + SEARCH_TAIL_7_TRANSACTION_PAGES
 # The pages of `wip/search-tail-5`, as alice and admin: the advanced
 # searches of twelve engines (the empty query PHP saves, and the builtin
 # queries' forms), the "Saved Queries" pages and advanced searches Rust
@@ -3485,6 +3507,10 @@ VIEWER_PAGES = {
     # logged-out visitor.
     "search-tail-6": SEARCH_TAIL_6_PAGES,
     "search-tail-6-anonymous": SEARCH_TAIL_6_VISITOR_PAGES,
+    # The pages of `wip/search-tail-7`, as alice and admin, and for a
+    # logged-out visitor.
+    "search-tail-7": SEARCH_TAIL_7_PAGES,
+    "search-tail-7-anonymous": SEARCH_TAIL_7_VISITOR_PAGES,
     # Not a viewer: the comments of `seed-shared-tail.py`, as alice and
     # admin.
     "shared-tail": SHARED_TAIL_PAGES,
@@ -3847,6 +3873,7 @@ def listed_pages(args):
                                                       ["search-tail-4-anonymous"],
                                                       ["search-tail-5-anonymous"],
                                                       ["search-tail-6-anonymous"],
+                                                      ["search-tail-7-anonymous"],
                                                       ["projects-tail-2-anonymous"],
                                                       ["projects-tail-4-anonymous"],
                                                       ["projects-tail-5-anonymous"],

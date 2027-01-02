@@ -1203,6 +1203,59 @@ async fn build_and_document_type_typeaheads() {
     test_db.drop_databases().await;
 }
 
+/// `wip/search-tail-7`: `PhabricatorTransactionsObjectTypeDatasource`,
+/// the transaction logs' "Object Types": the 39 types of PHP's
+/// transaction queries, by name, with their icons, as PHP answers
+/// `bu` (`Build`, `Build Plan`, `Build Step`, `Buildable`, `Bulk Job`).
+#[tokio::test]
+async fn transaction_object_type_typeaheads() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let types = payload(
+        &test_db,
+        "PhabricatorTransactionsObjectTypeDatasource",
+        "__ajax__=1",
+    )
+    .await;
+    assert_eq!(phids(&types).len(), 39, "{types}");
+    let built = payload(
+        &test_db,
+        "PhabricatorTransactionsObjectTypeDatasource",
+        "q=bu&raw=bu&__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(
+        built,
+        concat!(
+            r#"[["Build",null,"HMBD",null,null,null,null,null,"fa-ship",null,null,null,null,null,null,"prefix"],"#,
+            r#"["Build Plan",null,"HMCP",null,null,null,null,null,"fa-cubes",null,null,null,null,null,null,"prefix"],"#,
+            r#"["Build Step",null,"HMCS",null,null,null,null,null,"fa-ship",null,null,null,null,null,null,"prefix"],"#,
+            r#"["Buildable",null,"HMBB",null,null,null,null,null,"fa-ship",null,null,null,null,null,null,"prefix"],"#,
+            r#"["Bulk Job",null,"BULK",null,null,null,null,null,"fa-pied-piper-alt",null,null,null,null,null,null,"prefix"]]"#,
+        )
+    );
+    // Transactions can't be uninstalled, so its view policy isn't editable
+    // (`isCapabilityEditable()`): PHP ignores a configured one, and the
+    // source answers as for anyone.
+    let response = post_configured(
+        &test_db,
+        "/typeahead/class/PhabricatorTransactionsObjectTypeDatasource/",
+        "q=bu&raw=bu&__ajax__=1",
+        json!({"phabricator.application-settings": {
+            "PHID-APPS-PhabricatorTransactionsApplication": {"policy": {"view": "no-one"}}
+        }}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.contains(r#"["Build",null,"HMBD","#), "{text}");
+    test_db.drop_databases().await;
+}
+
 /// `wip/search-tail-6`: the people logs' log types (every type, in the
 /// class map's order, filtered by the typed words) and the build
 /// initiators: applications, users and their functions, then the Herald

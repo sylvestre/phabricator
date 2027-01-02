@@ -89,12 +89,14 @@ const BUILD_STATUSES: &str = "HarbormasterBuildStatusDatasource";
 const BUILD_PLANS: &str = "HarbormasterBuildPlanDatasource";
 const DOCUMENT_TYPES: &str = "PhabricatorSearchDocumentTypeDatasource";
 const USER_LOG_TYPES: &str = "PhabricatorUserLogTypeDatasource";
+const OBJECT_TYPES: &str = "PhabricatorTransactionsObjectTypeDatasource";
 const BUILD_INITIATORS: &str = "HarbormasterBuildInitiatorDatasource";
 
 /// The applications whose datasources Rust runs, which the viewer may not
 /// be able to use.
-const APPLICATIONS: [&str; 7] = [
+const APPLICATIONS: [&str; 8] = [
     "PhabricatorSearchApplication",
+    "PhabricatorTransactionsApplication",
     "PhabricatorPeopleApplication",
     "PhabricatorHarbormasterApplication",
     "PhabricatorProjectApplication",
@@ -294,6 +296,9 @@ enum Source {
     /// `PhabricatorUserLogTypeDatasource`: every user log type
     /// (`PhabricatorUserLogType::getAllLogTypes()`), by name.
     UserLogTypes,
+    /// `PhabricatorTransactionsObjectTypeDatasource`: the object type of
+    /// every transaction query class, by type name.
+    ObjectTypes,
     /// `PhabricatorSearchDocumentTypeDatasource`: the fulltext indexable
     /// types of installed applications the viewer sees.
     DocumentTypes,
@@ -329,6 +334,7 @@ impl Source {
             Self::Statuses => Some("PhabricatorDifferentialApplication"),
             Self::BuildStatuses | Self::BuildPlans => Some("PhabricatorHarbormasterApplication"),
             Self::DocumentTypes => Some("PhabricatorSearchApplication"),
+            Self::ObjectTypes => Some("PhabricatorTransactionsApplication"),
             Self::HeraldRules => Some("PhabricatorHeraldApplication"),
             Self::Monogram | Self::Emoji => None,
             Self::Function(function) => Some(function.application()),
@@ -612,6 +618,7 @@ impl Source {
             BUILD_STATUSES => Self::BuildStatuses,
             BUILD_PLANS => Self::BuildPlans,
             USER_LOG_TYPES => Self::UserLogTypes,
+            OBJECT_TYPES => Self::ObjectTypes,
             // A composite without an application of its own.
             BUILD_INITIATORS => Self::build_initiators(),
             DOCUMENT_TYPES => Self::DocumentTypes,
@@ -873,6 +880,7 @@ impl<S: WebState> Run<'_, S> {
                 Source::BuildStatuses => Ok(self.filter_against_tokens(build_statuses())),
                 Source::BuildPlans => self.build_plans(limit).await,
                 Source::UserLogTypes => Ok(self.filter_against_tokens(user_log_types())),
+                Source::ObjectTypes => Ok(self.filter_against_tokens(object_types())),
                 Source::HeraldRules => self.herald_rules().await,
                 Source::DocumentTypes => {
                     let types = self.document_types().await?;
@@ -2259,6 +2267,63 @@ fn statuses() -> Vec<Item> {
         ("published", "Closed", "fa-check-square-o"),
         ("abandoned", "Abandoned", "fa-plane"),
         ("draft", "Draft", "fa-spinner"),
+    ]
+    .into_iter()
+    .map(|(key, name, icon)| Item {
+        name: name.to_owned(),
+        phid: key.to_owned(),
+        icon: Some(json!(icon)),
+        ..Item::default()
+    })
+    .collect()
+}
+
+/// `PhabricatorTransactionsObjectTypeDatasource::buildResults()`: the
+/// object type of every `PhabricatorApplicationTransactionQuery`, in the
+/// class map's order (by class name), keyed by the type, named and drawn
+/// by its PHID type (`getTypeName()`, `getTypeIcon()`), installed or not.
+/// `wip/search-tail-7`; listed by PHP's class map on the install.
+fn object_types() -> Vec<Item> {
+    [
+        ("ABND", "Almanac Binding", "fa-server"),
+        ("ADEV", "Almanac Device", "fa-server"),
+        ("AINT", "Almanac Interface", "fa-server"),
+        ("ANAM", "Almanac Namespace", "fa-server"),
+        ("ANET", "Almanac Network", "fa-server"),
+        ("ASRV", "Almanac Service", "fa-server"),
+        ("DIFF", "Differential Diff", "fa-cog"),
+        ("DREV", "Differential Revision", "fa-cog"),
+        ("HMCP", "Build Plan", "fa-cubes"),
+        ("HMCS", "Build Step", "fa-ship"),
+        ("HMBD", "Build", "fa-ship"),
+        ("HMBB", "Buildable", "fa-ship"),
+        ("HRUL", "Herald Rule", "fa-bullhorn"),
+        ("HWBH", "Webhook", "fa-bullhorn"),
+        ("APPS", "Application", "fa-globe"),
+        ("CMIT", "Diffusion Commit", "fa-code"),
+        ("FPRV", "MFA Provider", "fa-key"),
+        ("AMSG", "Auth Message", "fa-key"),
+        ("APAS", "Auth Password", "fa-key"),
+        ("AUTH", "Auth Provider", "fa-key"),
+        ("AKEY", "Public SSH Key", "fa-key"),
+        ("CEVT", "Event", "fa-calendar"),
+        ("CEXP", "Calendar Export", "fa-calendar"),
+        ("CIMP", "Calendar Import", "fa-calendar"),
+        ("CONF", "Config", "fa-sliders"),
+        ("DSHP", "Panel", "fa-dashboard"),
+        ("PRTL", "Portal", "fa-dashboard"),
+        ("DSHB", "Dashboard", "fa-dashboard"),
+        ("FORM", "Edit Configuration", "fa-puzzle-piece"),
+        ("FILE", "File", "fa-file"),
+        ("USER", "User", "fa-user bluegrey"),
+        ("PANL", "Profile Menu Item", "fa-search"),
+        ("PROJ", "Project", "fa-briefcase bluegrey"),
+        ("RIDT", "Repository Identity", "fa-code"),
+        ("REPO", "Repository", "fa-code"),
+        ("RURI", "Repository URI", "fa-code"),
+        ("SPCE", "Space", "fa-th-large"),
+        ("PSET", "Settings", "fa-wrench"),
+        ("BULK", "Bulk Job", "fa-pied-piper-alt"),
     ]
     .into_iter()
     .map(|(key, name, icon)| Item {

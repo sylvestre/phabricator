@@ -255,7 +255,8 @@ async fn hovercards_are_php_answers() {
         (
             vec![
                 ("__ajax__", "1"),
-                ("cards", r#"[{"objectPHID":"PHID-RIDT-x"}]"#),
+                // Repository identities are Rust's since `wip/search-tail-7`.
+                ("cards", r#"[{"objectPHID":"PHID-PSTE-x"}]"#),
             ],
             "hovercards of other objects",
         ),
@@ -444,6 +445,81 @@ async fn plain_and_exiled_cards_are_php_answers() {
         let answer = text(send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await).await;
         assert_eq!(answer.contains(exiled), is_exiled, "{context}: {answer}");
         assert!(answer.contains("@bob"), "{answer}");
+    }
+}
+
+/// `wip/search-tail-7`: the cards of repository identities, which no
+/// extension draws: PHP's plain card of their handle, the raw name with
+/// the default avatar before it. Identities which don't exist and names
+/// stored in another encoding are PHP's.
+#[tokio::test]
+async fn identity_cards_are_php_answers() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_identity (id, phid, dateCreated, \
+               dateModified, identityNameHash, identityNameRaw, identityNameEncoding, \
+               authorPHID) VALUES \
+             (4, 'PHID-RIDT-someone', 1, 1, 'hash00000004', \
+               'Someone Else <someone@nowhere.test>', 'utf8', 'PHID-RIDT-someone'), \
+             (5, 'PHID-RIDT-latin', 1, 1, 'hash00000005', X'52656EE9', 'ISO-8859-1', \
+               'PHID-RIDT-latin')",
+        )
+        .await;
+    let cards = r#"{"PHID-RIDT-someone/":{"objectPHID":"PHID-RIDT-someone"}}"#;
+    let answer = text(send(&test_db, &[("__ajax__", "1"), ("cards", cards)]).await).await;
+    let card: Value = serde_json::from_str(answer.strip_prefix("for (;;);").unwrap()).unwrap();
+    let html = card["payload"]["cards"]["PHID-RIDT-someone/"]
+        .as_str()
+        .unwrap();
+    assert!(
+        html.starts_with(concat!(
+            r#"<div class="phui-hovercard-wrapper "><div class="phui-hovercard-container grouped">"#,
+            r#"<div class="phui-hovercard-head"><div class="phui-header-shell "><h1 class="phui-header-view">"#,
+            r#"<div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">"#,
+            r#"Someone Else &lt;someone@nowhere.test&gt;</span></div><div class="phui-header-col3"></div>"#,
+            r#"</div></h1></div></div><div class="phui-hovercard-body grouped"><div class="phui-hovercard-body-image">"#,
+            r#"<div class="profile-header-picture-frame" style="background-image: url("#,
+        )),
+        "{html}"
+    );
+    assert!(
+        html.ends_with(concat!(
+            r#"/rsrc/image/avatar.png);"></div></div><div class="phui-hovercard-body-details">"#,
+            r#"<div class="phui-hovercard-body-header">Someone Else &lt;someone@nowhere.test&gt;</div>"#,
+            r#"</div></div></div></div>"#,
+        )),
+        "{html}"
+    );
+    // A viewer who can't use Diffusion: PHP's handle query loads nothing.
+    let mut diffusion_hidden = Map::new();
+    diffusion_hidden.insert(
+        "phabricator.application-settings".to_owned(),
+        json!({"PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "no-one"}}}),
+    );
+    let response = send_configured(
+        &test_db,
+        "/search/hovercard/",
+        &[("__ajax__", "1"), ("cards", cards)],
+        diffusion_hidden,
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "plain hovercards of applications the viewer can't use"
+    );
+    for (phid, reason) in [
+        ("PHID-RIDT-latin", "identity names in another encoding"),
+        (
+            "PHID-RIDT-nobody",
+            "hovercards of identities which don't exist",
+        ),
+    ] {
+        let cards = format!(r#"[{{"objectPHID":"{phid}"}}]"#);
+        let response = send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await;
+        assert_eq!(fallback_reason(&response), reason, "{phid}");
     }
 }
 
