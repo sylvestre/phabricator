@@ -255,7 +255,8 @@ async fn hovercards_are_php_answers() {
         (
             vec![
                 ("__ajax__", "1"),
-                ("cards", r#"[{"objectPHID":"PHID-RIDT-x"}]"#),
+                // Repository identities are Rust's since `wip/search-tail-7`.
+                ("cards", r#"[{"objectPHID":"PHID-PSTE-x"}]"#),
             ],
             "hovercards of other objects",
         ),
