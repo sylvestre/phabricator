@@ -1870,6 +1870,28 @@ FILES_TAIL_4_PAGES = FILES_TAIL_4_COMMON_PAGES + [
 # install (after `seed-public-install.sh`; the seed is optional): the
 # login page for the objects visitors can't see, PHP's 404s.
 FILES_TAIL_4_VISITOR_PAGES = FILES_TAIL_4_COMMON_PAGES
+# `wip/files-tail-5`, after `seed-files-tail-5.py`: thumbnails of
+# thumbnails (the preview of the favicon F53, its own thumbnails, a chain
+# deeper than Rust follows, thumbnails of a file alice can't see), their
+# pages, transforms and the redirects of the transforms made, and the file
+# list whose newest files they are. As alice and admin; for alice, F9506
+# (its original hidden from her) and F9512 (too deep) are PHP's.
+FILES_TAIL_5_COMMON_PAGES = [
+    "/F9501", "/F9502", "/F9503", "/F9507", "/F9506", "/F9512",
+    "/file/info/PHID-FILE-paritytail5000009501/",
+    "/file/info/PHID-FILE-paritytail5000009502/",
+    "/file/info/PHID-FILE-paritytail5000009503/",
+    "/file/transforms/9501/", "/file/transforms/9502/",
+    "/file/xform/preview/PHID-FILE-4namtmkuazl6ee44a4ws/ujylftwqntenhqjwru4c/",
+    "/file/xform/thumbgrid/PHID-FILE-paritytail5000009501/paritykey500009501xx/",
+    "/file/xform/profile/PHID-FILE-paritytail5000009501/paritykey500009501xx/",
+    "/file/xform/preview/PHID-FILE-paritytail5000009511/paritykey500009511xx/",
+]
+FILES_TAIL_5_PAGES = FILES_TAIL_5_COMMON_PAGES + ["/file/", "/file/query/all/"]
+# The same for a logged-out visitor of a public install (after
+# `seed-public-install.sh` and `seed-files-tail-5.py`): the thumbnails of
+# files visible to users only answer the login page; transforms redirect.
+FILES_TAIL_5_VISITOR_PAGES = FILES_TAIL_5_COMMON_PAGES
 # `wip/feed-tail-3`: feeds with stories about users (a rename, a
 # promotion, a demotion) and files (names, alternate texts, subscribers, a
 # file hidden from all but its author), the notifications of a subscriber
@@ -3337,6 +3359,11 @@ VIEWER_PAGES = {
     "files-tail-4": FILES_TAIL_4_PAGES,
     # The pages of `wip/files-tail-4` for a logged-out visitor.
     "files-tail-4-anonymous": FILES_TAIL_4_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/files-tail-5`, after
+    # `seed-files-tail-5.py`, as alice and admin.
+    "files-tail-5": FILES_TAIL_5_PAGES,
+    # The pages of `wip/files-tail-5` for a logged-out visitor.
+    "files-tail-5-anonymous": FILES_TAIL_5_VISITOR_PAGES,
     # Not a viewer: stories about users and files, after
     # `seed-feed-tail-3.py`, as alice and admin.
     "feed-tail-3": FEED_TAIL_3_PAGES,

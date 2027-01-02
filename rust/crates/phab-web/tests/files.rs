@@ -1828,6 +1828,72 @@ async fn files() {
     test_db.drop_databases().await;
 }
 
+/// Thumbnails of thumbnails (`wip/files-tail-5`, as PHP writes them for
+/// the previews of composed favicons): visible when their original is,
+/// down the chain; PHP's when the chain leads to a file the viewer can't
+/// see (the policy exception of a thumbnail) or loops.
+#[tokio::test]
+async fn thumbnails_of_thumbnails() {
+    let Some(database) = setup().await else {
+        return;
+    };
+    let test_db = &database;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (20, 'PHID-FILE-20', 'preview-shot.png', 'image/png', 9, 'blob', 'raw', '2', 2000, \
+               2000, NULL, 'key20xxxxxxxxxxxxxxx', '{\"width\":64,\"height\":64}', 'k', \
+               'no-one', 0, 0, NULL, 0), \
+             (21, 'PHID-FILE-21', 'secret.png', 'image/png', 9, 'blob', 'raw', '2', 2100, \
+               2100, 'PHID-USER-root', 'key21xxxxxxxxxxxxxxx', '{}', 'k', 'no-one', 0, 0, \
+               NULL, 1), \
+             (22, 'PHID-FILE-22', 'preview-secret.png', 'image/png', 9, 'blob', 'raw', '2', \
+               2200, 2200, NULL, 'key22xxxxxxxxxxxxxxx', '{}', 'k', 'users', 0, 0, NULL, 0), \
+             (23, 'PHID-FILE-23', 'thumbgrid-preview-secret.png', 'image/png', 9, 'blob', \
+               'raw', '2', 2300, 2300, NULL, 'key23xxxxxxxxxxxxxxx', '{}', 'k', 'users', 0, 0, \
+               NULL, 0), \
+             (24, 'PHID-FILE-24', 'a.png', 'image/png', 9, 'blob', 'raw', '2', 2400, 2400, \
+               NULL, 'key24xxxxxxxxxxxxxxx', '{}', 'k', 'users', 0, 0, NULL, 0), \
+             (25, 'PHID-FILE-25', 'b.png', 'image/png', 9, 'blob', 'raw', '2', 2500, 2500, \
+               NULL, 'key25xxxxxxxxxxxxxxx', '{}', 'k', 'users', 0, 0, NULL, 0); \
+             INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES \
+             ('PHID-FILE-1', 'thumbgrid', 'PHID-FILE-2', 1, 1), \
+             ('PHID-FILE-2', 'preview', 'PHID-FILE-20', 1, 1), \
+             ('PHID-FILE-21', 'preview', 'PHID-FILE-22', 1, 1), \
+             ('PHID-FILE-22', 'thumbgrid', 'PHID-FILE-23', 1, 1)",
+        )
+        .await;
+    // F20: a thumbnail of F2 (a thumbnail of alice's F1), whatever its own
+    // policy says.
+    let page_text = page(test_db, "/F20", ALICE).await;
+    assert!(page_text.contains("preview-shot.png"), "{page_text}");
+    let list = page(test_db, "/file/query/all/", ALICE).await;
+    assert!(list.contains("/file/info/PHID-FILE-20/"), "{list}");
+    assert!(!list.contains("/file/info/PHID-FILE-23/"), "{list}");
+    // F23: a thumbnail of F22, whose original alice can't see, though
+    // both policies let her: the policy exception; F24 and F25: a loop.
+    let response = get(test_db, "/F23", &[("cookie", ALICE)]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let text = String::from_utf8(bytes(response).await).unwrap();
+    assert!(text.contains("You Shall Not Pass: Restricted File"), "{text}");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES \
+             ('PHID-FILE-25', 'preview', 'PHID-FILE-24', 1, 1), \
+             ('PHID-FILE-24', 'preview', 'PHID-FILE-25', 1, 1)",
+        )
+        .await;
+    assert_eq!(
+        fallback(test_db, "/F24", &[("cookie", ALICE)]).await,
+        "thumbnails of thumbnails, too deep"
+    );
+    database.drop_databases().await;
+}
+
 /// Asks for the modern style, which these tests check: the Phabricator
 /// style hands the modern pages to PHP.
 async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Request {

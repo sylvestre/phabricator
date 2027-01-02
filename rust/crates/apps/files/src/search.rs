@@ -337,17 +337,20 @@ pub const VIEW_SPECIAL_RULES: [&str; 3] = [
 /// The `PhabricatorPolicyException` `executeOne()` raises for a file the
 /// viewer can't see, which Conduit answers with its message: the handle
 /// of a hidden file ("Restricted File"), the opaque explanation of its
-/// view policy and the file's special rules. Thumbnails (rejected with
-/// their original) and policies Rust can't explain are left to PHP.
+/// view policy and the file's special rules. A thumbnail rejected with
+/// its original (`loadPage()`'s `didRejectResult()`) gets the same
+/// exception, about the thumbnail's own policy (`rejectObject()` with
+/// `getPolicy(CAN_VIEW)`), even one which would let the viewer see it.
+/// Policies Rust can't explain are left to PHP.
 pub async fn view_exception(request: &ApiRequest<'_>, file: &File) -> MethodError {
     let database = &request.context.database;
-    match crate::originals(database, std::slice::from_ref(file)).await {
-        Ok(originals) if originals.is_empty() => {}
-        Ok(_) => return MethodError::Unsupported("thumbnails of files the viewer can't see"),
-        Err(error) => return error.into(),
-    }
     let explanation =
-        match phab_conduit::edit::opaque_policy_explanation(database, &file.view_policy).await {
+        match phab_conduit::edit::opaque_policy_explanation(
+            database,
+            file.view_policy_of(&request.context.config),
+        )
+        .await
+        {
             Ok(Some(explanation)) => explanation,
             Ok(None) => return MethodError::Unsupported("view policies Rust can't explain"),
             Err(error) => return error,

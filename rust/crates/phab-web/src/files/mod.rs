@@ -494,13 +494,14 @@ pub(crate) async fn visible_all_with_logs<S: WebState>(
 
 /// The policy exception of a file the viewer can't see, as the file
 /// controllers raise it (`executeOne()`; `willFilterPage()` rejects the
-/// transforms of files the viewer can't see the same way). Builtin files
-/// and profile images, which everyone sees, never get here.
+/// transforms of files the viewer can't see the same way, with their own
+/// `getPolicy(CAN_VIEW)`: the most open policy for a profile image made
+/// of a file the viewer can't see).
 async fn view_rejection<S: WebState>(state: &S, file: &File) -> PageError {
     crate::error_pages::view_rejection(
         state,
         "File",
-        &file.view_policy,
+        file.view_policy_of(state.config()),
         &[
             "The user who uploaded a file can always view and edit it.",
             "Files attached to objects are visible to users who can view those objects.",
