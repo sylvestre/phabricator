@@ -2195,6 +2195,19 @@ DIFFUSION_TAIL_7_PAGES = [
 # there): the commits and the previous commit of a file.
 # `--viewer-pages diffusion-tail-7-anonymous`.
 DIFFUSION_TAIL_7_VISITOR_PAGES = DIFFUSION_TAIL_7_PAGES[:8]
+# `wip/diffusion-tail-8`: the commits `seed-diffusion-tail-8.py` gives
+# timelines (subscribers, project tags added and removed, comments by
+# alice and admin), by their two URIs: `--viewer-pages diffusion-tail-8
+# <phsid>`, as alice and admin, after the seed.
+DIFFUSION_TAIL_8_PAGES = [
+    "/diffusion/2/commit/9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c/",
+    "/diffusion/2/commit/a0b1c2d3e4f5061728394a5b6c7d8e9f00112233/",
+    "/R2:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+    "/R2:a0b1c2d3e4f5061728394a5b6c7d8e9f00112233",
+]
+# The same for a logged-out visitor of a public install (R2 is public
+# there), after the seed. `--viewer-pages diffusion-tail-8-anonymous`.
+DIFFUSION_TAIL_8_VISITOR_PAGES = DIFFUSION_TAIL_8_PAGES
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -3361,6 +3374,10 @@ VIEWER_PAGES = {
     "diffusion-tail-7": DIFFUSION_TAIL_7_PAGES,
     # The pages of `wip/diffusion-tail-7` for a logged-out visitor.
     "diffusion-tail-7-anonymous": DIFFUSION_TAIL_7_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/diffusion-tail-8`, as alice and admin.
+    "diffusion-tail-8": DIFFUSION_TAIL_8_PAGES,
+    # The pages of `wip/diffusion-tail-8` for a logged-out visitor.
+    "diffusion-tail-8-anonymous": DIFFUSION_TAIL_8_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: Manage pages with transactions, after
@@ -3802,6 +3819,7 @@ def listed_pages(args):
                                                       ["diffusion-tail-5-anonymous"],
                                                       ["diffusion-tail-6-anonymous"],
                                                       ["diffusion-tail-7-anonymous"],
+                                                      ["diffusion-tail-8-anonymous"],
                                                       ["herald-tail-4-anonymous"],
                                                       ["herald-tail-5-anonymous"],
                                                       ["feed-tail-4-anonymous"],

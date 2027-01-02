@@ -3,7 +3,9 @@
 //! "Edit Commit", "Download Raw Diff", the related objects, the
 //! subscription, mute and flag actions and their panels; the description
 //! and the details (provenance, parents, branches and tags, references);
-//! the timeline of the "committed" transaction; the merged changes; then
+//! the timeline (the "committed" transaction, comments, subscribers and
+//! project tags, drawn by the revision timeline from the audit tables);
+//! the "Tags" panel; the merged changes; then
 //! the table of contents with Diffusion's history and browse links, the
 //! changesets' placeholders (their content comes from `diff/`) and the
 //! comment form with the audit actions, all in the paths panel's
@@ -16,7 +18,9 @@
 //! with audits or an audit status, with several revisions or one the
 //! viewer can't see, reverts of objects other than commits the viewer
 //! sees, a reviewer who isn't a user,
-//! projects, comments or other transactions, empty commits and commits of more than 100 paths, moves
+//! timelines with other transactions (audit actions, auditors...), inline
+//! comments, mentions or more than a page of events, empty commits and
+//! commits of more than 100 paths, moves
 //! and copies, more than 50 merged commits, and the viewer's paths panel
 //! and editor settings.
 
@@ -1027,18 +1031,23 @@ pub(crate) async fn render<S: WebState>(
     let mut handle_phids = commit_timeline.handles();
     handle_phids.extend(facts.projects.iter().cloned());
     let timeline_handles = crate::revision_view::load_handles(state, viewer, &handle_phids).await?;
-    // The projects' tokens of the comment form's "Change Project Tags".
-    let project_tokens = facts
-        .projects
-        .iter()
-        .rev()
-        .map(|project| {
-            Ok((
-                project.as_str().to_owned(),
-                crate::revision_view::comment::token(&timeline_handles, project)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, PageError>>()?;
+    // The projects' tokens of the comment form's "Change Project Tags",
+    // which logged-out visitors don't get.
+    let project_tokens = if viewer.is_anonymous() {
+        Vec::new()
+    } else {
+        facts
+            .projects
+            .iter()
+            .rev()
+            .map(|project| {
+                Ok((
+                    project.as_str().to_owned(),
+                    crate::revision_view::comment::token(&timeline_handles, project)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, PageError>>()?
+    };
     let quote_ref = match &context.repository.callsign {
         Some(callsign) => format!("r{callsign}{}", commit.identifier),
         None => format!("R{}:{}", context.repository.id, commit.identifier),
