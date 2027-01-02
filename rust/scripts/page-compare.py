@@ -3571,10 +3571,17 @@ def delete_markup_cache_keys(keys):
 
 
 def save_markup_cache():
-    """Saves the copy's markup cache before a cold-markup list empties it."""
-    copy_sql(f"DROP TABLE IF EXISTS {MARKUP_CACHE_SAVED}; "
-             f"CREATE TABLE {MARKUP_CACHE_SAVED} LIKE {MARKUP_CACHE}; "
-             f"INSERT INTO {MARKUP_CACHE_SAVED} SELECT * FROM {MARKUP_CACHE}")
+    """Saves the copy's markup cache before a cold-markup list empties it.
+    A saved table left by a run which died before restoring it is the
+    only copy of the cache: it is never dropped or overwritten, the list
+    refuses to run instead (`CREATE TABLE` fails on it)."""
+    try:
+        copy_sql(f"CREATE TABLE {MARKUP_CACHE_SAVED} LIKE {MARKUP_CACHE}; "
+                 f"INSERT INTO {MARKUP_CACHE_SAVED} SELECT * FROM {MARKUP_CACHE}")
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(
+            f"a previous run left its saved cache ({MARKUP_CACHE_SAVED}), or it can't be "
+            f"saved: restore it first ({(error.stderr or '').strip()})") from None
 
 
 def empty_markup_cache():
@@ -3582,9 +3589,10 @@ def empty_markup_cache():
 
 
 def restore_markup_cache():
-    """Puts back the rows `save_markup_cache()` saved, and only them."""
-    copy_sql(f"DELETE FROM {MARKUP_CACHE}; "
-             f"INSERT INTO {MARKUP_CACHE} SELECT * FROM {MARKUP_CACHE_SAVED}; "
+    """Puts back the rows `save_markup_cache()` saved, and only them, in
+    one transaction; the saved table is dropped only once it committed."""
+    copy_sql(f"START TRANSACTION; DELETE FROM {MARKUP_CACHE}; "
+             f"INSERT INTO {MARKUP_CACHE} SELECT * FROM {MARKUP_CACHE_SAVED}; COMMIT; "
              f"DROP TABLE {MARKUP_CACHE_SAVED}")
 
 
@@ -3646,11 +3654,18 @@ def compare_phabricator(phsid, pages, cold_lists=False):
         if copy_database() is None:
             raise SystemExit("the cold-markup lists empty the markup cache: "
                              "a parity copy only (PHAB_COMPARE_DB and PHAB_COMPARE_PROXY)")
+        import signal
+
+        def terminated(signum, frame):
+            # `kill` runs the `finally` below, which restores the cache.
+            raise SystemExit(f"stopped by signal {signum}")
         save_markup_cache()
+        previous = signal.signal(signal.SIGTERM, terminated)
         try:
             compare_pages(phsid, pages, cold_lists)
         finally:
             restore_markup_cache()
+            signal.signal(signal.SIGTERM, previous)
         return
     compare_pages(phsid, pages, cold_lists)
 

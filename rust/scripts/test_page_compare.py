@@ -139,6 +139,60 @@ class CopyDatabaseTest(unittest.TestCase):
         self.assertEqual(sqls[1:3], ["DELETE FROM phabricator_cache.cache_markupcache"] * 2)
         self.assertIn("INSERT INTO phabricator_cache.cache_markupcache SELECT * FROM "
                       "phabricator_cache.cache_markupcache_page_compare", sqls[3])
+        self.assertNotIn("DROP TABLE IF EXISTS", sqls[0])
+        self.assertLess(sqls[3].index("COMMIT"), sqls[3].index("DROP TABLE"))
+
+    def test_a_saved_cache_left_by_a_dead_run_is_kept(self):
+        os.environ["PHAB_COMPARE_DB"] = "fab65-db"
+
+        def run(command, input=None, **kwargs):
+            self.commands.append((command, input))
+            if "CREATE TABLE phabricator_cache.cache_markupcache_page_compare" in input:
+                raise page_compare.subprocess.CalledProcessError(
+                    1, command, stderr="Table 'cache_markupcache_page_compare' already exists")
+            return unittest.mock.Mock(stdout="")
+        page_compare.subprocess.run = run
+        page_compare.fetch_phabricator = lambda path, phsid, rust: (
+            200, "page", True if rust else None)
+        with self.assertRaises(SystemExit) as raised:
+            self.quietly("s", ["/D1"], cold_lists=True)
+        self.assertIn("restore it first", str(raised.exception))
+        sqls = [sql for _, sql in self.commands]
+        self.assertFalse(any("DROP TABLE IF EXISTS phabricator_cache.cache_markupcache_page_compare"
+                             in sql for sql in sqls), sqls)
+        self.assertFalse(any("DELETE FROM phabricator_cache.cache_markupcache" in sql
+                             for sql in sqls), sqls)
+
+    def test_a_run_failing_midway_restores_the_cache(self):
+        os.environ["PHAB_COMPARE_DB"] = "fab65-db"
+        page_compare.subprocess.run = self.record
+
+        def fetch(path, phsid, rust):
+            if path == "/D2":
+                raise ConnectionError("the proxy went away")
+            return 200, "page", True if rust else None
+        page_compare.fetch_phabricator = fetch
+        with self.assertRaises(ConnectionError):
+            self.quietly("s", ["/D1", "/D2", "/D3"], cold_lists=True)
+        last = self.commands[-1][1]
+        self.assertIn("INSERT INTO phabricator_cache.cache_markupcache SELECT * FROM "
+                      "phabricator_cache.cache_markupcache_page_compare", last)
+
+    def test_sigterm_restores_the_cache(self):
+        import signal
+        os.environ["PHAB_COMPARE_DB"] = "fab65-db"
+        page_compare.subprocess.run = self.record
+
+        def fetch(path, phsid, rust):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return 200, "page", True
+        page_compare.fetch_phabricator = fetch
+        previous = signal.getsignal(signal.SIGTERM)
+        with self.assertRaises(SystemExit):
+            self.quietly("s", ["/D1"], cold_lists=True)
+        self.assertIn("INSERT INTO phabricator_cache.cache_markupcache SELECT * FROM "
+                      "phabricator_cache.cache_markupcache_page_compare", self.commands[-1][1])
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous)
 
 
 class SameStateVerdictTest(unittest.TestCase):
