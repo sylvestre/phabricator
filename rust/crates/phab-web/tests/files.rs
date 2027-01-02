@@ -1878,7 +1878,10 @@ async fn thumbnails_of_thumbnails() {
     let response = get(test_db, "/F23", &[("cookie", ALICE)]).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let text = String::from_utf8(bytes(response).await).unwrap();
-    assert!(text.contains("You Shall Not Pass: Restricted File"), "{text}");
+    assert!(
+        text.contains("You Shall Not Pass: Restricted File"),
+        "{text}"
+    );
     test_db
         .execute(
             "INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \

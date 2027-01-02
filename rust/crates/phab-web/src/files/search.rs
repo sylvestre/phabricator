@@ -607,7 +607,11 @@ fn url_decode(text: &str) -> Vec<u8> {
     let mut index = 0;
     while index < bytes.len() {
         let byte = bytes[index];
-        let hex = |at: usize| bytes.get(at).and_then(|digit| (*digit as char).to_digit(16));
+        let hex = |at: usize| {
+            bytes
+                .get(at)
+                .and_then(|digit| (*digit as char).to_digit(16))
+        };
         match byte {
             b'+' => out.push(b' '),
             b'%' => {

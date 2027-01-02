@@ -344,17 +344,16 @@ pub const VIEW_SPECIAL_RULES: [&str; 3] = [
 /// Policies Rust can't explain are left to PHP.
 pub async fn view_exception(request: &ApiRequest<'_>, file: &File) -> MethodError {
     let database = &request.context.database;
-    let explanation =
-        match phab_conduit::edit::opaque_policy_explanation(
-            database,
-            file.view_policy_of(&request.context.config),
-        )
-        .await
-        {
-            Ok(Some(explanation)) => explanation,
-            Ok(None) => return MethodError::Unsupported("view policies Rust can't explain"),
-            Err(error) => return error,
-        };
+    let explanation = match phab_conduit::edit::opaque_policy_explanation(
+        database,
+        file.view_policy_of(&request.context.config),
+    )
+    .await
+    {
+        Ok(Some(explanation)) => explanation,
+        Ok(None) => return MethodError::Unsupported("view policies Rust can't explain"),
+        Err(error) => return error,
+    };
     let mut details = vec![explanation.as_str()];
     details.extend(VIEW_SPECIAL_RULES);
     phab_conduit::edit::policy_exception(
@@ -436,7 +435,9 @@ fn visible_files_at<'a>(
         let visible_originals: HashSet<Phid> = if original_files.is_empty() {
             HashSet::new()
         } else if depth >= THUMBNAIL_DEPTH {
-            return Err(MethodError::Unsupported("thumbnails of thumbnails, too deep"));
+            return Err(MethodError::Unsupported(
+                "thumbnails of thumbnails, too deep",
+            ));
         } else {
             visible_files_at(request, original_files, others, depth + 1)
                 .await?
