@@ -205,8 +205,8 @@ def reload_php():
     for _ in range(60):
         time.sleep(0.5)
         out = subprocess.run(
-            ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
-             "-H", "X-Phab-Skip-Rust: 1", "-x", PROXY,
+            ["curl", "-q", "--noproxy", "", "-s", "-o", "/dev/null",
+             "-w", "%{http_code}", "-H", "X-Phab-Skip-Rust: 1", "-x", PROXY,
              f"{STACK}/api/conduit.ping"], capture_output=True, text=True)
         if out.stdout == "200":
             return
@@ -502,7 +502,8 @@ def call(side, scenario, token):
     data = ["--data-urlencode", "params=" + json.dumps(params),
             "-d", "output=json", "-d", "__conduit__=1"]
     if side == "php":
-        out = sh(["curl", "-s", "-H", "X-Phab-Skip-Rust: 1", "-x", PROXY,
+        out = sh(["curl", "-q", "--noproxy", "", "-s",
+                  "-H", "X-Phab-Skip-Rust: 1", "-x", PROXY,
                   f"{STACK}/api/{scenario['method']}"] + data)
     elif side == "rust":
         body = subprocess.run(

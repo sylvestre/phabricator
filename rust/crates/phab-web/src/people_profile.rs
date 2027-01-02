@@ -451,9 +451,10 @@ pub(crate) async fn render<S: WebState>(
     .map_err(|error| PageError::Internal(Box::new(error)))?;
     let review_queue = crate::people::review_queue_length(&reviewed, &user.phid);
 
-    // `buildProjectsView()`: the active projects, by name.
+    // `buildProjectsView()`: the active projects, by name; members as
+    // `withMemberPHIDs()` finds them (materialized: milestones, parents).
     let mut projects: Vec<phab_app_project::Project> =
-        phab_app_project::storage::load_member_projects(database, &user.phid)
+        phab_app_project::storage::load_materialized_member_projects(database, &user.phid)
             .await?
             .into_iter()
             .filter(|project| !project.is_archived())

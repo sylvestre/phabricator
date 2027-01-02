@@ -2459,8 +2459,8 @@ async fn user_profiles_render_in_both_styles() {
         .execute(&format!(
             "INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
              SELECT '{BOB_PHID}', chronologicalKey FROM `{{ns}}_feed`.feed_storydata; \
-             INSERT INTO `{{ns}}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
-             ('{BOB_PHID}', 14, 'PHID-PROJ-alpha', 1, 0)"
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-alpha', 60, '{BOB_PHID}', 1, 0)"
         ))
         .await;
     assert_both_styles(

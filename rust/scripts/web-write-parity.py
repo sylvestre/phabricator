@@ -563,7 +563,7 @@ def post(side, scenario, phsid, token):
     known = sent_cookie_values(cookies)
     method = scenario.get("method", "POST")
     if side == "php":
-        command = ["curl", "-s", "-D", "-",
+        command = ["curl", "-q", "--noproxy", "", "-s", "-D", "-",
                    "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
                    "-H", f"Cookie: {cookies}"]
         if method == "GET":

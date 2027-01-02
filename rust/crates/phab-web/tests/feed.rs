@@ -301,9 +301,35 @@ async fn builtin_queries_and_single_stories() {
     let (_, page) = get(&test_db, "/feed/query/projects/").await;
     assert!(page.contains("bob</a> accepted"), "{page}");
     assert!(page.contains("retitled"), "{page}");
+    // Members always see their project, whatever its policy
+    // (`hasAutomaticCapability()`)...
+    test_db
+        .execute(
+            "UPDATE `{ns}_project`.project SET viewPolicy = 'no-one' \
+             WHERE phid = 'PHID-PROJ-sprint'",
+        )
+        .await;
+    let (_, page) = get(&test_db, "/feed/query/projects/").await;
+    assert!(page.contains("retitled"), "{page}");
+    // ... but not in a space they can't see: it stays out.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
+               isArchived) VALUES \
+             (1, 'PHID-SPCE-default', 'Default', 'users', 'users', 1, 1, 1, '', 0), \
+             (2, 'PHID-SPCE-secret', 'Secret', 'no-one', 'no-one', NULL, 1, 1, '', 0); \
+             UPDATE `{ns}_project`.project SET spacePHID = 'PHID-SPCE-secret' \
+             WHERE phid = 'PHID-PROJ-sprint'",
+        )
+        .await;
+    let (_, page) = get(&test_db, "/feed/query/projects/").await;
+    assert!(page.contains("bob</a> accepted"), "{page}");
+    assert!(!page.contains("retitled"), "{page}");
     test_db
         .execute(
             "DELETE FROM `{ns}_project`.edge WHERE src = 'PHID-PROJ-sprint'; \
+             DELETE FROM `{ns}_spaces`.spaces_namespace; \
              DELETE FROM `{ns}_feed`.feed_storyreference WHERE objectPHID = 'PHID-PROJ-sprint'",
         )
         .await;

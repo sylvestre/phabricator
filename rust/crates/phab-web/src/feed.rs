@@ -397,12 +397,11 @@ pub(crate) async fn viewer_projects<S: WebState>(
     if viewer.is_anonymous() {
         return Ok(Vec::new());
     }
-    let projects =
-        phab_app_project::storage::load_materialized_member_projects(
-            state.database(),
-            &viewer.user.phid,
-        )
-        .await?;
+    let projects = phab_app_project::storage::load_materialized_member_projects(
+        state.database(),
+        &viewer.user.phid,
+    )
+    .await?;
     let (projects, _) = phab_app_project::policy::visible_projects(
         state.database(),
         state.config(),

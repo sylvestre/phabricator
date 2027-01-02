@@ -120,6 +120,33 @@ class AjaxCompareCopyTest(unittest.TestCase):
             ajax_compare.WWP.csrf_token("s", "/D1")
         self.assertEqual(sh.call_args[0][0][:4], ["curl", "-q", "--noproxy", ""])
 
+    def test_parity_all_php_requests_ignore_curlrc_and_no_proxy(self):
+        """web-write-parity's post() and write-parity's call() and
+        reload_php(), which parity-all runs, too."""
+        WWP = ajax_compare.WWP
+        page = b"HTTP/1.1 200 OK\r\n\r\n<html></html>"
+        for scenario in ({"path": "/x", "method": "GET"},
+                         {"path": "/x", "form": {"a": "1"}}):
+            with self.subTest(scenario=scenario), \
+                    mock.patch.object(WWP.WP, "sh", return_value=page) as sh:
+                try:
+                    WWP.post("php", scenario, "s", "B@x")
+                except Exception:  # what follows the request doesn't matter here
+                    pass
+            self.assertEqual(sh.call_args_list[0][0][0][:4], ["curl", "-q", "--noproxy", ""])
+        WP = WWP.WP
+        with mock.patch.object(WP, "sh", return_value=b'{"result":null}') as sh:
+            try:
+                WP.call("php", {"method": "conduit.ping"}, "api-x")
+            except Exception:
+                pass
+        self.assertEqual(sh.call_args_list[0][0][0][:4], ["curl", "-q", "--noproxy", ""])
+        done = unittest.mock.Mock(stdout="200")
+        with mock.patch.object(WP, "sh"), mock.patch.object(WP.time, "sleep"), \
+                mock.patch.object(WP.subprocess, "run", return_value=done) as run:
+            WP.reload_php()
+        self.assertEqual(run.call_args[0][0][:4], ["curl", "-q", "--noproxy", ""])
+
 
 class CopyDatabaseTest(unittest.TestCase):
     """page-compare changes the markup cache of a parity copy only."""

@@ -67,10 +67,12 @@ pub(crate) struct Params {
 }
 
 /// `DifferentialResponsibleDatasource::expandResponsibleUsers()`: the user
-/// and the projects they are a member of which the viewer can see.
+/// and the projects they are a member of which the viewer can see
+/// (`withMemberPHIDs()`: materialized members, so milestones and parents).
 async fn responsible<S: WebState>(state: &S, viewer: &WebUser) -> Result<HashSet<Phid>, PageError> {
     let projects =
-        project::storage::load_member_projects(state.database(), &viewer.user.phid).await?;
+        project::storage::load_materialized_member_projects(state.database(), &viewer.user.phid)
+            .await?;
     let (projects, _) = project::policy::visible_projects(
         state.database(),
         state.config(),
@@ -102,7 +104,9 @@ pub(crate) async fn evaluated_responsibles<S: WebState>(
             Phid::new(token)
         };
         if phid.phid_type() == phab_core::PhidType::USER {
-            let projects = project::storage::load_member_projects(state.database(), &phid).await?;
+            let projects =
+                project::storage::load_materialized_member_projects(state.database(), &phid)
+                    .await?;
             let (projects, _) = project::policy::visible_projects(
                 state.database(),
                 state.config(),
