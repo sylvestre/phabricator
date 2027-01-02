@@ -3757,6 +3757,7 @@ Still left to PHP:
 - the password and external account panels (by rule);
 - a diff whose repository doesn't exist (`<bad-ref>` rejection);
 - search text in scripts beyond Latin-1 and Latin Extended-A;
+- indexing any text with uppercase letters beyond ASCII (`text::index_case()`, in every Ferret document: titles, bodies, comments and the other fields, user names; and in file names): queries lower Latin letters now, but worker-parity has not compared the index's writes for them, so the indexers leave those tasks to PHP before any write;
 - the anonymous session a cookieless `/file/xform/` request gets on a private install.
 
 Marking redirects also showed a difference the tag had hidden: PHP's `/file/xform/` redirects set a visitor's anonymous session cookie (`willBeginExecution()`), Rust's didn't (`files-tail-5-anonymous`: 4 DIFFERENT on the first run). Rust now sets the token of the public install's pending anonymous session on them.

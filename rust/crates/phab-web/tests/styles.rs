@@ -19103,6 +19103,7 @@ async fn visitors_see_custom_application_policies_and_log_in_for_hidden_diffs() 
     assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
     let page = text(response).await;
     assert!(page.contains("Restricted Project"), "{page}");
+    assert!(!page.contains(">bobs<"), "{page}");
     assert!(!page.contains("/tag/bobs/"), "{page}");
     assert!(!page.contains("/project/view/80/"), "{page}");
     // Bob's diff: the login page, which doesn't name "All Users".

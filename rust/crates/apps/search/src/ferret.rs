@@ -459,6 +459,15 @@ mod tests {
             .collect()
     }
 
+    /// `wip/system-tail-5`: documents (titles, bodies, comments) with
+    /// uppercase letters beyond ASCII stay PHP's to index.
+    #[test]
+    fn documents_with_uppercase_beyond_ascii_are_left_to_php() {
+        assert!(build(&fields(&[("titl", "ÉTÉ")])).is_err());
+        assert!(build(&fields(&[("titl", "Fix"), ("cmnt", "Vu l'ÉTÉ")])).is_err());
+        assert!(build(&fields(&[("titl", "été")])).is_ok());
+    }
+
     #[test]
     fn copies_titles_and_bodies_to_core_and_all() {
         let corpus = build(&fields(&[

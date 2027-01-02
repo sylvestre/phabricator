@@ -189,4 +189,12 @@ mod tests {
         assert_eq!(ngrams(&file(None)).unwrap(), Vec::<String>::new());
         assert_eq!(ngrams(&file(Some(""))).unwrap(), Vec::<String>::new());
     }
+
+    /// `wip/system-tail-5`: names with uppercase letters beyond ASCII stay
+    /// PHP's to index.
+    #[test]
+    fn names_with_uppercase_beyond_ascii_are_left_to_php() {
+        assert!(ngrams(&file(Some("Été.png"))).is_err());
+        assert!(ngrams(&file(Some("été.png"))).is_ok());
+    }
 }
