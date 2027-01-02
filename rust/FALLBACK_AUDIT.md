@@ -2623,6 +2623,40 @@ Sites (`fallback-sites.py`): 3,892 → 3,894, Herald 196 → 198 (the new guards
 
 Evidence: `parity/web-writes/herald-tail-4.json` (11: rules of six adapters created, form errors, an edit and its form, disabling, a rule about rules created and one enabled) 9 same, 2 left to PHP, 0 DIFFERENT; `herald-tail-4-alice.json` (4: personal commit, mail and project rules, a global rule refused) 4 same; `web-writes-public/herald-tail-4-anonymous.json` (4) 3 same, 1 left to PHP. page-compare's `herald-tail-4` (53 pages: the rules' pages, forms and dialogs, the webhook's pages and forms, the rule transcripts' transaction views) same as alice (52, the creation form PHP's) and admin (53); `herald-tail-4-anonymous` 52 same, 1 PHP's (the webhook's page).
 
+## Diffusion's tail 8: commit timelines with comments, subscribers and project tags (`wip/diffusion-tail-8`)
+
+From `rust-port` a3975f50e3 (`fabrique-20270102.1`). On the dump alone the seventh pass's after census is where this one starts (users 368 of 2,645, visitors 0 of 1,296), and every request left is PHP's by rule or by host: Mercurial, R3's working copy outside the repositories' directory, R1's `hg` pages and commit edits, the symbol search, the sync log's export, a malformed `lastmodifiedquery`. The dump's commits have no transaction but the import's, where real commits get comments, subscribers and tags, so the census ran on fresh copies seeded with the new `seed-diffusion-tail-8.py` (through PHP's `diffusion.commit.edit`: R2's 101 gets a subscriber, a project and alice's comment; 102 alice's comment, two projects and admin's remarkup comment, then a project and a subscriber removed): `fallback-sweep.py --diffusion --file-ajax` as alice and admin on a private copy (fab67), as `anonymous` and `nobody` on a copy made public by `seed-public-install.sh` (fab66), the tag's release build then the branch's, on the same copies.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--diffusion --file-ajax`, users (alice, admin), seeded | 376 of 2,645 | 368 of 2,645 |
+| `--diffusion --file-ajax`, visitors (`anonymous`, `nobody`), seeded | 8 of 1,296 | 0 of 1,296 |
+
+| Reason (`--diffusion --file-ajax`) | before users / visitors | after users / visitors |
+|---|---|---|
+| commits with projects (R2's 101 and 102, `/R2:` and `/diffusion/2/commit/`; behind it "commits with other transactions" and "several transactions") | 8 / 8 | 0 / 0 |
+| Mercurial repositories | 251 / 0 | 251 / 0 |
+| a working copy this host doesn't have (R3) | 97 / 0 | 97 / 0 |
+| commits of other repositories (commit edits of R1's hg commits) | 10 / 0 | 10 / 0 |
+| a binary this host lacks (R1's manage pages, `hg`) | 4 / 0 | 4 / 0 |
+| (not routed) the sync log's export | 2 / 0 | 2 / 0 |
+| Diffusion pages Rust doesn't draw (`/diffusion/symbol/main/`) | 2 / 0 | 2 / 0 |
+| paths which are not a map (`lastmodifiedquery` with `{}`) | 2 / 0 | 2 / 0 |
+
+Ported:
+
+1. **Commit timelines** (`revision_view/timeline.rs`, `load_commit()`): the audit tables (`audit_transaction`, `audit_transaction_comment`) read by the revision timeline's loader, now parametrized by tables (`load_transactions()`); the import's `audit:commit` ("X committed rXY (authored by Z).", with names for authors and committers who aren't users, strength 300 as PHP's `getActionStrength()`), comments (remarkup, "Quote Comment" quoting `r<callsign><hash>` or `R<id>:<hash>`, edits and removals as on revisions), subscribers added and removed, project tags added and removed (`core:edge` 41), grouped and hidden for the viewer as `PhabricatorApplicationTransactionView` does; `diffusion.commit.state` stands alone as revisions' status does.
+2. **The Tags panel** (`object_curtain.rs` `render_with()`: the controller's panels after the action list, as `PHUICurtainView` orders them), projects the viewer can't see as "Restricted Project"; the comment form's "Change Project Tags" tokens (none for logged-out visitors, who get no form).
+
+What stays PHP's, and why:
+
+- Audits: audit actions (accept, concern, resign, verify), auditors, the audit status in the header and the Auditors properties (none on any copy; the commit edit writes them, the page leaves them to PHP: "commit transactions Rust can't show").
+- Inline comments on commits, comments mentioning users or objects (their tags name the commit as their context), timelines of more than a page.
+- The commit comment form's preview and post (`/diffusion/commit/edit/<id>/comment/`, not routed), by choice: its writes would need a web-writes corpus of their own.
+- Everything the seventh pass left (Mercurial by rule, R3's working copy, the symbol search, the sync log's export, malformed queries).
+
+Evidence: page-compare lists `diffusion-tail-8` (alice, admin) and `diffusion-tail-8-anonymous` (public copy), after the seed; `styles.rs` `commit_timelines_render` in the commit page test.
+
 ## Diffusion's tail 7: commits Git no longer has, sync logs, creation and form pages (`wip/diffusion-tail-7`)
 
 From `rust-port` 2a0176ba45 (`fabrique-20261231.3`). Census on fresh copies of `cebu-20261216.sql`, release builds (the tag's, then the branch's): `fallback-sweep.py --diffusion --file-ajax` as alice and admin on a private copy, as `anonymous` and `nobody` on a copy made public by `seed-public-install.sh`. The before census matches the sixth pass's after census exactly.
