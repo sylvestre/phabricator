@@ -164,6 +164,7 @@ async fn setup() -> Option<Fixture> {
         "daemon",
         "worker",
         "herald",
+        "draft",
     ])
     .await?;
     let directory = tempfile::tempdir().expect("a temporary directory");
@@ -2377,6 +2378,184 @@ async fn commit_edits(fixture: &Fixture) {
     );
 }
 
+/// `wip/diffusion-tail-9`: the commit page's comment form, as root, on C2
+/// which `commit_edits()` left with root as its requested auditor: an
+/// acceptance with a comment, the "has draft" edge and draft purged; an
+/// action root can no longer take is dropped (a comment alone is saved,
+/// nothing at all is PHP's "Empty Comment" dialog); the auditors, by audit
+/// request ID; what PHP explains or Rust doesn't write is PHP's.
+async fn commit_comments(fixture: &Fixture) {
+    let token = csrf_token(fixture, "PHID-USER-root", "root-token").await;
+    let path = "/diffusion/commit/edit/10/comment/";
+    let written = "SELECT CONCAT_WS(' ', transactionType, newValue, contentSource, \
+                   metadata LIKE '{\"remarkup.control\":[],\"core.groupID\":%') AS line \
+                   FROM `{ns}_audit`.audit_transaction WHERE objectPHID = 'PHID-CMIT-2' AND \
+                   transactionType NOT IN ('audit:commit', 'diffusion.commit.auditors', \
+                   'core:subscribers') ORDER BY id";
+    let before = lines(fixture, written).await;
+    let accept = r#"[{"type":"accept","value":true,"initialValue":null}]"#;
+    for (fields, reason) in [
+        (
+            vec![("__preview__", "1"), ("comment", "x")],
+            "comment previews",
+        ),
+        (
+            vec![("__continue__", "1"), ("comment", "x")],
+            "comments continued past a dialog",
+        ),
+        (
+            vec![(
+                "editengine.actions",
+                r#"[{"type":"subscriberPHIDs","value":[],"initialValue":[]}]"#,
+            )],
+            "comment actions not ported",
+        ),
+        (
+            vec![
+                ("editengine.actions", accept),
+                (
+                    "comment_metadata",
+                    r#"{"attachedFilePHIDs":["PHID-FILE-x"]}"#,
+                ),
+            ],
+            "comments with unusual metadata",
+        ),
+        (
+            vec![(
+                "editengine.actions",
+                r#"[{"type":"auditors","value":["PHID-USER-root"],"initialValue":{"1":"PHID-USER-root"}}]"#,
+            )],
+            "actions without effect",
+        ),
+        (vec![("comment", "")], "empty comments"),
+    ] {
+        let (status, why, _) = answer(fixture, root_request(path, Some(&fields), &token)).await;
+        check_eq!(
+            (status, why),
+            (StatusCode::MISDIRECTED_REQUEST, reason.to_owned())
+        );
+    }
+    check_eq!(lines(fixture, written).await, before.clone());
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_draft`.draft_versioneddraft (objectPHID, authorPHID, version, \
+               properties, dateCreated, dateModified) VALUES \
+             ('PHID-CMIT-2', 'PHID-USER-root', 1, '{}', 1, 1), \
+             ('PHID-CMIT-2', 'PHID-USER-alice', 1, '{}', 1, 1); \
+             INSERT INTO `{ns}_repository`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-CMIT-2', 64, 'PHID-USER-root', 1, 0)",
+        )
+        .await;
+    let response = send_with_base(
+        fixture,
+        root_request(
+            path,
+            Some(&[
+                ("editengine.actions", accept),
+                ("comment", "Fine."),
+                ("comment_metadata", "{}"),
+            ]),
+            &token,
+        ),
+    )
+    .await;
+    check_eq!(
+        (
+            response.status(),
+            response.headers().get(FALLBACK_HEADER).cloned()
+        ),
+        (StatusCode::FOUND, None)
+    );
+    check_eq!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default(),
+        format!("http://phabricator.test/rGIT{C2}")
+    );
+    let web = r#"{"source":"web","params":[]}"#;
+    let mut expected = before.clone();
+    expected.extend([
+        format!("diffusion.commit.accept true {web} 0"),
+        format!("core:comment null {web} 1"),
+        format!("diffusion.commit.state \"audited\" {web} 0"),
+    ]);
+    check_eq!(lines(fixture, written).await, expected.clone());
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', objectPHID, authorPHID) AS line FROM \
+             `{ns}_draft`.draft_versioneddraft UNION ALL SELECT CONCAT_WS(' ', src, dst) FROM \
+             `{ns}_repository`.edge WHERE type = 64"
+        )
+        .await,
+        ["PHID-CMIT-2 PHID-USER-alice"]
+    );
+    // Root has accepted: the action is dropped, the comment saved alone
+    // (without `comment_metadata`, a null `remarkup.control`).
+    let (status, why, _) = answer(
+        fixture,
+        root_request(
+            path,
+            Some(&[("editengine.actions", accept), ("comment", "Again.")]),
+            &token,
+        ),
+    )
+    .await;
+    check_eq!((status, why), (StatusCode::FOUND, String::new()));
+    expected.push(format!("core:comment null {web} 0"));
+    check_eq!(lines(fixture, written).await, expected.clone());
+    check!(
+        lines(
+            fixture,
+            "SELECT metadata AS line FROM `{ns}_audit`.audit_transaction WHERE \
+             objectPHID = 'PHID-CMIT-2' AND transactionType = 'core:comment' ORDER BY id DESC \
+             LIMIT 1"
+        )
+        .await
+        .first()
+        .is_some_and(|metadata| metadata.starts_with(r#"{"remarkup.control":null,"core.groupID":"#)),
+        "a null remarkup.control"
+    );
+    // Nothing else: PHP's "Empty Comment" dialog.
+    let (status, why, _) = answer(
+        fixture,
+        root_request(path, Some(&[("editengine.actions", accept)]), &token),
+    )
+    .await;
+    check_eq!(
+        (status, why),
+        (StatusCode::MISDIRECTED_REQUEST, "empty comments".to_owned())
+    );
+    // The auditors, by audit request ID: root removed (Alice wrote C2,
+    // PHP refuses her as an auditor).
+    let (status, why, _) = answer(
+        fixture,
+        root_request(
+            path,
+            Some(&[(
+                "editengine.actions",
+                r#"[{"type":"auditors","value":[],"initialValue":{"1":"PHID-USER-root"}}]"#,
+            )]),
+            &token,
+        ),
+    )
+    .await;
+    check_eq!((status, why), (StatusCode::FOUND, String::new()));
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', auditorPHID, auditStatus) AS line FROM \
+             `{ns}_repository`.repository_auditrequest WHERE commitPHID = 'PHID-CMIT-2' \
+             ORDER BY id"
+        )
+        .await,
+        Vec::<String>::new()
+    );
+}
+
 /// `wip/search-tail-6`: the curtain's subscription actions on a Git
 /// commit, through `PhabricatorAuditEditor` with a web content source:
 /// root subscribes to C5, unsubscribes, mutes it and unmutes it; Alice,
@@ -2828,6 +3007,7 @@ async fn diffusion_pages() {
     repository_form(&fixture).await;
     repository_form_pages(&fixture).await;
     commit_edits(&fixture).await;
+    commit_comments(&fixture).await;
     commit_follows(&fixture).await;
     identity_edits(&fixture).await;
     let Fixture {

@@ -1565,6 +1565,10 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
             routing::get(commit_edit::edit::<S>).post(commit_edit::edit::<S>),
         )
         .route(
+            "/diffusion/commit/edit/{id}/comment/",
+            routing::any(commit_edit::comment::<S>),
+        )
+        .route(
             "/diffusion/commit/edit/{id}/{*action}",
             routing::any(|| async { crate::fallback_response("commit edit actions") }),
         )

@@ -873,6 +873,9 @@ struct Plan {
     source: &'static str,
     /// The users the comment mentions (the `mention` stamp).
     mentioned: Vec<String>,
+    /// The comment form's `remarkup.control` metadata of the comment
+    /// (`comment_metadata`), which only its posts write.
+    remarkup_control: Option<Value>,
 }
 
 /// A new transaction PHID of commits.
@@ -1014,11 +1017,16 @@ async fn plan_auditors(
 /// `filterTransactions()` of an editor which continues on no effect, as
 /// the edit engine's are (Conduit's and the edit form's): a transaction
 /// without effect is dropped, and an edit of nothing left is still saved
-/// and published.
-fn dropping_no_effect<T>(planned: Result<T, MethodError>) -> Result<Option<T>, MethodError> {
+/// and published. The comment form's editor doesn't continue
+/// (`continues` false): PHP explains the transaction without effect in a
+/// dialog, left to it.
+fn dropping_no_effect<T>(
+    planned: Result<T, MethodError>,
+    continues: bool,
+) -> Result<Option<T>, MethodError> {
     match planned {
         Ok(planned) => Ok(Some(planned)),
-        Err(MethodError::Unsupported(NO_EFFECT)) => Ok(None),
+        Err(MethodError::Unsupported(NO_EFFECT)) if continues => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -1105,7 +1113,7 @@ async fn plan(
     request: &ApiRequest<'_>,
     target: &Target,
     changes: Vec<Change>,
-    (actor, source): (String, &'static str),
+    (actor, source, form): (String, &'static str, Option<&Value>),
 ) -> Result<Plan, MethodError> {
     let can_author_close = can_author_close(request);
     let authority = authority(request, target, &actor).await?;
@@ -1160,7 +1168,7 @@ async fn plan(
             }
             Change::Projects(edit) => {
                 let planned = plan_projects(request, target, edit).await;
-                if let Some((planned, after)) = dropping_no_effect(planned)? {
+                if let Some((planned, after)) = dropping_no_effect(planned, form.is_none())? {
                     head.push(planned);
                     projects = after;
                 }
@@ -1187,7 +1195,9 @@ async fn plan(
             }
             Change::Auditors(edit) => {
                 let planned = plan_auditors(request, target, edit, can_author_close).await;
-                if let Some((planned, deleted, writes)) = dropping_no_effect(planned)? {
+                if let Some((planned, deleted, writes)) =
+                    dropping_no_effect(planned, form.is_none())?
+                {
                     head.push(planned);
                     (deleted_audits, audit_writes) = (deleted, writes);
                 }
@@ -1237,6 +1247,7 @@ async fn plan(
         old_recipients,
         source,
         mentioned,
+        remarkup_control: form.cloned(),
     })
 }
 
@@ -1467,7 +1478,12 @@ async fn write_comment(
     (phid, comment_phid, text): (&str, &str, &str),
     now: i64,
 ) -> Result<(), MethodError> {
-    let metadata = php::json_encode(&json!({"core.groupID": plan.group_id}));
+    let mut metadata = Map::new();
+    if let Some(control) = &plan.remarkup_control {
+        metadata.insert("remarkup.control".to_owned(), control.clone());
+    }
+    metadata.insert("core.groupID".to_owned(), json!(plan.group_id));
+    let metadata = php::json_encode(&Value::Object(metadata));
     phab_db::sqlx::query(&format!(
         "INSERT INTO {} (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, \
          commentVersion, transactionType, oldValue, newValue, contentSource, metadata, \
@@ -1844,7 +1860,75 @@ fn source_constant(source: &str) -> String {
 /// Runs the editor with the content source `source` (a Conduit call's,
 /// or the web's for the edit form).
 pub async fn apply(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
-    CommitEdit::run(request, source).await
+    CommitEdit::run(request, source, None).await
+}
+
+/// Runs the editor for a post of the commit page's comment form
+/// (`buildCommentResponse()`), with the web's content source and the
+/// form's `comment_metadata` (`remarkup_control`, the comment's
+/// `remarkup.control`): the audit actions the actor can't take are
+/// dropped, as the form ignores fields without a comment action
+/// (`isActionAvailable()`); the editor doesn't continue on no effect, and
+/// what PHP would explain in a dialog (no effect, an empty comment) is
+/// [`MethodError::Unsupported`], as are the viewer's draft inline comments
+/// the form would publish (`newAutomaticCommentTransactions()`).
+pub async fn apply_comment(
+    request: &ApiRequest<'_>,
+    remarkup_control: &Value,
+) -> Result<Value, MethodError> {
+    CommitEdit::run(request, db_editor::WEB_SOURCE, Some(remarkup_control)).await
+}
+
+/// The changes of a comment form post: the audit actions the actor may
+/// take, as the form only reads the fields which have a comment action.
+async fn comment_form_changes(
+    request: &ApiRequest<'_>,
+    target: &Target,
+    actor: &str,
+    changes: Vec<Change>,
+) -> Result<Vec<Change>, MethodError> {
+    let database = &request.context.database;
+    // `newAutomaticInlineTransactions()`: the actor's unpublished inline
+    // comments and inline states.
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE commitPHID = ? AND ((authorPHID = ? AND transactionPHID IS NULL) \
+         OR fixedState IN ('draft', 'undraft')) LIMIT 1",
+        database.table("audit", "audit_transaction_comment")
+    );
+    if phab_db::sqlx::query(&sql)
+        .bind(&target.commit.phid)
+        .bind(actor)
+        .fetch_optional(database.pool())
+        .await?
+        .is_some()
+    {
+        return Err(unsupported("draft inline comments"));
+    }
+    let authority = authority(request, target, actor).await?;
+    let audit_actor = audits::Actor {
+        phid: actor,
+        effective_author: target.effective_author.as_deref(),
+        authority: &authority,
+        can_author_close: can_author_close(request),
+    };
+    let changes: Vec<Change> = changes
+        .into_iter()
+        .filter(|change| match change {
+            Change::Action(action) => audits::is_allowed(
+                *action,
+                &audit_actor,
+                &target.audits,
+                &target.commit.audit_status,
+            ),
+            _ => true,
+        })
+        .collect();
+    // The form adds the comment when nothing else is left: an empty one,
+    // PHP's "Empty Comment" dialog.
+    if changes.is_empty() {
+        return Err(unsupported("empty comments"));
+    }
+    Ok(changes)
 }
 
 /// `diffusion.commit.edit`.
@@ -1852,7 +1936,11 @@ pub async fn apply(request: &ApiRequest<'_>, source: &'static str) -> Result<Val
 pub struct CommitEdit;
 
 impl CommitEdit {
-    async fn run(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
+    async fn run(
+        request: &ApiRequest<'_>,
+        source: &'static str,
+        form: Option<&Value>,
+    ) -> Result<Value, MethodError> {
         edit::require_writes(request)?;
         let actor = edit::actor(request)?;
         let raw = edit::raw_transactions(request)?;
@@ -1862,8 +1950,11 @@ impl CommitEdit {
         if source == CONDUIT_SOURCE {
             check_conduit_values(request, &raw)?;
         }
-        let changes = changes(request, &raw, source)?;
-        let plan = plan(request, &target, changes, (actor, source)).await?;
+        let mut changes = changes(request, &raw, source)?;
+        if form.is_some() {
+            changes = comment_form_changes(request, &target, &actor, changes).await?;
+        }
+        let plan = plan(request, &target, changes, (actor, source, form)).await?;
         write(request, &target, &plan).await?;
         Ok(json!({
             "object": {"id": target.commit.id, "phid": target.commit.phid},
@@ -1890,7 +1981,7 @@ impl Method for CommitEdit {
     }
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
-        Box::pin(Self::run(request, CONDUIT_SOURCE))
+        Box::pin(Self::run(request, CONDUIT_SOURCE, None))
     }
 }
 

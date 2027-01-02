@@ -19,8 +19,8 @@
 //!
 //! Left to PHP (`421`, before writing): commits of other version control
 //! systems, workflow (Ajax) requests, invalid CSRF tokens, posts which
-//! aren't edit form posts, form parameters, the comment form
-//! (`comment/`) and the other edit actions, changes to the tags or the
+//! aren't edit form posts, form parameters, the other edit actions than
+//! the comment form (`comment/`, [`comment()`]), changes to the tags or the
 //! subscribers which both add and remove, and every edit the editor leaves to PHP (packages, projects with watchers,
 //! the errors PHP shows on the form...).
 //!
@@ -377,6 +377,222 @@ pub(crate) async fn edit<S: WebState>(
     Ok(request.redirect(state.config(), &commit.uri()))
 }
 
+/// The types of the comment form's actions Rust writes: the audit actions
+/// and the auditors (the tags and subscribers are PHP's).
+const COMMENT_ACTIONS: [&str; 5] = ["accept", "concern", "verify", "resign", "auditors"];
+
+/// `editengine.actions` of a comment form post: the last action of each
+/// type, in the place of the first (`$action_map[$type] = $action`), each
+/// with its value and initial value; types the form doesn't send (`null`,
+/// empty, `"0"`) are skipped, types Rust doesn't write are left to PHP.
+fn comment_actions(text: Option<&str>) -> Result<Vec<(String, Value, Value)>, &'static str> {
+    let text = match text {
+        // `if ($actions)`.
+        None | Some("" | "0") => return Ok(Vec::new()),
+        Some(text) => text,
+    };
+    let unusual = "unusual comment actions";
+    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(text) else {
+        return Err(unusual);
+    };
+    let mut actions: Vec<(String, Value, Value)> = Vec::new();
+    for entry in entries {
+        let Value::Object(mut entry) = entry else {
+            return Err(unusual);
+        };
+        let kind = match entry.get("type") {
+            None | Some(Value::Null) => continue,
+            Some(Value::String(kind)) if kind.is_empty() || kind == "0" => continue,
+            Some(Value::String(kind)) if COMMENT_ACTIONS.contains(&kind.as_str()) => kind.clone(),
+            Some(_) => return Err("comment actions not ported"),
+        };
+        // The form always sends `initialValue`.
+        let initial = entry
+            .remove("initialValue")
+            .ok_or("comment actions without an initial value")?;
+        let action = (kind, entry.remove("value").unwrap_or(Value::Null), initial);
+        match actions.iter_mut().find(|known| known.0 == action.0) {
+            Some(known) => *known = action,
+            None => actions.push(action),
+        }
+    }
+    Ok(actions)
+}
+
+/// The editor's transactions of a comment form post (`generateTransactions()`
+/// of each action's field, then the comment when it has text or nothing
+/// else does). An auditor action is the edge value of
+/// `PhabricatorPHIDListEditField`: what the tokens add to and remove from
+/// the initial value (the auditors by audit request ID), as the edit form's.
+fn comment_transactions(
+    actions: &[(String, Value, Value)],
+    comment: &str,
+) -> Result<Vec<Value>, &'static str> {
+    let strings = |value: &Value| -> Option<Vec<String>> {
+        match value {
+            Value::Array(items) => items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect(),
+            // The initial auditors, by audit request ID.
+            Value::Object(map) => map
+                .values()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect(),
+            _ => None,
+        }
+    };
+    let mut transactions = Vec::new();
+    for (kind, value, initial) in actions {
+        if kind != "auditors" {
+            if *value != Value::Bool(true) {
+                return Err("actions with options");
+            }
+            transactions.push(json!({"type": kind, "value": true}));
+            continue;
+        }
+        let unusual = "unusual tokenizer values";
+        let new = match value {
+            Value::Array(_) => strings(value).ok_or(unusual)?,
+            _ => return Err(unusual),
+        };
+        let old = strings(initial).ok_or(unusual)?;
+        let mut added: Vec<&String> = Vec::new();
+        for phid in new.iter().filter(|phid| !old.contains(phid)) {
+            if !added.contains(&phid) {
+                added.push(phid);
+            }
+        }
+        let mut removed: Vec<&String> = Vec::new();
+        for phid in old.iter().filter(|phid| !new.contains(phid)) {
+            if !removed.contains(&phid) {
+                removed.push(phid);
+            }
+        }
+        transactions.push(match (added.is_empty(), removed.is_empty()) {
+            (false, true) => json!({"type": "auditors.add", "value": added}),
+            (true, false) => json!({"type": "auditors.remove", "value": removed}),
+            (false, false) => json!({"type": "auditors.edit", "value": {"+": added, "-": removed}}),
+            // No change: PHP's "no effect" dialog.
+            (true, true) => return Err("actions without effect"),
+        });
+    }
+    if !comment.is_empty() || transactions.is_empty() {
+        transactions.push(json!({"type": "comment", "value": comment}));
+    }
+    Ok(transactions)
+}
+
+/// `comment_metadata`, as the comment's `remarkup.control`: missing (null)
+/// or the form's `{}` (an empty PHP array); files dropped on the text area
+/// are left to PHP.
+fn comment_metadata(text: Option<&str>) -> Result<Value, &'static str> {
+    match text {
+        None | Some("") => Ok(Value::Null),
+        Some(text) => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(map)) if map.is_empty() => Ok(json!([])),
+            Ok(Value::Array(list)) if list.is_empty() => Ok(json!([])),
+            _ => Err("comments with unusual metadata"),
+        },
+    }
+}
+
+/// `POST /diffusion/commit/edit/{id}/comment/`: the commit page's comment
+/// form (`buildCommentResponse()`), a plain form post of a comment, an
+/// audit action and the auditors, written by the Rust editor
+/// ([`phab_app_diffusion::commit_edit::apply_comment()`]); then the
+/// viewer's drafts are purged (`purgeDrafts()`, and the draft engine's
+/// `synchronize()` removes the "has draft" edge) and the response
+/// redirects to the commit. Left to PHP before writing: previews and
+/// workflow (Ajax) requests, `__continue__` posts, the tags and
+/// subscribers actions, and what PHP explains in a dialog (no effect, an
+/// empty comment, refusals).
+pub(crate) async fn comment<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    Path(id): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    super::require_login_at(&viewer, &id)?;
+    let state = state.as_ref();
+    if uri.query().is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("edit forms with parameters"));
+    }
+    let (id, commit) = visible(state, &viewer, &id).await?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    // `isPreviewRequest()` and `isContinueRequest()`.
+    let truthy = |name| {
+        request
+            .str(name)
+            .is_some_and(|value| !value.is_empty() && value != "0")
+    };
+    if truthy("__preview__") {
+        return Err(PageError::Fallback("comment previews"));
+    }
+    if truthy("__continue__") {
+        return Err(PageError::Fallback("comments continued past a dialog"));
+    }
+    web_edit::check_form_post(state, &viewer, &request)?;
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let actions =
+        comment_actions(request.str("editengine.actions")).map_err(PageError::Fallback)?;
+    let metadata =
+        comment_metadata(request.str("comment_metadata")).map_err(PageError::Fallback)?;
+    let comment = request.str("comment").unwrap_or_default();
+    let transactions = comment_transactions(&actions, comment).map_err(PageError::Fallback)?;
+    let context = web_edit::context(state);
+    let mut params = Map::new();
+    params.insert("objectIdentifier".to_owned(), json!(id));
+    params.insert("transactions".to_owned(), Value::Array(transactions));
+    let editor_request = web_edit::request(state, &context, &viewer, params);
+    phab_app_diffusion::commit_edit::apply_comment(&editor_request, &metadata)
+        .await
+        .map_err(project_edit::method_error)?;
+    purge_drafts(state, &commit, viewer.user.phid.as_str()).await?;
+    Ok(request.redirect(state.config(), &commit.uri()))
+}
+
+/// `PhabricatorVersionedDraft::purgeDrafts()` of the viewer's drafts of the
+/// commit, then the draft engine's `synchronize()`, which finds no draft
+/// left and removes the viewer's "has draft" edge (no inverse).
+async fn purge_drafts<S: WebState>(
+    state: &S,
+    commit: &Commit,
+    actor: &str,
+) -> Result<(), PageError> {
+    let database = state.database();
+    let drafts = format!(
+        "DELETE FROM {} WHERE objectPHID = ? AND authorPHID = ?",
+        database.table("draft", "draft_versioneddraft")
+    );
+    phab_db::sqlx::query(&drafts)
+        .bind(commit.phid.as_str())
+        .bind(actor)
+        .execute(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let edge = format!(
+        "DELETE FROM {} WHERE src = ? AND type = ? AND dst = ?",
+        database.table("repository", "edge")
+    );
+    phab_db::sqlx::query(&edge)
+        .bind(commit.phid.as_str())
+        .bind(OBJECT_HAS_DRAFT)
+        .bind(actor)
+        .execute(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    Ok(())
+}
+
+/// `PhabricatorObjectHasDraftEdgeType`.
+const OBJECT_HAS_DRAFT: i64 = 64;
+
 /// The datasources of the tokenizers of [`LISTS`] and their placeholders.
 const DATASOURCES: [(&str, &str); 3] = [
     (
@@ -467,6 +683,102 @@ mod tests {
 
     fn lists(values: [(&[&str], &[&str]); 3]) -> Lists {
         values.map(|(value, initial)| (strings(value), strings(initial)))
+    }
+
+    #[test]
+    fn comment_posts_make_the_transactions_php_does() {
+        // The last of each type, in the place of the first.
+        let actions = comment_actions(Some(
+            r#"[{"type":"accept","value":true,"initialValue":null},
+                {"type":null},{"type":""},{"type":"0"},
+                {"type":"auditors","value":["PHID-USER-b"],"initialValue":{"4":"PHID-USER-a"}},
+                {"type":"accept","value":"x","initialValue":null}]"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            actions,
+            vec![
+                ("accept".to_owned(), json!("x"), Value::Null),
+                (
+                    "auditors".to_owned(),
+                    json!(["PHID-USER-b"]),
+                    json!({"4": "PHID-USER-a"})
+                ),
+            ]
+        );
+        assert_eq!(
+            comment_transactions(&actions, "Hi"),
+            Err("actions with options")
+        );
+        assert_eq!(comment_actions(None), Ok(Vec::new()));
+        assert_eq!(comment_actions(Some("0")), Ok(Vec::new()));
+        assert_eq!(
+            comment_actions(Some(
+                r#"[{"type":"projectPHIDs","value":[],"initialValue":[]}]"#
+            )),
+            Err("comment actions not ported")
+        );
+        assert_eq!(
+            comment_actions(Some(r#"[{"type":"resign","value":true}]"#)),
+            Err("comment actions without an initial value")
+        );
+        let action = |kind: &str, value: Value, initial: Value| (kind.to_owned(), value, initial);
+        // An action and a comment, the comment last.
+        assert_eq!(
+            comment_transactions(&[action("resign", json!(true), Value::Null)], "Bye"),
+            Ok(vec![
+                json!({"type": "resign", "value": true}),
+                json!({"type": "comment", "value": "Bye"}),
+            ])
+        );
+        // An action alone: no comment.
+        assert_eq!(
+            comment_transactions(&[action("verify", json!(true), Value::Null)], ""),
+            Ok(vec![json!({"type": "verify", "value": true})])
+        );
+        // Nothing: the empty comment.
+        assert_eq!(
+            comment_transactions(&[], ""),
+            Ok(vec![json!({"type": "comment", "value": ""})])
+        );
+        // The auditors against their initial value (a list without audits).
+        let auditors = |value: Value, initial: Value| {
+            comment_transactions(&[action("auditors", value, initial)], "")
+        };
+        assert_eq!(
+            auditors(json!(["PHID-USER-a", "PHID-USER-a"]), json!([])),
+            Ok(vec![
+                json!({"type": "auditors.add", "value": ["PHID-USER-a"]})
+            ])
+        );
+        assert_eq!(
+            auditors(json!([]), json!({"3": "PHID-USER-a"})),
+            Ok(vec![
+                json!({"type": "auditors.remove", "value": ["PHID-USER-a"]})
+            ])
+        );
+        assert_eq!(
+            auditors(json!(["PHID-USER-b"]), json!({"3": "PHID-USER-a"})),
+            Ok(vec![json!({
+                "type": "auditors.edit",
+                "value": {"+": ["PHID-USER-b"], "-": ["PHID-USER-a"]},
+            })])
+        );
+        assert_eq!(
+            auditors(json!(["PHID-USER-a"]), json!({"3": "PHID-USER-a"})),
+            Err("actions without effect")
+        );
+        assert_eq!(
+            auditors(json!("PHID-USER-a"), json!([])),
+            Err("unusual tokenizer values")
+        );
+        assert_eq!(comment_metadata(None), Ok(Value::Null));
+        assert_eq!(comment_metadata(Some("{}")), Ok(json!([])));
+        assert_eq!(comment_metadata(Some("[]")), Ok(json!([])));
+        assert_eq!(
+            comment_metadata(Some(r#"{"attachedFilePHIDs":[]}"#)),
+            Err("comments with unusual metadata")
+        );
     }
 
     #[test]
