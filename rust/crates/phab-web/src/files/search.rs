@@ -571,6 +571,73 @@ fn saved_params(
     Ok(params)
 }
 
+/// The pager's base of a query built from the request whose parameters
+/// [`search_page::request_cursor()`] doesn't write (`createdStart=7%20days%20ago`):
+/// `getRequestURI()` reads them with `PhutilQueryStringParser` (`urldecode()`
+/// of each value) and `PhutilURI` writes them back with `rawurlencode()`, in
+/// their order, the cursors left out. `None` (PHP's) for a parameter
+/// without `=` or a name which isn't plain.
+fn request_base(path: &str, query: Option<&str>) -> Option<String> {
+    let mut pairs = Vec::new();
+    for pair in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+    {
+        let (name, value) = pair.split_once('=')?;
+        if !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        {
+            return None;
+        }
+        if matches!(name, "after" | "before") {
+            continue;
+        }
+        pairs.push(format!("{name}={}", raw_url_encode(&url_decode(value))));
+    }
+    Some(format!("{path}?{}", pairs.join("&")))
+}
+
+/// PHP's `urldecode()`: `+` is a space, `%XX` a byte, anything else (a
+/// `%` without two hex digits too) itself.
+fn url_decode(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let hex = |at: usize| bytes.get(at).and_then(|digit| (*digit as char).to_digit(16));
+        match byte {
+            b'+' => out.push(b' '),
+            b'%' => {
+                if let (Some(high), Some(low)) = (hex(index + 1), hex(index + 2)) {
+                    out.push(u8::try_from(high * 16 + low).unwrap_or_default());
+                    index += 3;
+                    continue;
+                }
+                out.push(byte);
+            }
+            _ => out.push(byte),
+        }
+        index += 1;
+    }
+    out
+}
+
+/// PHP's `rawurlencode()`: every byte but `A-Za-z0-9-_.~` as `%XX`.
+fn raw_url_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for byte in bytes {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(*byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 /// `/file/query/<key>/` of a query somebody saved without naming it,
 /// which PHP shows as an "Advanced Search" with its form open, or the
 /// default page of a query built from the request (`from_request`), whose
@@ -585,7 +652,13 @@ async fn render_saved<S: WebState>(
     // The default page of a query the viewer saved reads only cursors.
     let is_default = !from_request && path == ENGINE.base;
     let (cursor, base) = if from_request {
-        search_page::request_cursor(path, query)?
+        let (cursor, base) = search_page::request_cursor(path, query)?;
+        let base = if base.is_empty() {
+            request_base(path, query).unwrap_or_default()
+        } else {
+            base
+        };
+        (cursor, base)
     } else {
         search_page::PageCursor::parse_on(path, (!is_default).then_some(key), query)?
     };
@@ -742,5 +815,26 @@ fn upload_crumb_action() -> CrumbAction {
         icon: Some("fa-upload".to_owned()),
         workflow: false,
         disabled: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_bases_are_written_as_phutil_uri_writes_them() {
+        assert_eq!(
+            request_base("/file/", Some("createdStart=7%20days%20ago&after=12")).as_deref(),
+            Some("/file/?createdStart=7%20days%20ago")
+        );
+        // `+` is a space; `~` stays; a lone `%` and a bad escape are
+        // themselves; non-ASCII bytes stay bytes.
+        assert_eq!(
+            request_base("/file/", Some("name=a+b~c&x=%zz%&y=%C3%A9&order=oldest")).as_deref(),
+            Some("/file/?name=a%20b~c&x=%25zz%25&y=%C3%A9&order=oldest")
+        );
+        assert_eq!(request_base("/file/", Some("before=3&name")), None);
+        assert_eq!(request_base("/file/", Some("authors%5B%5D=x")), None);
     }
 }

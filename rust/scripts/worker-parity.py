@@ -32,7 +32,8 @@ the N newest revisions, users and projects: as queued (an index which is
 current is left as it is), forced (`parameters.force`, which updates the
 stored rows) and from scratch (the object's Ferret rows and index versions
 deleted first, so they are inserted), and the same for the N newest files
-(their name ngrams), renamed files, a thumbnail and missing files.
+(their name ngrams), renamed files, a thumbnail, thumbnails of
+thumbnails and missing files.
 
 `--harbormaster` adds `HarbormasterBuildWorker` and
 `HarbormasterTargetWorker` scenarios on builds 1 and 2 and buildables B1
@@ -866,6 +867,35 @@ def file_search_scenarios(count):
             task(f"index {phid} renamed to {name!r}", phid, [],
                  ["UPDATE phabricator_file.file SET name = "
                   f"{quote(name)} WHERE id = {int(file_id)}"])
+    # Thumbnails of thumbnails (`wip/files-tail-5`): the preview of a
+    # favicon PHP composed (a thumbnail of a builtin), indexed; the
+    # thumbnail of a thumbnail of a file which is gone, not indexed.
+    favicon = query("SELECT f.phid FROM phabricator_file.file f JOIN "
+                    "phabricator_file.file_transformedfile t ON t.transformedPHID = f.phid "
+                    "JOIN phabricator_file.file o ON o.phid = t.originalPHID "
+                    "WHERE o.builtinKey IS NOT NULL ORDER BY f.id LIMIT 1")
+
+    def thumbnail(file_id, name, original):
+        phid = f"PHID-FILE-parity{file_id}"
+        return [
+            "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, "
+            "storageEngine, storageFormat, storageHandle, dateCreated, dateModified, metadata, "
+            f"mailKey, viewPolicy, isExplicitUpload) VALUES ({int(file_id)}, {quote(phid)}, "
+            f"{quote(name)}, 'image/png', 1, 'blob', 'raw', '1', 1, 1, '{{}}', 'parity', "
+            "'users', 0)",
+            "INSERT INTO phabricator_file.file_transformedfile (originalPHID, transform, "
+            f"transformedPHID, dateCreated, dateModified) VALUES ({quote(original)}, "
+            f"'preview', {quote(phid)}, 1, 1)"]
+
+    if favicon:
+        chain = thumbnail(900501, "preview-favicon", favicon[0][0])
+        task("index the preview of a composed favicon", "PHID-FILE-parity900501", [], chain)
+        task("index the thumbnail of the preview of a composed favicon",
+             "PHID-FILE-parity900502", [],
+             chain + thumbnail(900502, "thumbgrid-preview-favicon", "PHID-FILE-parity900501"))
+    task("index the thumbnail of a thumbnail of a file which is gone", "PHID-FILE-parity900504",
+         [], thumbnail(900503, "preview-gone.png", "PHID-FILE-paritygone0000000")
+         + thumbnail(900504, "thumbgrid-preview-gone.png", "PHID-FILE-parity900503"))
     task("index a file which doesn't exist", "PHID-FILE-paritynonexistent0", [], [])
     task("index a file which doesn't exist (strict)", "PHID-FILE-paritynonexistent0",
          [], [], strict=True)

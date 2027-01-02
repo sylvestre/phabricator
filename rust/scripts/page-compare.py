@@ -1874,8 +1874,9 @@ FILES_TAIL_4_VISITOR_PAGES = FILES_TAIL_4_COMMON_PAGES
 # thumbnails (the preview of the favicon F53, its own thumbnails,
 # thumbnails of a file alice can't see), their
 # pages, transforms and the redirects of the transforms made, and the file
-# list whose newest files they are. As alice and admin (for alice, F9506's
-# original is hidden: the policy exception).
+# list whose newest files they are, and searches whose pager writes their
+# parameters again. As alice and admin (for alice, F9506's original is
+# hidden: the policy exception).
 FILES_TAIL_5_COMMON_PAGES = [
     "/F9501", "/F9502", "/F9503", "/F9505", "/F9506",
     "/file/info/PHID-FILE-paritytail5000009501/",
@@ -1886,6 +1887,10 @@ FILES_TAIL_5_COMMON_PAGES = [
     "/file/xform/thumbgrid/PHID-FILE-paritytail5000009501/paritykey500009501xx/",
     "/file/xform/profile/PHID-FILE-paritytail5000009501/paritykey500009501xx/",
     "/file/xform/thumbgrid/PHID-FILE-paritytail5000009505/paritykey500009505xx/",
+    # Searches built from parameters PhutilURI writes again in the pager's
+    # links (`rawurlencode()`): every file since ten years, so a second
+    # page.
+    "/file/?createdStart=3650%20days%20ago", "/file/?createdStart=3650+days+ago&order=oldest",
 ]
 FILES_TAIL_5_PAGES = FILES_TAIL_5_COMMON_PAGES + ["/file/", "/file/query/all/"]
 # The same for a logged-out visitor of a public install (after
