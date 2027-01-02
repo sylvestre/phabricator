@@ -525,7 +525,9 @@ class SeedDiffusionTail8Test(unittest.TestCase):
             {"PARITY_COPY": "fab65", "PHAB_COMPARE_PROXY": "http://127.0.0.1:1165"})
         self.assertFalse(stopped)
         self.assertEqual(run.call_count, 6)
-        self.assertEqual(run.call_args[0][0][:4], ["curl", "-s", "-x", "http://127.0.0.1:1165"])
+        for call in run.call_args_list:
+            self.assertEqual(call[0][0][:7], ["curl", "-q", "--noproxy", "", "-s", "-x",
+                                              "http://127.0.0.1:1165"])
 
 
 if __name__ == "__main__":

@@ -1847,6 +1847,12 @@ async fn load_transactions<S: WebState>(
         .await
         .map_err(DbError::from)?;
     let next_page = if found.len() > PAGE_SIZE {
+        // The row past the page only says whether there are older ones;
+        // PHP's policy-aware pager skips rows the viewer can't see, so one
+        // Rust doesn't know the viewer sees leaves the pager to PHP.
+        if !visible_policy(&rows::text(&found[PAGE_SIZE], "viewPolicy")?, signed_in) {
+            return Err(PageError::Fallback("transactions with custom policies"));
+        }
         found.truncate(PAGE_SIZE);
         // Before a cursor (loaded oldest first), the cursor of the "Show
         // Older Changes" link is the page's oldest transaction too.

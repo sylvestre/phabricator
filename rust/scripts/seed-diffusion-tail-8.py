@@ -66,7 +66,10 @@ def edit(viewer, commit, transactions):
     data = urllib.parse.urlencode({"params": json.dumps(params), "output": "json",
                                    "__conduit__": "1"})
     out = subprocess.run(
-        ["curl", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1", "--data", data,
+        # `-q` first: no `~/.curlrc`; `--noproxy ''`: no `NO_PROXY` either,
+        # so the request can only go through the copy's proxy.
+        ["curl", "-q", "--noproxy", "", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+         "--data", data,
          STACK + "/api/diffusion.commit.edit"],
         capture_output=True, text=True, check=True).stdout
     answer = json.loads(out)

@@ -4105,10 +4105,16 @@ async fn the_revision_page_renders_single_user_policies() {
 }
 
 /// `wip/diffusion-tail-8` review: a transaction or comment whose view
-/// policy is "users" is hidden from logged-out visitors by PHP's filter;
-/// Rust, which only checks "public" and "users" itself, leaves the page to
-/// PHP for them (a signed-in viewer still gets Rust's page).
+/// policy is "users" is hidden from logged-out visitors by PHP's filter.
+/// The revision page stops before its timeline for them ("logged out"
+/// whenever a row isn't public); "Show Older Changes" reads the timeline,
+/// which leaves such rows, a cursor on one, and one just past the page to
+/// PHP for visitors (a signed-in viewer still gets Rust's answer).
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page, the older events, the cursor and the page's edge"
+)]
 async fn visitors_leave_users_only_transactions_to_php() {
     let Some(test_db) = setup().await else {
         return;
@@ -4124,6 +4130,23 @@ async fn visitors_leave_users_only_transactions_to_php() {
         .await;
     let response = get_logged_out(&test_db, "/D2", None).await;
     assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    let marker = "&quot;viewData&quot;:";
+    let start = page.find(marker).unwrap() + marker.len();
+    let end = start + page[start..].find('}').unwrap() + 1;
+    let view_data = page[start..end].replace("&quot;", "\"");
+    let older = |extra: &str| {
+        format!(
+            "/transactions/showolder/PHID-DREV-two/?{extra}quoteTargetID=UQ0_2&quoteRef=D2&\
+             viewData={}&__ajax__=1",
+            form_urlencoded::byte_serialize(view_data.as_bytes()).collect::<String>()
+        )
+    };
+    let response = get_logged_out(&test_db, &older(""), None).await;
+    assert_eq!(
+        (response.status(), response.headers().get(FALLBACK_HEADER)),
+        (StatusCode::OK, None)
+    );
     for (table, reason) in [
         (
             "differential_transaction_comment",
@@ -4140,12 +4163,12 @@ async fn visitors_leave_users_only_transactions_to_php() {
             ))
             .await;
         let response = get_logged_out(&test_db, "/D2", None).await;
-        assert_eq!(
-            response.status(),
-            StatusCode::MISDIRECTED_REQUEST,
-            "{table}: {reason}"
-        );
+        assert_eq!(fallback_reason(&response), "logged out", "{table}");
+        let response = get_logged_out(&test_db, &older(""), None).await;
+        assert_eq!(fallback_reason(&response), reason, "{table}");
         let response = get(&test_db, "/D2", Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{table}");
+        let response = get(&test_db, &older(""), Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::OK, "{table}");
         test_db
             .execute(&format!(
@@ -4153,6 +4176,62 @@ async fn visitors_leave_users_only_transactions_to_php() {
             ))
             .await;
     }
+    // A cursor on a row visitors can't see (PHP's pager doesn't load it).
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction SET viewPolicy = 'users' \
+             WHERE id = 31",
+        )
+        .await;
+    let response = get_logged_out(&test_db, &older("after=31&"), None).await;
+    assert_eq!(fallback_reason(&response), "a cursor outside the timeline");
+    let response = get(&test_db, &older("after=31&"), Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // The row just past a full page (100 events): PHP's policy-aware pager skips one the
+    // visitor can't see to tell whether there are older events.
+    let rows = (49..=150)
+        .map(|id| {
+            let policy = if id == 49 { "users" } else { "public" };
+            format!(
+                "({id}, 'PHID-XACT-DREV-page{id:05}', '{BOB_PHID}', 'PHID-DREV-two', \
+                 '{policy}', '{BOB_PHID}', NULL, 0, 'core:create', 'null', 'null', \
+                 '{{\"source\":\"web\"}}', '{{\"core.create\":true}}', {id}, {id})"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_differential`.differential_transaction WHERE id IN (30, 31); \
+             DELETE FROM `{{ns}}_differential`.differential_transaction_comment; \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES {rows}"
+        ))
+        .await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction SET viewPolicy = 'public' \
+             WHERE id = 49",
+        )
+        .await;
+    let response = get_logged_out(&test_db, &older("after=150&"), None).await;
+    assert_eq!(
+        (response.status(), response.headers().get(FALLBACK_HEADER)),
+        (StatusCode::OK, None)
+    );
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction SET viewPolicy = 'users' \
+             WHERE id = 49",
+        )
+        .await;
+    let response = get_logged_out(&test_db, &older("after=150&"), None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "transactions with custom policies"
+    );
     test_db.drop_databases().await;
 }
 
