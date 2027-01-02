@@ -10865,3 +10865,44 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 8").
   4 / 0 / 0 (alice, admin); realdata-anonymous 791 / 12 / 0, anonymous 61 / 0 / 0,
   diffusion-tail-7-anonymous 8 / 0 / 0 (before and after the seed), diffusion-tail-8-anonymous
   4 / 0 / 0.
+
+
+## 2027-01-02 (search, flags and subscriptions, seventh pass)
+
+Branch `wip/search-tail-7`, from `fabrique-20270102.1` (a3975f50e3);
+rust/FALLBACK_AUDIT.md has the tables ("Search, flags and subscriptions, seventh pass").
+
+- **Ported**: the query pages of diffs (`/differential/diff/query/<key>/`: PHP has no route, the
+  engine only serves `differential.diff.search`; PHP's 404 page, the login page for visitors);
+  the transaction logs' advanced search (`/feed/transactions/query/advanced/`, the empty query
+  saved under PHP's parameters) and "Saved Queries" page (`query/edit/`), for users and visitors,
+  with the "Object Types" typeahead (`PhabricatorTransactionsObjectTypeDatasource`: the 39 types
+  of PHP's transaction queries, listed from PHP's class map on the install); hovercards of
+  repository identities (`PHID-RIDT`: PHP's plain card with the default avatar); custom policy
+  rules naming a project which doesn't exist ("Unknown Object (Project)", as PHP's empty handle
+  renders it, in policy explanations, rejections and transaction details). nginx routes the new
+  pages and the typeahead.
+- **Census** (fresh copies, same steps, release builds of a3975f50e3 and of the branch): `--search`
+  users 7 → 0 of 11,121, visitors 0 of 5,340; `--search-forms` users 24 → 4 of 1,467 → 1,487 (the
+  new typeahead's 20 requests, Rust's), visitors 12 → 2 of 688 → 698; `--search-actions` users
+  61 → 60 of 9,604 (the 60 Mercurial commits, by rule), visitors 0 of 4,280.
+- **Left to PHP**: the transaction logs' lists (`/feed/transactions/`, `query/all/` and saved
+  queries: every application's transaction titles); Mercurial commits (by rule); identities
+  which don't exist or whose names are stored in another encoding; other objects without a
+  handle in policy rules; MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- **Shared code** (minimal): `router.rs` (the engines-without-pages router takes the diffs'
+  path), `search_page.rs` (`LOGGED_OUT_ENGINES` lists the transaction engine),
+  `datasource.rs` (one class; `PhabricatorTransactionsApplication` joins the applications
+  checked per request), `hovercard.rs` (identity handles, the plain card's image),
+  `system/policy.rs` (`RulesView`'s unknown projects). No edit-engine, transaction, remarkup or
+  feed code.
+- **Seeds**: none.
+- New: page-compare lists `search-tail-7` (6 pages) and `search-tail-7-anonymous` (5),
+  `parity/ajax/search-tail-7-ajax.json` (11: identity cards, the policy dialog, the typeahead),
+  nginx routes and checks; tests `styles.rs` (`transaction_log_searches_and_diff_queries`,
+  `custom_policy_rules_name_projects_which_dont_exist`), `hovercard.rs`
+  (`identity_cards_are_php_answers`), `typeahead.rs` (`transaction_object_type_typeaheads`),
+  `anonymous.rs` (visitors' diff query pages), each failing on the tag's code.
+- **Review** (coordinator, read-only, of 359db21078): no high or medium issue; one low finding, the application gates had no tests. Now tested: the identity cards of a viewer who can't use Diffusion are PHP's ("plain hovercards of applications the viewer can't use", shown to fail when the gate is removed). Feed and Transactions can't be uninstalled, so PHP ignores a configured view policy for them (`getCustomPolicySetting()` checks `isCapabilityEditable()`). The tests pin that too: with "no-one" configured, the transaction logs' pages render and save as usual, and the Object Types typeahead answers as usual.
+- **Checks** (release build of 359db21078; later commits change only tests and docs; fresh copies, first runs): page-compare alice 870 / 0 / 0, admin 934 / 4 / 0, common 65 / 14 / 0, realdata 522 / 31 / 0 (after `seed-herald-tail.py`), realdata-anonymous 790 / 12 / 1. The 1 DIFFERENT was `/D9120/new/`, a `Set-Cookie` Max-Age off by one second (the clock ticked between the two answers); it was same on three reruns. search-tail-7 6 / 0 / 0 as alice and as admin, search-tail-7-anonymous 5 / 0 / 0, `search-tail-7-ajax.json` 10 / 1 / 0 as alice, admin and a visitor. Workspace tests with MySQL (13320) 2424 passed / 0 failed; nginx routing 587 ok / 0 other; `test_page_compare.py` OK; `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
+- **Write parity** (release build of 359db21078, fresh fab72 and fab73): full `parity-all.sh`: writes 1873 / 60 / 0 (1933), web-writes 3286 / 159 / 0 (3445), as at the tag, verdicts == scenarios. There is no delta: the branch adds no write corpus, and its only write (the transaction logs' empty advanced query, a GET) is compared by `styles.rs`.

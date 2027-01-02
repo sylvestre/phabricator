@@ -102,6 +102,9 @@ pub(crate) const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("HeraldWebhookSearchEngine", &[]),
     // `wip/search-tail-6`: the global search's "Saved Queries" page.
     ("PhabricatorSearchApplicationSearchEngine", &[]),
+    // `wip/search-tail-7`: the transaction logs' advanced search and
+    // "Saved Queries" page.
+    ("PhabricatorFeedTransactionSearchEngine", &[]),
 ];
 
 /// The search engines whose list controllers only call

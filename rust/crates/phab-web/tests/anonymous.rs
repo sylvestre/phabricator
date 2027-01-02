@@ -712,7 +712,7 @@ async fn diffusion_login_routes_of_visitors() {
 }
 
 /// `wip/search-tail-6`: the query pages of Harbormaster's engines without
-/// pages, which PHP has no route for: a visitor's Ajax request gets the
+/// pages (and, `wip/search-tail-7`, of diffs), which PHP has no route for: a visitor's Ajax request gets the
 /// "Login Required" dialog, as PHP answers it; posts are PHP's.
 #[tokio::test]
 async fn harbormaster_engines_without_pages_of_visitors() {
@@ -725,6 +725,9 @@ async fn harbormaster_engines_without_pages_of_visitors() {
         "/harbormaster/log/query/advanced/",
         "/harbormaster/step/query/edit/",
         "/harbormaster/target/query/x/",
+        // `wip/search-tail-7`: the query pages of diffs.
+        "/differential/diff/query/all/",
+        "/differential/diff/query/edit/",
     ] {
         let response = get(&test_db, &format!("{path}?__ajax__=true"), Some(SESSION)).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");

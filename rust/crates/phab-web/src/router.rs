@@ -139,6 +139,10 @@ fn people_and_activity<S: WebState>() -> Router<Arc<S>> {
         )
         .route("/feed/", routing::get(feed::show::<S>))
         .route("/feed/query/{key}/", routing::get(feed::query::<S>))
+        .route(
+            "/feed/transactions/query/{key}/",
+            routing::any(feed::transactions::<S>),
+        )
         .route("/feed/{key}/", routing::get(feed::detail::<S>))
         .route("/notification/", routing::get(notifications::show::<S>))
         .route(
@@ -401,16 +405,19 @@ fn harbormaster_edit_routes<S: WebState>() -> Router<Arc<S>> {
         )
 }
 
-/// The query pages of Harbormaster's engines without pages, which PHP has
-/// no route for.
+/// The query pages of engines without pages, which PHP has no route for:
+/// Harbormaster's artifacts, logs, steps and targets, and
+/// (`wip/search-tail-7`) Differential's diffs (`DifferentialDiffSearchEngine`
+/// only serves `differential.diff.search`).
 fn harbormaster_engines_without_pages<S: WebState>() -> Router<Arc<S>> {
     ["artifact", "log", "step", "target"]
         .into_iter()
-        .fold(Router::new(), |router, engine| {
-            router.route(
-                &format!("/harbormaster/{engine}/query/{{key}}/"),
-                routing::any(harbormaster::engine_without_pages),
-            )
+        .map(|engine| format!("/harbormaster/{engine}/query/{{key}}/"))
+        .chain(std::iter::once(
+            "/differential/diff/query/{key}/".to_owned(),
+        ))
+        .fold(Router::new(), |router, path| {
+            router.route(&path, routing::any(harbormaster::engine_without_pages))
         })
 }
 

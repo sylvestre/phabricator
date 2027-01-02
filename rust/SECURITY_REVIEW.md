@@ -2622,3 +2622,17 @@ Fichiers : `rust/crates/phab-web/src/dashboards/{phui_pages,edit}.rs`, `rust/cra
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ. Restent à PHP par choix : les politiques nommant un projet invisible de l'acteur, un jalon ou un projet qui exclurait l'acteur, « Public » comme politique d'édition (par choix), les changements de politique de vue d'objets avec des fichiers à brouiller, l'exception de politique de modification d'un portail (`/portal/edit/<id>/` pour qui ne peut pas le modifier), les boîtes « No Create Permission » des utilisateurs.
 
 Pas de question ouverte.
+
+## Ajouts du 2 janvier 2027, recherche, drapeaux et abonnements, septième passe (`wip/search-tail-7`)
+
+Fichiers : `rust/crates/phab-web/src/router.rs` et `harbormaster/mod.rs` (pages de requête des diffs), `rust/crates/phab-web/src/feed.rs` et `feed_search.rs` (recherche avancée et « Saved Queries » des journaux de transactions), `search_page.rs` (moteur listé pour les visiteurs), `rust/crates/phab-web/src/datasource.rs` (source `PhabricatorTransactionsObjectTypeDatasource`), `rust/crates/phab-web/src/hovercard.rs` (cartes des identités de dépôt), `rust/crates/phab-web/src/system/policy.rs` (projets inexistants dans les règles de politique), `rust/nginx/rust-web.conf`.
+
+- **Pages de requête des diffs** : aucune donnée lue ; PHP n'a pas de route, Rust rend la page 404 de PHP aux utilisateurs et la page de connexion aux visiteurs, comme PHP ; les autres méthodes et les chemins plus profonds restent à PHP.
+- **Journaux de transactions** : seuls le formulaire vide et la page « Saved Queries » sont servis, sans aucune transaction lue ; la recherche avancée enregistre la requête vide sous la clé de PHP (écriture d'un `GET`, comme PHP, y compris pour un visiteur d'une installation publique, comme PHP). Les listes, qui montrent des transactions de toutes les applications avec leurs politiques, restent à PHP.
+- **Source de types d'objets** : une liste fixe tirée de la carte de classes de PHP, sans donnée de la base ; l'application Transactions est vérifiée pour le lecteur avant de répondre, comme `getDatasourceApplicationClass()`.
+- **Cartes des identités de dépôt** : PHP les montre à quiconque peut utiliser Diffusion (`getMostOpenPolicy()`) ; Rust vérifie l'application Diffusion avant de lire, lie les PHID en paramètres et échappe le nom (HTML). Une identité absente, un nom dans un autre encodage ou non UTF-8 repartent chez PHP. Aucune information sur l'utilisateur associé n'est ajoutée à la carte.
+- **Projets inexistants dans une politique personnalisée** : seul un projet que la base ne contient pas (vérifié par requête) devient « Unknown Object (Project) », sans nom ni lien ; un projet caché reste « Restricted Project » et tout autre objet sans poignée repart chez PHP. Pas de fuite : le texte est fixe et ne dépend que du type du PHID, déjà présent dans la politique que le lecteur voit.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; Mercurial ; `/config/` hors champ.
+
+Pas de question ouverte.

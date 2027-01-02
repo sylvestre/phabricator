@@ -3960,6 +3960,40 @@ async fn the_revision_page_shows_the_code_and_navigation_php_cached() {
     test_db.drop_databases().await;
 }
 
+/// `wip/search-tail-7`: a custom policy's rules name a project which
+/// doesn't exist: PHP's empty handle, "Unknown Object (Project)" in a
+/// `span` without the lock of hidden projects, in the policy explanation.
+#[tokio::test]
+async fn custom_policy_rules_name_projects_which_dont_exist() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_policy`.policy (phid, rules, defaultAction, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-PLCY-alicesees', '[{{\"action\":\"allow\",\"rule\":\
+               \"PhabricatorUsersPolicyRule\",\"value\":[\"{ALICE_PHID}\"]}},\
+               {{\"action\":\"allow\",\"rule\":\"PhabricatorProjectsAllPolicyRule\",\
+               \"value\":[\"PHID-PROJ-nosuchproject\"]}}]', 'deny', 1, 1); \
+             UPDATE `{{ns}}_differential`.differential_revision \
+               SET viewPolicy = 'PHID-PLCY-alicesees'"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/policy/explain/PHID-DREV-two/view/",
+        &[
+            r"<p><strong>Can View:</strong> Custom Policy</p>",
+            r#"aria-hidden="true">Allow members of all projects</span><span class=""><span class="phui-handle" data-sigil="hovercard" data-meta="0_3">Unknown Object (Project)</span></span></div>"#,
+            "&quot;hovercardSpec&quot;:{&quot;objectPHID&quot;:&quot;PHID-PROJ-nosuchproject&quot;}",
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn the_revision_page_renders_custom_policies_and_repositories() {
     let Some(test_db) = setup().await else {
@@ -14324,6 +14358,83 @@ async fn application_panels_and_policy_edits(test_db: &TestDatabase) {
     .await;
 }
 
+/// `wip/search-tail-7`: the transaction logs' advanced search (the empty
+/// query, saved once under PHP's parameters) and "Saved Queries" page,
+/// with Feed's crumb; their lists and posts are PHP's. The query pages of
+/// diffs, which PHP has no route for: PHP's 404 page.
+#[tokio::test]
+async fn transaction_log_searches_and_diff_queries() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for _ in 0..2 {
+        assert_page_contains(
+            &test_db,
+            "/feed/transactions/query/advanced/",
+            &[
+                "Query: Advanced Search</title>",
+                r#"<a href="/feed/" class="phui-crumb-view phui-crumb-has-icon">"#,
+                r#"<form class="" action="/feed/transactions/query/advanced/" method="POST">"#,
+                r#"<input name="authorPHIDs" class="jx-tokenizer-input""#,
+                r#"<input name="objectTypes" class="jx-tokenizer-input""#,
+                "&quot;placeholder&quot;:&quot;Type an object type name...&quot;",
+                r#"<option value="newest">Creation (Newest First)</option>"#,
+                r#"<a href="/feed/transactions/query/all/" class="phui-list-item-href" data-sigil=""><span class="phui-list-item-name">All Transactions</span></a>"#,
+            ],
+        )
+        .await;
+    }
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorFeedTransactionSearchEngine'",
+        )
+        .await,
+        vec![
+            r#"{"authorPHIDs":[],"objectTypes":[],"createdStart":null,"createdEnd":null,"ids":[],"phids":[],"order":null}"#
+                .to_owned()
+        ]
+    );
+    assert_page_contains(
+        &test_db,
+        "/feed/transactions/query/edit/",
+        &[
+            "Saved Queries</title>",
+            r#"href="/feed/transactions/query/all/""#,
+        ],
+    )
+    .await;
+    for (path, reason) in [
+        (
+            "/feed/transactions/query/all/",
+            "the transaction logs' lists",
+        ),
+        (
+            "/feed/transactions/query/GMOUocgvV_lw/",
+            "the transaction logs' lists",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    for path in [
+        "/differential/diff/query/all/",
+        "/differential/diff/query/advanced/",
+        "/differential/diff/query/edit/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>404 Not Found</title>"),
+            "{path}: {page}"
+        );
+    }
+    test_db.drop_databases().await;
+}
+
 /// `wip/search-tail-6`: the call log's advanced search (the empty query,
 /// saved once, and a builtin's form) and its "Saved Queries" page, with
 /// Conduit's application menu.
@@ -17898,6 +18009,26 @@ async fn advanced_searches_of_applications_the_viewer_cant_use_save_nothing() {
     let page = ok_text(get(&test_db, "/flag/query/advanced/", Some(ALICE)).await).await;
     assert!(page.contains("Query: Advanced Search</title>"), "{page}");
     assert_eq!(text_rows(&test_db, count).await, ["1"]);
+    // `wip/search-tail-7`: Feed can't be uninstalled, so its view policy
+    // isn't editable (`isCapabilityEditable()`): PHP ignores a configured
+    // one and everyone uses it. The transaction logs' pages render as for
+    // any user, and the advanced search saves its query.
+    let feed_hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorFeedApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    for (path, title) in [
+        (
+            "/feed/transactions/query/advanced/",
+            "Query: Advanced Search</title>",
+        ),
+        ("/feed/transactions/query/edit/", "Saved Queries</title>"),
+    ] {
+        let response = get_configured(&test_db, path, Some(ALICE), &feed_hidden).await;
+        let page = ok_text(response).await;
+        assert!(page.contains(title), "{path}: {page}");
+    }
+    assert_eq!(text_rows(&test_db, count).await, ["2"]);
     test_db.drop_databases().await;
 }
 

@@ -545,6 +545,34 @@ pub(crate) async fn query<S: WebState>(
     .into_response())
 }
 
+/// `GET /feed/transactions/query/{key}/`: the transaction logs' advanced
+/// search and "Saved Queries" page ([`crate::feed_search::transactions`]).
+pub(crate) async fn transactions<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    (style, method): (Style, axum::http::Method),
+    headers: HeaderMap,
+    Path(key): Path<String>,
+    RawQuery(query): RawQuery,
+    uri: Uri,
+) -> Result<Response, PageError> {
+    if style != Style::Phabricator {
+        return Err(PageError::Fallback("the modern style's transaction logs"));
+    }
+    if method != axum::http::Method::GET {
+        return Err(PageError::Fallback("posts to the transaction logs"));
+    }
+    crate::error_pages::shown_to_visitors(
+        crate::feed_search::transactions(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            (uri.path(), &key, query.as_deref()),
+        )
+        .await,
+    )
+}
+
 #[derive(Template)]
 #[template(path = "feed_story.html")]
 pub(crate) struct FeedStory {
