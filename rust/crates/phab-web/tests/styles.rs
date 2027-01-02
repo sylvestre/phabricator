@@ -12237,6 +12237,7 @@ async fn dashboard_lists_render_in_the_phabricator_style() {
 /// project the viewer can't see as "Restricted Project"), the timeline's
 /// tag changes, and the advanced search of builtin queries.
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn dashboards_with_tags_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -12310,10 +12311,30 @@ async fn dashboards_with_tags_render_in_the_phabricator_style() {
         assert!(page.contains(expected), "{expected}: {page}");
     }
     assert!(!page.contains("Hidden"), "{page}");
-    // A change adding and removing tags at once is PHP's.
+    // A change adding and removing tags at once (`wip/dashboards-tail-4`):
+    // PHP's edit string, the added projects then the removed ones.
     test_db
         .execute(
             "UPDATE `{ns}_dashboard`.dashboard_transaction SET oldValue = '[\"PHID-PROJ-docs\"]' \
+             WHERE phid = 'PHID-XACT-DSHB-1'",
+        )
+        .await;
+    let page = ok_text(get(&test_db, "/dashboard/view/1/", Some(ALICE)).await).await;
+    let edited = page
+        .find(" edited projects, added ")
+        .expect("the edit string");
+    let rest = &page[edited..];
+    let (front, removed, docs) = (
+        rest.find("/tag/frontend/").expect("the added project"),
+        rest.find("; removed ").expect("the removed projects"),
+        rest.find("/tag/docs/").expect("the removed project"),
+    );
+    assert!(front < removed && removed < docs, "{rest}");
+    assert!(!page.contains(" added a project: "), "{page}");
+    // A change which neither adds nor removes is PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard_transaction SET oldValue = newValue \
              WHERE phid = 'PHID-XACT-DSHB-1'",
         )
         .await;
@@ -12341,6 +12362,150 @@ async fn dashboards_with_tags_render_in_the_phabricator_style() {
         let page = text(get(&test_db, path, Some(ALICE)).await).await;
         assert!(page.contains(expected), "{path}: {page}");
     }
+    test_db.drop_databases().await;
+}
+
+/// `wip/dashboards-tail-4`: dashboards and panels shared with a project
+/// the viewer is a member of (the header names the project with its icon,
+/// the timeline links it with "(Project)"), administrators' dashboards, and
+/// a project policy the viewer can't see, which goes to PHP.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn dashboards_shared_with_a_project_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (1, 'Frontend', 'PHID-PROJ-front', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'a', 0, 'k001', '{{}}', 'default', 'frontend'); \
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-front', 60, '{ALICE_PHID}', 1, 0); \
+             UPDATE `{{ns}}_dashboard`.dashboard SET viewPolicy = 'PHID-PROJ-front' WHERE id = 1; \
+             UPDATE `{{ns}}_dashboard`.dashboard_panel SET viewPolicy = 'PHID-PROJ-front' \
+               WHERE id = 1; \
+             INSERT INTO `{{ns}}_dashboard`.dashboard_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-DSHB-1', '{ALICE_PHID}', 'PHID-DSHB-team', 'users', 'users', NULL, 0, \
+               'core:view-policy', '\"users\"', '\"PHID-PROJ-front\"', '{{\"source\":\"web\"}}', \
+               '{{}}', 10, 10)"
+        ))
+        .await;
+    let page = ok_text(get(&test_db, "/dashboard/view/1/", Some(ALICE)).await).await;
+    for expected in [
+        "fa-briefcase bluegrey",
+        r#"<a class="policy-link" href="/policy/explain/PHID-DSHB-team/view/" data-sigil="workflow">Frontend</a>"#,
+        r#" changed the visibility from &quot;All Users&quot; to &quot;<a href="/tag/frontend/">Frontend</a> (Project)&quot;."#,
+    ] {
+        assert!(
+            page.contains(expected) || page.contains(&expected.replace("&quot;", "\"")),
+            "{expected}: {page}"
+        );
+    }
+    let page = ok_text(get(&test_db, "/W1", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"data-sigil="workflow">Frontend</a>"#),
+        "{page}"
+    );
+
+    // The first edit form post of a dashboard without a stored layout
+    // mode writes one from `null`: PHP renders the empty value.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_dashboard`.dashboard_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-DSHB-3', '{ALICE_PHID}', 'PHID-DSHB-team', 'users', 'users', NULL, 0, \
+               'dashboard:layoutmode', 'null', '\"layout-mode-full\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 11, 11)"
+        ))
+        .await;
+    let page = ok_text(get(&test_db, "/dashboard/view/1/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            " changed the layout mode for this dashboard from \
+             <span class=\"phui-timeline-value\"></span> to \
+             <span class=\"phui-timeline-value\">layout-mode-full</span>."
+        ),
+        "{page}"
+    );
+
+    // Administrators' dashboards: others get the policy exception, whose
+    // crumbs have the profile controller's border (the panels' don't);
+    // administrators see "Administrators" with its eye.
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard SET viewPolicy = 'admin' WHERE id = 2; \
+             UPDATE `{ns}_dashboard`.dashboard_panel SET viewPolicy = 'admin' WHERE id = 2",
+        )
+        .await;
+    let page = text(get(&test_db, "/dashboard/view/2/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"<div class="phui-crumbs-view phui-crumbs-border"><a href="/dashboard/""#),
+        "{page}"
+    );
+    assert!(
+        page.contains("You Shall Not Pass: Restricted Dashboard"),
+        "{page}"
+    );
+    let page = text(get(&test_db, "/W2", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"<div class="phui-crumbs-view"><a href="/dashboard/""#),
+        "{page}"
+    );
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    let page = ok_text(get(&test_db, "/dashboard/view/2/", Some(ALICE)).await).await;
+    assert!(page.contains("fa-eye bluegrey"), "{page}");
+    assert!(
+        page.contains(r#"data-sigil="workflow">Administrators</a>"#),
+        "{page}"
+    );
+
+    // A project the viewer can't see, named by an older policy
+    // transaction (members see their projects whatever their policy):
+    // PHP's restricted handle, "Restricted Project (Project)", no link.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (2, 'Hidden', 'PHID-PROJ-hidden', 'x', 1, 1, '0', 'no-one', 'users', 'users', \
+               'project', 'red', 'k', 0, 0, 0, 'b', 0, 'k002', '{{}}', 'default', 'hidden'); \
+             INSERT INTO `{{ns}}_dashboard`.dashboard_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-DSHB-2', '{ALICE_PHID}', 'PHID-DSHB-old', 'users', 'users', NULL, 0, \
+               'core:view-policy', '\"PHID-PROJ-hidden\"', '\"admin\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 10, 10)"
+        ))
+        .await;
+    let page = ok_text(get(&test_db, "/dashboard/view/2/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            " changed the visibility from &quot;Restricted Project (Project)&quot; to \
+             &quot;Administrators&quot;."
+        ) || page.contains(
+            " changed the visibility from \"Restricted Project (Project)\" to \
+             \"Administrators\"."
+        ),
+        "{page}"
+    );
+    // A project which doesn't exist stays PHP's.
+    test_db
+        .execute("DELETE FROM `{ns}_project`.project WHERE id = 2")
+        .await;
+    let response = get(&test_db, "/dashboard/view/2/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "policies of other objects");
     test_db.drop_databases().await;
 }
 

@@ -662,6 +662,8 @@ pub(crate) struct ProjectPolicy {
     pub(crate) name: String,
     /// `isProjectPolicy()`: the curtain adds "(Project)" to its link.
     pub(crate) is_project: bool,
+    /// `getHref()`: the project's handle URI; `None` for global policies.
+    pub(crate) href: Option<String>,
 }
 
 /// The policy `policy` of a project's page: the global policies ("All
@@ -678,6 +680,7 @@ pub(crate) async fn project_policy<S: WebState>(
         icon: icon.to_owned(),
         name: name.to_owned(),
         is_project: false,
+        href: None,
     };
     match policy {
         "users" => return Ok(Some(global("fa-users", "All Users"))),
@@ -723,6 +726,7 @@ pub(crate) async fn project_policy<S: WebState>(
         icon,
         name: project.name.clone(),
         is_project: true,
+        href: Some(project.uri()),
     }))
 }
 

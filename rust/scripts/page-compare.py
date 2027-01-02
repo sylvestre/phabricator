@@ -2771,6 +2771,45 @@ DASHBOARDS_TAIL_3_VISITOR_PAGES = [
     "/dashboard/edit/nocreate/", "/portal/edit/nocreate/",
 ]
 
+# `wip/dashboards-tail-4`, after `seed-dashboards-tail-4.php`, as alice and
+# admin (`dashboards-tail-4`) and as a logged-out visitor of a public
+# install (`dashboards-tail-4-anonymous`): tag changes which add and
+# remove projects in the timelines of a dashboard and a portal, the
+# header and timeline of a dashboard and a panel shared with a team (a
+# project policy; the policy exception for those outside it), a dashboard
+# shared then opened again, one visible to administrators, and their
+# edit forms (the project policies selected). The IDs are read from the
+# copy's database by name, so the lists don't depend on what ran before.
+def dashboards_tail_4_pages(anonymous=False):
+    def ids(sql):
+        out = subprocess.run(
+            ["docker", "exec", "-i", os.environ["PHAB_COMPARE_DB"], "mysql", "-uroot",
+             "-ppassword", "-N"],
+            input=sql, capture_output=True, text=True, check=True).stdout
+        return dict(line.split("\t") for line in out.strip().splitlines() if line)
+    dashboards = ids("SELECT name, id FROM phabricator_dashboard.dashboard "
+                     "WHERE name LIKE 'Tail4: %'")
+    panels = ids("SELECT name, id FROM phabricator_dashboard.dashboard_panel "
+                 "WHERE name LIKE 'Tail4: %'")
+    portals = ids("SELECT name, id FROM phabricator_dashboard.dashboard_portal "
+                  "WHERE name LIKE 'Tail4: %'")
+    if "Tail4: Frontend Team" not in dashboards:
+        raise SystemExit("dashboards-tail-4: run seed-dashboards-tail-4.php first")
+    pages = []
+    for name in ("Tail4: Swapped Tags", "Tail4: Frontend Team", "Tail4: Opened Again",
+                 "Tail4: Administrators"):
+        pages.append(f"/dashboard/view/{dashboards[name]}/")
+        if not anonymous:
+            pages.append(f"/dashboard/edit/{dashboards[name]}/")
+    panel = panels["Tail4: Build Team Notes"]
+    pages += [f"/W{panel}", f"/dashboard/panel/render/{panel}/"]
+    portal = portals["Tail4: Frontend Portal"]
+    pages += [f"/portal/view/{portal}/", f"/portal/view/{portal}/view/manage/"]
+    if not anonymous:
+        pages += [f"/dashboard/panel/edit/{panel}/", f"/portal/edit/{portal}/"]
+    return pages
+
+
 # The dump's home menu items left to PHP before `wip/dashboards-tail-2`
 # (as admin): the builtin home page item and the forms of the Diviner and
 # Pholio items.
@@ -3371,6 +3410,10 @@ VIEWER_PAGES = {
     "dashboards-tail-3": DASHBOARDS_TAIL_3_PAGES,
     # The pages of `wip/dashboards-tail-3` for a logged-out visitor.
     "dashboards-tail-3-anonymous": DASHBOARDS_TAIL_3_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/dashboards-tail-4`, as alice or admin,
+    # and for a logged-out visitor.
+    "dashboards-tail-4": dashboards_tail_4_pages,
+    "dashboards-tail-4-anonymous": lambda: dashboards_tail_4_pages(anonymous=True),
     # Not a viewer: the pages of `wip/search-tail-3`, as alice and admin.
     "search-tail-3": SEARCH_TAIL_3_PAGES,
     "herald-tail-3": HERALD_TAIL_3_PAGES,
@@ -3745,6 +3788,7 @@ def listed_pages(args):
                                                       ["logged-out-7-anonymous"],
                                                       ["logged-out-8-anonymous"],
                                                       ["dashboards-tail-2-anonymous"],
+                                                      ["dashboards-tail-4-anonymous"],
                                                       ["search-tail-3-anonymous"],
                                                       ["search-tail-4-anonymous"],
                                                       ["search-tail-5-anonymous"],

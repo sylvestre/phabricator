@@ -61,6 +61,7 @@ pub(crate) fn controller() -> crate::error_pages::Controller {
         }],
         required: &[],
         crumb_actions: Vec::new(),
+        crumbs_border: false,
     }
 }
 

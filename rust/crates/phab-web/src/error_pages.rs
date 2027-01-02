@@ -222,6 +222,8 @@ pub struct Rejection {
     /// name in the title), and `buildApplicationCrumbs()`.
     pub(crate) application: &'static Application,
     pub(crate) crumbs: Vec<Crumb>,
+    /// Whether those crumbs have a border (`setBorder(true)`).
+    pub(crate) crumbs_border: bool,
     /// The resources the controller required before raising it.
     pub(crate) required: &'static [&'static str],
     /// `getMessage()`: the text `PhabricatorAjaxRequestExceptionHandler`
@@ -267,6 +269,8 @@ pub struct Controller {
     /// The actions of its crumbs (`addAction()`), which its pages show:
     /// only drawn with an invalid CSRF token's exception.
     pub(crate) crumb_actions: Vec<crate::phui::views::CrumbAction>,
+    /// Whether its crumbs have a border (`setBorder(true)`).
+    pub(crate) crumbs_border: bool,
 }
 
 impl Controller {
@@ -282,7 +286,14 @@ impl Controller {
             }],
             required: &[],
             crumb_actions: Vec::new(),
+            crumbs_border: false,
         }
+    }
+
+    /// The controller, whose crumbs have a border (`setBorder(true)`).
+    pub(crate) fn with_border(mut self) -> Self {
+        self.crumbs_border = true;
+        self
     }
 
     /// The controller, whose crumbs have the action `action`.
@@ -429,6 +440,7 @@ async fn view_rejection_of<S: WebState>(
         rules: None,
         application: controller.application,
         crumbs: controller.crumbs,
+        crumbs_border: controller.crumbs_border,
         required: controller.required,
         message: Some(message),
     })
@@ -475,6 +487,7 @@ pub(crate) async fn view_rejection_in_space<S: WebState>(
             rules: None,
             application: controller.application,
             crumbs: controller.crumbs,
+            crumbs_border: controller.crumbs_border,
             required: controller.required,
             message: None,
         })),
@@ -540,6 +553,7 @@ pub(crate) async fn capability_rejection<S: WebState>(
             rules,
             application: controller.application,
             crumbs: controller.crumbs,
+            crumbs_border: controller.crumbs_border,
             required: controller.required,
             message: Some(message),
         })
@@ -582,6 +596,7 @@ pub(crate) async fn application_rejection<S: WebState>(
             rules,
             application: controller.application,
             crumbs: controller.crumbs,
+            crumbs_border: controller.crumbs_border,
             required: controller.required,
             message: Some(message),
         })
@@ -1288,6 +1303,7 @@ async fn exception_page<S: WebState>(
             controller.application,
             controller.crumbs.clone(),
             &controller.crumb_actions,
+            controller.crumbs_border,
         ),
         None,
     )
@@ -1384,15 +1400,26 @@ async fn rejected<S: WebState>(
     let viewer = WebUser::from_headers(state, headers).await?;
     let mut resources = Resources::new(block);
     let dialog = rejection_dialog(state, &mut resources, rejection, "OK")?;
-    crate::revision_edit_page::application_dialog_page_in(
+    let html = crate::revision_edit_page::application_dialog_html_with(
         state,
         &viewer,
         headers,
         (resources, &dialog),
-        (rejection.application, rejection.crumbs.clone()),
+        (
+            rejection.application,
+            rejection.crumbs.clone(),
+            &[],
+            rejection.crumbs_border,
+        ),
         None,
     )
-    .await
+    .await?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// The policy exception's dialog to a workflow request: the dialog,

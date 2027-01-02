@@ -10727,3 +10727,68 @@ Branch `wip/cold-markup-1`, from `fabrique-20270101.2` (2149a6ac51); rust/FALLBA
 - **parity-all** (fresh fab68 and fab69, `PARITY_COPY_ROOT=/home/sylvestre/parity-copies`, output in `/home/sylvestre/parity-runs/cold-markup-1/parity`, about 113 min): writes 1873 / 60 / 0 (1933 scenarios), web-writes 3286 / 159 / 0 (3445), verdicts == scenarios. Both match `fabrique-20270101.2` exactly; the branch adds no corpus.
 - **After the review's page-compare fixes** (fresh fab68): cold-markup-1 as alice 38 / 1 / 0, the first list run on the copy (its first page, `/D9115`, was the copy's first request to Rust and came back from PHP with no `X-Phab-Fallback`, as on fab65's first request: a fresh-copy effect, not a cache one), then 39 / 0 / 0 on a rerun; as admin 39 / 0 / 0; alice 870 / 0 / 0, and 870 / 0 / 0 again after emptying the caches. The markup cache held the same 201 rows before and after the cold list, and the saved table was dropped.
 - Seed order: no new seed script; the `cold-markup-1` lists empty the markup cache themselves and can run anywhere in the tag script's order.
+
+
+## 2027-01-01 (Dashboards, panels, portals and menus, fourth pass)
+
+Branch `wip/dashboards-tail-4`, from `rust-port` 2149a6ac51 (`fabrique-20270101.2`);
+rust/FALLBACK_AUDIT.md has the tables ("Dashboards, panels, portals and menus, fourth pass").
+
+- **Census widened**: `fallback-sweep.py --dashboards` now also posts each user's edit forms
+  (the dashboards and panels they wrote, the portals all users edit) with the tags replaced by
+  another project and the view and edit policies given to the user's first team, each undone
+  after, then asks the written pages again ("after the edit form posts"); `--no-writes` skips
+  it. The new `seed-dashboards-tail-4.php` makes what teams do with dashboards: tags swapped,
+  policies set to a project and set back, an administrators-only dashboard, a team's text panel
+  and portal. On the dump alone nothing falls back before or after (0 of 3,561 private, 0 of
+  1,269 public): the dump's users wrote no dashboard.
+- **Ported**: tag changes adding and removing projects at once ("edited projects, added ...;
+  removed ..."); pages with a project view policy (the header's project name and icon) or with
+  administrators' (`fa-eye`, "Administrators"); policy transactions naming projects (the
+  project's link and "(Project)", "Restricted Project (Project)" without a link for one the
+  viewer can't see) and "Public (No Login Required)"; layout modes changed from none (the first
+  edit form post of a dashboard which stored none); the dashboard view's policy exception with
+  the profile controller's bordered crumbs; the edit and create forms of dashboards, panels and
+  portals setting view and edit policies to a project the actor keeps the capability with
+  (`requireCapabilityWithForcedPolicy()`) and "public" as a view policy of public installs.
+- **Census** (fresh fab72 private and fab73 public, the tag's release binary then the branch's on
+  the same copies, after `seed-wide-dashboards.php`, `seed-dashboards-tail-2.php`,
+  `seed-dashboards-tail-3.php` and `seed-dashboards-tail-4.php`): users 106 → 3 of 6,260
+  requests (51 → 1 URL; left: `/portal/edit/2/` for viewers who can't edit that portal, PHP's
+  policy exception), visitors and alice on the public copy 73 → 0 of 3,107 (51 → 0 URLs; a
+  first after-run had 57 fewer link requests, PHP's pages read for links timing out while the
+  two censuses ran at once, and the rerun alone had 3,107 as before).
+- **Kept with PHP**: projects the actor can't see, milestones and policies which would exclude
+  the actor (PHP's errors), "public" as an edit policy (by choice: PHP forces it to all users), view policy changes of objects with
+  attached files PHP would scramble (`scrambleFileSecrets`), nonexistent projects in policy
+  transactions, tags posted both as a list and as the tokenizer's text input (PHP keeps the
+  last one; Rust read the list, so this is now PHP's), the edit form's policy exception for
+  viewers who can't edit a portal.
+- **Shared code, minimal**: `project_profile::ProjectPolicy` gained the project's URI;
+  `error_pages::Controller` and `Rejection` carry `crumbs_border` (false everywhere but the
+  dashboard view), passed to `revision_edit_page::application_dialog_html_with()`.
+- **Seed order**: `seed-dashboards-tail-4.php` runs inside the PHP container
+  (`docker exec -i <php container> php -- < rust/scripts/seed-dashboards-tail-4.php`), after
+  the other dashboard seeds if they run (it needs none of them), after `seed-herald-tail.py`
+  and the realdata list (like `seed-dashboards-tail-3.php`); it stops if its dashboards exist.
+- **Census script fixes**: the edit form posts leave out the tokenizer's disabled text input
+  (posted after the tags, PHP read it as no tags and the policy posts removed the tags), and
+  the tag undo posts the replaced tags as `projectPHIDs.initial[]` (else it changed nothing).
+- New: page-compare lists `dashboards-tail-4` and `dashboards-tail-4-anonymous`; tests in
+  `styles.rs` (`dashboards_shared_with_a_project_render_in_the_phabricator_style`, the mixed
+  tag change in `dashboards_with_tags_render_in_the_phabricator_style`) and `dashboard_edit.rs`
+  (`project_policies_are_set_from_the_web`), each failing on the tag's code; no new parity
+  corpus (the writes are the existing policy transactions, compared by the tests and by
+  PHP's replay in the census).
+- **Checks** (release build of 8fcaefd47f, fresh copies; the page lists before the census on a release build without the last fix): page-compare alice
+  839 / 0 / 31 (the 31 the tag's first runs have: data-meta numbering on revision pages PHP
+  renders without a markup cache), admin 934 / 4 / 0, common 65 / 14 / 0, realdata 522 / 31 / 0
+  (after `seed-herald-tail.py`), anonymous 61 / 0 / 0, realdata-anonymous 760 / 12 / 31 (the
+  same data-meta numbering, one page more than the tag's first run); after the census on the
+  seeded copies dashboards-tail-4 14 / 0 / 0 as alice and 13 / 1 / 0 as admin (`/portal/edit/2/`,
+  the policy exception above), dashboards 202 / 6 / 0, dashboards-tail-3 29 / 6 / 0 as alice
+  and 32 / 3 / 0 as admin, dashboards-tail-4-anonymous 8 / 0 / 0, dashboards-tail-2-anonymous
+  195 / 0 / 0. Workspace tests with MySQL (13320) 2420 passed / 0 failed; the dashboard tests
+  again after the last fix; nginx routing 581 ok / 0 other; `test_page_compare.py` OK;
+  `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
+- **Write parity** (release build of 4bd46bf35e, fresh fab72 and fab73, after the review fix): full `parity-all.sh`: writes 1873 / 60 / 0 (1933), web-writes 3286 / 159 / 0 (3445), as at the tag, verdicts == scenarios. The review (coordinator, read-only) found one low issue: "public" checked as the view policy also let the editor set it as the edit policy (one flat list); fixed in 4bd46bf35e with per-capability checks and a test; the dashboard lists and the after-census were run again on fresh copies with the same results.

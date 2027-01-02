@@ -286,6 +286,37 @@ pub struct Policies {
     pub view: String,
     /// `policy.edit`.
     pub edit: String,
+    /// Whether the caller checked the view policy, a project the actor
+    /// keeps seeing the object with (`validatePolicyTransaction()`) or
+    /// "public" on a public install, so the editor sets it too.
+    pub view_kept: bool,
+    /// Whether the caller checked the edit policy, a project the actor
+    /// keeps editing the object with.
+    pub edit_kept: bool,
+}
+
+impl Policies {
+    /// The policies `view` and `edit`, none of them checked.
+    #[must_use]
+    pub fn new(view: String, edit: String) -> Self {
+        Self {
+            view,
+            edit,
+            view_kept: false,
+            edit_kept: false,
+        }
+    }
+
+    /// Whether Rust sets the view policy: [`is_settable_policy()`], or
+    /// one the caller checked.
+    fn sets_view(&self, actor: &phab_policy::Viewer) -> bool {
+        self.view_kept || is_settable_policy(&self.view, actor)
+    }
+
+    /// Whether Rust sets the edit policy, as [`Self::sets_view()`].
+    fn sets_edit(&self, actor: &phab_policy::Viewer) -> bool {
+        self.edit_kept || is_settable_policy(&self.edit, actor)
+    }
 }
 
 /// Whether Rust sets `policy` from a form: all users, the actor alone,
@@ -309,13 +340,52 @@ fn check_policies(
     policies: &Policies,
 ) -> Result<(), MethodError> {
     let changed = [
-        (object.view_policy.as_str(), policies.view.as_str()),
-        (object.edit_policy.as_str(), policies.edit.as_str()),
+        (
+            object.view_policy.as_str(),
+            policies.view.as_str(),
+            policies.sets_view(&request.viewer),
+        ),
+        (
+            object.edit_policy.as_str(),
+            policies.edit.as_str(),
+            policies.sets_edit(&request.viewer),
+        ),
     ];
-    for (old, new) in changed {
-        if old != new && !is_settable_policy(new, &request.viewer) {
+    for (old, new, sets) in changed {
+        if old != new && !sets {
             return Err(unsupported("policies Rust doesn't set"));
         }
+    }
+    Ok(())
+}
+
+/// `scrambleFileSecrets()` of a new view policy: the secrets of the
+/// object's attached files whose own policy is neither public nor "All
+/// Users" change, which Rust doesn't do; such edits are left to PHP.
+async fn check_scrambled_files(
+    request: &ApiRequest<'_>,
+    object: &Edited,
+    policies: &Policies,
+) -> Result<(), MethodError> {
+    if object.view_policy == policies.view {
+        return Ok(());
+    }
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT 1 FROM {} attachment JOIN {} file ON file.phid = attachment.filePHID \
+         WHERE attachment.objectPHID = ? AND file.viewPolicy NOT IN ('public', 'users') LIMIT 1",
+        database.table("file", "file_attachment"),
+        database.table("file", "file")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(object.phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    if found.is_some() {
+        return Err(unsupported(
+            "view policies of objects with files to scramble",
+        ));
     }
     Ok(())
 }
@@ -954,6 +1024,7 @@ pub async fn apply(
         | Change::Panel { policies, .. }
         | Change::Portal { policies, .. } => {
             check_policies(request, &object, policies)?;
+            check_scrambled_files(request, &object, policies).await?;
         }
         _ => {}
     }
@@ -1118,10 +1189,8 @@ pub async fn create(
     if !errors.is_empty() {
         return Err(edit::validation_error(&errors));
     }
-    for policy in [&policies.view, &policies.edit] {
-        if !is_settable_policy(policy, &request.viewer) {
-            return Err(unsupported("policies Rust doesn't set"));
-        }
+    if !policies.sets_view(&request.viewer) || !policies.sets_edit(&request.viewer) {
+        return Err(unsupported("policies Rust doesn't set"));
     }
     let policy_transactions = |phid_type| {
         [

@@ -3559,3 +3559,32 @@ What stays PHP's, and why:
 
 - Other one-offs with block views and no cache row (`render_phui_views()` and `render_phui_instructions()` callers, dashboards' text panels): several of them number their marks later in the page, or into a `Resources` they throw away, where PHP's new IDs can't be reproduced without checking each caller. The Conduit token handshake stays PHP's by rule.
 - MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope; Mercurial.
+
+## Dashboards, panels, portals and menus, fourth pass (`wip/dashboards-tail-4`)
+
+From `rust-port` 2149a6ac51 (`fabrique-20270101.2`), on fresh copies of the dump (`cebu-20261216.sql`), release builds (the tag's binary, then the branch's at 8fcaefd47f, on the same copies), the same steps before and after: a private copy (fab72), `--dashboards --viewers alice,admin,emilio,valentin` on the dump, then `seed-wide-dashboards.php`, `seed-dashboards-tail-2.php`, `seed-dashboards-tail-3.php` and the new `seed-dashboards-tail-4.php` and `--dashboards` again; a public copy (fab73) after `seed-public-install.sh` and a restart of its PHP, the same steps with `--viewers anonymous,nobody,alice`. The census now also posts each user's edit forms (tags replaced, policies given to the user's first team, each undone) and asks the written pages again.
+
+| Census | Before (tag) | After (branch) |
+|---|---|---|
+| private, dump | 0 of 3,561 (954 URLs) | 0 of 3,561 |
+| private, seeded | 106 of 6,260 (51 URLs) | 3 of 6,260 (1 URL) |
+| public, dump | 0 of 1,269 (871 URLs) | 0 of 1,269 |
+| public, seeded | 73 of 3,107 (51 URLs) | 0 of 3,107 |
+
+Reasons before (private / public, requests):
+
+| Reason | Private | Public | After |
+|---|---|---|---|
+| policies Rust doesn't set (edit forms setting a team's policy, public view policies) | 32 | 35 | 0 |
+| policies of other objects (policy transactions naming projects) | 36 | 23 | 0 |
+| a dashboard transaction not ported (mixed tag changes, layout modes from none) | 32 | 14 | 0 |
+| policies other than global, custom and user ones (project and administrators' view policies) | 3 | 1 | 0 |
+| objects the viewer can't edit (`/portal/edit/2/` for non-members) | 3 | 0 | 3 (kept) |
+
+The first after-run on the public copy asked 57 fewer link requests (PHP's pages read for links timing out while both censuses ran); the rerun alone asked the same 3,107 requests, none falling back.
+
+Kept with PHP: the edit form's policy exception (`/portal/edit/<id>/` for a viewer who can't edit), projects the actor can't see, milestones and policies which would exclude the actor, "public" as an edit policy, view policy changes of objects with files PHP would scramble, nonexistent projects in policy transactions, tags posted both as a list and as text.
+
+Evidence: page-compare's `dashboards-tail-4` (alice 14 / 0 / 0, admin 13 / 1 / 0) and `dashboards-tail-4-anonymous` (8 / 0 / 0) after the four seeds; tests in `phab-web/tests/styles.rs` and `dashboard_edit.rs`, each failing on the tag's code. No new parity corpus: the writes are the existing `core:view-policy`, `core:edit-policy` and `core:edge` transactions, checked by the tests and by the census's PHP replays.
+
+Checks: full `parity-all.sh` (release build of 4bd46bf35e, fresh fab72 and fab73) writes 1873 / 60 / 0, web-writes 3286 / 159 / 0, as at the tag. Review: one low finding (public kept as the view policy also set as the edit policy), fixed in 4bd46bf35e with a test.

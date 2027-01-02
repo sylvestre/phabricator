@@ -493,6 +493,7 @@ pub(crate) async fn request<S: WebState>(
             crumbs: review_helper_crumbs(),
             required: &[],
             crumb_actions: Vec::new(),
+            crumbs_border: false,
         }
     })
     .await?;

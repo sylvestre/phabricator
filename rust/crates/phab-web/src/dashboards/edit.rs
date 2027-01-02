@@ -230,6 +230,13 @@ async fn apply_or_refuse<S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
+    let mut change = change;
+    if let Change::Dashboard { policies, .. }
+    | Change::Panel { policies, .. }
+    | Change::Portal { policies, .. } = &mut change
+    {
+        keep_project_policies(state, viewer, policies).await?;
+    }
     let context = web_edit::context(state);
     let request = web_edit::request(state, &context, viewer, Map::new());
     match edit::apply(&request, target, Identifier::Id(id), change, WEB_SOURCE).await {
@@ -548,10 +555,10 @@ fn posted_form<S: WebState>(
         return Err(PageError::Fallback("posts which aren't edit form posts"));
     }
     let name = field(request, "name")?;
-    let policies = Policies {
-        view: field(request, "policy.view")?,
-        edit: field(request, "policy.edit")?,
-    };
+    let policies = Policies::new(
+        field(request, "policy.view")?,
+        field(request, "policy.edit")?,
+    );
     Ok((name, policies))
 }
 
@@ -841,6 +848,18 @@ async fn object_tags<S: WebState>(state: &S, phid: &Phid) -> Result<Vec<Phid>, P
     Ok(projects)
 }
 
+/// `projectPHIDs` posted both as a list and as text (the tokenizer's
+/// disabled input, which browsers don't post): PHP's request keeps
+/// whichever came last, Rust doesn't order them, so PHP answers.
+fn check_tag_fields(request: &LoginRequest) -> Result<(), PageError> {
+    for key in ["projectPHIDs", "projectPHIDs.initial"] {
+        if !request.array(key).is_empty() && request.str(key).is_some() {
+            return Err(PageError::Fallback("tags posted as a list and as text"));
+        }
+    }
+    Ok(())
+}
+
 /// The first posted tag `phid_get_type()` doesn't read as a PHID (a
 /// hashtag the web form doesn't resolve), when the other tags are PHIDs
 /// Rust tags objects with: the editor's exception.
@@ -887,6 +906,7 @@ async fn tags<S: WebState>(state: &S, viewer: &WebUser, phids: &[Phid]) -> Resul
 /// no effect. Tokens which aren't project PHIDs (hashtags, which
 /// `PhabricatorProjectPHIDResolver` resolves) are left to PHP.
 fn posted_tags(request: &LoginRequest, tags: &[Phid]) -> Result<TagChange, PageError> {
+    check_tag_fields(request)?;
     let tags: Vec<String> = tags.iter().map(ToString::to_string).collect();
     let initial: Vec<String> = request
         .array("projectPHIDs.initial")
@@ -1048,10 +1068,10 @@ pub(crate) async fn portal_create<S: WebState>(
             "PRTL",
         )
     };
-    let defaults = Policies {
-        view: most_open_policy(state).to_owned(),
-        edit: phab_policy::POLICY_USER.to_owned(),
-    };
+    let defaults = Policies::new(
+        most_open_policy(state).to_owned(),
+        phab_policy::POLICY_USER.to_owned(),
+    );
     if !request.is_post() {
         if !is_phabricator(&request) {
             return Err(PageError::Fallback("the modern portal form"));
@@ -1066,6 +1086,7 @@ pub(crate) async fn portal_create<S: WebState>(
         return edit_page::render(state, &viewer, request.headers(), form(), values).await;
     }
     let (name, policies) = posted_form(state, &viewer, &request)?;
+    check_tag_fields(&request)?;
     if unresolved_tag(&request).is_some() {
         return Err(PageError::Fallback("tags which aren't project PHIDs"));
     }
@@ -1272,10 +1293,50 @@ fn most_open_policy<S: WebState>(state: &S) -> &'static str {
 /// The policies new dashboards and panels start with: the most open
 /// view policy, editable by their author.
 fn default_policies<S: WebState>(state: &S, viewer: &WebUser) -> Policies {
-    Policies {
-        view: most_open_policy(state).to_owned(),
-        edit: viewer.user.phid.to_string(),
+    Policies::new(
+        most_open_policy(state).to_owned(),
+        viewer.user.phid.to_string(),
+    )
+}
+
+/// The project policies of `policies` the viewer keeps their capability
+/// with (`validatePolicyTransaction()`: `requireCapabilityWithForcedPolicy()`
+/// on objects without automatic capabilities, spaces or object rules),
+/// marked as checked for the editor. Projects the viewer can't see, and
+/// milestones, stay unchecked: the editor leaves them to PHP, as it does
+/// the policies which would exclude the viewer (PHP's errors). "Public"
+/// is kept as a view policy of public installs.
+async fn keep_project_policies<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    policies: &mut Policies,
+) -> Result<(), PageError> {
+    let mut kept = [false, false];
+    for (index, (capability, policy)) in [
+        (phab_policy::Capability::VIEW, &policies.view),
+        (phab_policy::Capability::EDIT, &policies.edit),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // "Public" as a view policy where the install allows it; as an
+        // edit policy (which PHP forces to all users) it stays PHP's.
+        if policy == "public" {
+            kept[index] =
+                capability == phab_policy::Capability::VIEW && state.config().allow_public();
+            continue;
+        }
+        if Phid::new(policy.as_str()).phid_type() != phab_core::PhidType::PROJECT
+            || crate::project_profile::project_policy(state, viewer, policy)
+                .await?
+                .is_none()
+        {
+            continue;
+        }
+        kept[index] = !web_edit::forced_policy_excludes(state, viewer, capability, policy).await?;
     }
+    [policies.view_kept, policies.edit_kept] = kept;
+    Ok(())
 }
 
 /// Creates `new` as the viewer, from a web form; PHP's validation errors
@@ -1288,6 +1349,11 @@ async fn create_object<S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
+    let mut new = new;
+    let (NewObject::Dashboard { policies, .. }
+    | NewObject::Panel { policies, .. }
+    | NewObject::Portal { policies, .. }) = &mut new;
+    keep_project_policies(state, viewer, policies).await?;
     let context = web_edit::context(state);
     let request = web_edit::request(state, &context, viewer, Map::new());
     match edit::create(&request, new, WEB_SOURCE).await {
@@ -1431,6 +1497,7 @@ pub(crate) async fn dashboard_create<S: WebState>(
         return Err(PageError::Fallback("icons not in the icon set"));
     }
     let layout = field(&request, "layout")?;
+    check_tag_fields(&request)?;
     if let Some(token) = unresolved_tag(&request) {
         // `checkEdgeList()`'s exception, which the editor raises once the
         // transactions are valid: nothing is written.
