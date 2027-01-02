@@ -246,6 +246,10 @@ async fn other_pages_are_php(test_db: &TestDatabase) {
 /// What the pages of a public install ask as a visitor's browser does
 /// (typeaheads, policy dialogs as workflow requests, fulltext searches):
 /// Rust's, with the visitor as viewer; PHP's on a private install.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request per kind, on both installs"
+)]
 async fn search_requests_of_visitors(test_db: &TestDatabase) {
     let path = "/typeahead/class/PhabricatorPeopleDatasource/?q=al&raw=al&__ajax__=true";
     let response = get(test_db, path, None).await;

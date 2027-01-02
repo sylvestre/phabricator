@@ -7297,6 +7297,10 @@ async fn commit_timelines_render(test_db: &TestDatabase, hash: &str) {
 /// unpublished, empty) render whatever the viewer chose; a commit with
 /// changes draws the panel open at the viewer's width; a visitor's global
 /// default showing it is PHP's, as on revision pages.
+#[expect(
+    clippy::too_many_lines,
+    reason = "alice's, another user's, a visitor's and the global settings"
+)]
 async fn commit_paths_panel_settings(test_db: &TestDatabase) {
     test_db
         .execute(&format!(
