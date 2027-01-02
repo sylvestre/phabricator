@@ -1037,10 +1037,9 @@ async fn plain_handles<S: WebState>(
     for phid in phids {
         let application = match phid.phid_type() {
             PhidType::FILE => "PhabricatorFilesApplication",
-            PhidType::REPOSITORY | PhidType::COMMIT => "PhabricatorDiffusionApplication",
+            PhidType::REPOSITORY | PhidType::COMMIT | IDENTITY => "PhabricatorDiffusionApplication",
             PhidType::DIFF | PhidType::REVISION => "PhabricatorDifferentialApplication",
             PhidType::HERALD_RULE => "PhabricatorHeraldApplication",
-            IDENTITY => "PhabricatorDiffusionApplication",
             PhidType::PROJECT => "PhabricatorProjectApplication",
             _ => continue,
         };
