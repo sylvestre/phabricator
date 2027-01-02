@@ -1702,6 +1702,24 @@ async fn resolve_commits<S: WebState>(
     Ok(())
 }
 
+/// The originals of thumbnails (`originals`, by thumbnail); embeds whose
+/// originals are thumbnails themselves go to PHP.
+async fn original_files(
+    database: &phab_db::Database,
+    originals: &HashMap<Phid, Phid>,
+) -> Result<Vec<files::File>, PageError> {
+    let phids: Vec<Phid> = originals.values().cloned().collect();
+    let original_files = files::load_by_phids(database, &phids).await?;
+    if files::originals(database, &original_files)
+        .await?
+        .values()
+        .any(|phid| phid.phid_type() != PhidType::VOID)
+    {
+        return Err(PageError::Fallback("embedded thumbnails of thumbnails"));
+    }
+    Ok(original_files)
+}
+
 /// The files of `candidates` the viewer may see: those whose policy lets
 /// them, those they uploaded, those attached to a revision they can see,
 /// and thumbnails of files they can see (`PhabricatorFileQuery`). None for a
@@ -1737,18 +1755,9 @@ pub(crate) async fn visible_files<S: WebState>(
             .map(|revision| revision.phid)
             .collect();
     let originals = files::originals(database, &candidates).await?;
-    // A thumbnail goes with its original. PHP follows an original's own
-    // original too (the previews of composed favicons, whose originals
-    // are builtins every viewer sees): those embeds are PHP's.
-    let original_files =
-        files::load_by_phids(database, &originals.values().cloned().collect::<Vec<_>>()).await?;
-    if files::originals(database, &original_files)
-        .await?
-        .values()
-        .any(|phid| phid.phid_type() != PhidType::VOID)
-    {
-        return Err(PageError::Fallback("embedded thumbnails of thumbnails"));
-    }
+    // A thumbnail goes with its original; PHP follows an original's own
+    // original too (previews of composed favicons): those embeds are PHP's.
+    let original_files = original_files(database, &originals).await?;
     let original_attachments = files::attached_objects(database, &original_files).await?;
     let original_revisions: Vec<Phid> = original_attachments
         .values()
