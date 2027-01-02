@@ -318,18 +318,79 @@ async fn leaves_the_rest_to_php() {
             "{params}"
         );
     }
-    // Audits are not ported.
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn describes_audits() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+
+    // Inserted out of the auditors' order: PHP's query has no order, and
+    // Rust's, the same, reads the rows as MySQL reads PHP's (on this small
+    // table, by ID).
     test_db
         .execute(
-            "INSERT INTO `{ns}_repository`.repository_auditrequest (auditorPHID, commitPHID, \
-               auditStatus, auditReasons) VALUES ('PHID-USER-bob', 'PHID-CMIT-1', 'audit-required', \
-               '[]')",
+            "UPDATE `{ns}_repository`.repository_commit SET auditStatus = 'concern-raised' \
+               WHERE id = 1; \
+             UPDATE `{ns}_repository`.repository_commit SET auditStatus = 'partially-audited' \
+               WHERE id = 3; \
+             INSERT INTO `{ns}_repository`.repository_auditrequest (auditorPHID, commitPHID, \
+               auditStatus, auditReasons) VALUES \
+             ('PHID-USER-zed', 'PHID-CMIT-1', 'concerned', '[]'), \
+             ('PHID-USER-bob', 'PHID-CMIT-1', 'requested', '[]'), \
+             ('PHID-PROJ-team', 'PHID-CMIT-1', 'audit-required', '[]'), \
+             ('PHID-USER-amy', 'PHID-CMIT-3', 'accepted', '[]'), \
+             ('PHID-USER-bob', 'PHID-CMIT-3', 'resigned', '[]'), \
+             ('PHID-USER-cid', 'PHID-CMIT-3', 'mystery', '[]')",
         )
         .await;
-    assert!(matches!(
-        query(&context, json!({})).await,
-        Response::Fallback(_)
-    ));
+    let result = answer(
+        &context,
+        json!({"constraints": {"ids": [1, 2, 3]}, "attachments": {"auditors": true}}),
+    )
+    .await;
+    let by_id = |id: i64| {
+        result["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        by_id(1)["fields"]["auditStatus"],
+        json!({"value": "concern-raised", "name": "Concern Raised", "closed": false,
+               "color.ansi": "red"})
+    );
+    assert_eq!(
+        by_id(1)["attachments"],
+        json!({"auditors": {"auditors": [
+            {"auditorPHID": "PHID-USER-zed", "status": "concern-raised"},
+            {"auditorPHID": "PHID-USER-bob", "status": "audit-requested"},
+            {"auditorPHID": "PHID-PROJ-team", "status": "audit-required"},
+        ]}})
+    );
+    // A status PHP doesn't know is null.
+    assert_eq!(
+        by_id(3)["attachments"],
+        json!({"auditors": {"auditors": [
+            {"auditorPHID": "PHID-USER-amy", "status": "accepted"},
+            {"auditorPHID": "PHID-USER-bob", "status": "resigned"},
+            {"auditorPHID": "PHID-USER-cid", "status": null},
+        ]}})
+    );
+    assert_eq!(
+        by_id(3)["fields"]["auditStatus"],
+        json!({"value": "partially-audited", "name": "Partially Audited", "closed": false,
+               "color.ansi": "yellow"})
+    );
+    assert_eq!(
+        by_id(2)["attachments"],
+        json!({"auditors": {"auditors": []}})
+    );
 
     test_db.drop_databases().await;
 }

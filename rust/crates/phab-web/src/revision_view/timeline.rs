@@ -402,6 +402,19 @@ impl Transaction {
                 Some("failed") => ("fa-times-circle", Some("red")),
                 _ => return Err(PageError::Fallback("build statuses Rust can't show")),
             },
+            // `DiffusionCommitAuditTransaction`s and `DiffusionCommitStateTransaction`.
+            "diffusion.commit.accept" => ("fa-check-circle-o", Some("green")),
+            "diffusion.commit.concern" => ("fa-times-circle-o", Some("red")),
+            "diffusion.commit.resign" => ("fa-flag", Some("orange")),
+            "diffusion.commit.verify" => ("fa-refresh", Some("indigo")),
+            "diffusion.commit.state" => match self.new.as_str() {
+                Some("none") => ("fa-check", Some("bluegrey")),
+                Some("needs-audit") => ("fa-exclamation-circle", Some("orange")),
+                Some("concern-raised") => ("fa-times-circle", Some("red")),
+                Some("needs-verification") => ("fa-refresh", Some("indigo")),
+                Some("audited") => ("fa-check-circle", Some("green")),
+                _ => return Err(PageError::Fallback("audit states Rust can't show")),
+            },
             "differential.revision.status" => match self.new.as_str() {
                 Some("needs-review") => ("fa-undo", Some("orange")),
                 Some("needs-revision") => ("fa-times", Some("red")),
@@ -920,6 +933,29 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
             simple(&mut pieces, what);
         }
         "differential.revision.reviewers" => reviewers_title(transaction, &mut pieces)?,
+        // The audit actions (`DiffusionCommitAuditTransaction`s).
+        "diffusion.commit.accept" => simple(&mut pieces, " accepted this commit."),
+        "diffusion.commit.concern" => {
+            simple(&mut pieces, " raised a concern with this commit.");
+        }
+        "diffusion.commit.resign" => simple(&mut pieces, " resigned from this commit."),
+        "diffusion.commit.verify" => {
+            simple(&mut pieces, " requested verification of this commit.");
+        }
+        // `DiffusionCommitStateTransaction::getTitle()`: "Partially
+        // Audited" has none (PHP's default title), and stays PHP's.
+        "diffusion.commit.state" => {
+            let status = match transaction.new.as_str() {
+                Some("none") => "This commit no longer requires audit.",
+                Some("needs-audit") => "This commit now requires audit.",
+                Some("concern-raised") => "This commit now has outstanding concerns.",
+                Some("needs-verification") => "This commit now requires verification by auditors.",
+                Some("audited") => "All concerns with this commit have now been addressed.",
+                _ => return Err(PageError::Fallback("audit states Rust can't show")),
+            };
+            pieces.push(text(status));
+        }
+        "diffusion.commit.auditors" => auditors_title(transaction, &mut pieces)?,
         "harbormaster:buildable" => {
             // `DifferentialRevisionBuildableTransaction::getTitle()`.
             let buildable = transaction
@@ -1247,6 +1283,60 @@ fn edge_changes(transaction: &Transaction) -> Result<(Vec<Phid>, Vec<Phid>), Pag
     clippy::too_many_lines,
     reason = "the reviewer and blocking sentences, as PHP builds them"
 )]
+/// `DiffusionCommitAuditorsTransaction::getTitle()`, as the US English
+/// translation words it: the auditors removed and added (the keys of the
+/// maps of auditors' statuses), each list a `PHUIHandleListView`.
+fn auditors_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result<(), PageError> {
+    let keys = |value: &Value| -> Result<Vec<String>, PageError> {
+        match value {
+            Value::Object(entries) => Ok(entries.keys().cloned().collect()),
+            Value::Array(items) if items.is_empty() => Ok(Vec::new()),
+            _ => Err(PageError::Fallback("auditor values Rust can't read")),
+        }
+    };
+    let old = keys(&transaction.old)?;
+    let new = keys(&transaction.new)?;
+    let added: Vec<Phid> = new
+        .iter()
+        .filter(|phid| !old.contains(phid))
+        .map(Phid::new)
+        .collect();
+    let removed: Vec<Phid> = old
+        .iter()
+        .filter(|phid| !new.contains(phid))
+        .map(Phid::new)
+        .collect();
+    pieces.push(Piece::Link(transaction.author.clone()));
+    match (added.is_empty(), removed.is_empty()) {
+        (false, false) => {
+            pieces.push(Piece::Text(" edited auditors, removed: ".to_owned()));
+            pieces.push(Piece::List(removed));
+            pieces.push(Piece::Text("; added: ".to_owned()));
+            pieces.push(Piece::List(added));
+        }
+        (false, true) => {
+            pieces.push(Piece::Text(
+                plural(added.len(), " added an auditor: ", " added auditors: ").to_owned(),
+            ));
+            pieces.push(Piece::List(added));
+        }
+        (true, false) => {
+            pieces.push(Piece::Text(
+                plural(
+                    removed.len(),
+                    " removed an auditor: ",
+                    " removed auditors: ",
+                )
+                .to_owned(),
+            ));
+            pieces.push(Piece::List(removed));
+        }
+        (true, true) => return Err(PageError::Fallback("auditor changes without effect")),
+    }
+    pieces.push(Piece::Text(".".to_owned()));
+    Ok(())
+}
+
 fn reviewers_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result<(), PageError> {
     let keys = |value: &Value| -> Result<Vec<(String, String)>, PageError> {
         match value {
@@ -2187,19 +2277,26 @@ pub(super) async fn load_page<S: WebState>(
 }
 
 /// The transaction types of a commit's timeline Rust shows: the import's
-/// "committed", comments, subscribers and edges (projects, mentions).
-const COMMIT_TIMELINE_TYPES: [&str; 4] = [
+/// "committed", comments, subscribers, edges (projects, mentions), the
+/// audit actions, the audit state and the auditors.
+const COMMIT_TIMELINE_TYPES: [&str; 10] = [
     "audit:commit",
     "core:comment",
     "core:subscribers",
     "core:edge",
+    "diffusion.commit.accept",
+    "diffusion.commit.concern",
+    "diffusion.commit.resign",
+    "diffusion.commit.verify",
+    "diffusion.commit.state",
+    "diffusion.commit.auditors",
 ];
 
 /// The timeline of a commit page (`DiffusionCommitController::buildComments()`:
 /// `PhabricatorAuditTransactionView`), with the viewer's hiding.
 ///
 /// Left to PHP: transaction types other than [`COMMIT_TIMELINE_TYPES`]
-/// (audits, auditors, buildables...), inline comments, timelines longer
+/// (buildables, legacy audit actions...), inline comments, timelines longer
 /// than a page, and comments whose markup names objects in tags the
 /// engine's context object (the commit) changes: mentions.
 pub(crate) async fn load_commit<S: WebState>(

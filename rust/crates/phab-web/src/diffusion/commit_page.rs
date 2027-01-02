@@ -11,14 +11,21 @@
 //! comment form with the audit actions, all in the paths panel's
 //! formation (`DifferentialFileTreeEngine`).
 //!
+//! Audits: the header's audit status, the "Auditors" properties (users,
+//! their status and the viewer's own highlighted), the audit actions,
+//! states and auditors in the timeline, and the comment form's auditors
+//! and the audit actions the viewer may take.
+//!
 //! Left to PHP (`421`), on top of what [`super::Context`] and the chrome
 //! leave it: abbreviated hashes shorter than 12 characters (PHP resolves
 //! them through Git), query strings (`?diff=`, `?show_all=`), Bugtraq links,
-//! ambiguous, unimported, unreachable or unpublished commits, commits
-//! with audits or an audit status, with several revisions or one the
+//! ambiguous, unimported, unreachable or unpublished commits, auditors who
+//! aren't users ("Group Auditors") and statuses PHP doesn't know, commits
+//! with several revisions or one the
 //! viewer can't see, reverts of objects other than commits the viewer
 //! sees, a reviewer who isn't a user,
-//! timelines with other transactions (audit actions, auditors...), inline
+//! timelines with other transactions (buildables, "Partially Audited"
+//! states...), inline
 //! comments, mentions or more than a page of events, empty commits and
 //! commits of more than 100 paths, moves
 //! and copies, more than 50 merged commits, and the viewer's paths panel
@@ -90,9 +97,85 @@ fn raw_diff_uri(path: &str) -> String {
     format!("{encoded}?diff=1")
 }
 
+/// An audit request of the commit (`PhabricatorRepositoryAuditRequest`).
+struct AuditRequest {
+    /// The row's ID, the key of the comment form's auditors.
+    id: i64,
+    /// A user's PHID.
+    auditor: Phid,
+    /// `auditStatus`.
+    status: String,
+}
+
+/// `PhabricatorAuditRequestStatus`: the icon, its color and the name of a
+/// request's status.
+fn audit_request_status(status: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match status {
+        "audit-required" => ("fa-exclamation-circle", "orange", "Audit Required"),
+        "requested" => ("fa-exclamation-circle", "orange", "Audit Requested"),
+        "concerned" => ("fa-times-circle", "red", "Concern Raised"),
+        "accepted" => ("fa-check-circle", "green", "Accepted"),
+        "resigned" => ("fa-times", "grey", "Resigned"),
+        _ => return None,
+    })
+}
+
+/// `needAuditRequests()`: the commit's audit requests, in the order MySQL
+/// reads PHP's query, which has no order: Rust's is the same. Auditors
+/// who aren't users (PHP's "Group Auditors") and statuses PHP doesn't
+/// know go to PHP.
+async fn audit_requests<S: WebState>(
+    state: &S,
+    commit: &Commit,
+) -> Result<Vec<AuditRequest>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT * FROM {} WHERE commitPHID IN (?)",
+        database.table("repository", "repository_auditrequest")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(commit.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let mut requests = Vec::new();
+    for row in &found {
+        let auditor = Phid::new(phab_db::rows::text(row, "auditorPHID")?);
+        if auditor.phid_type() != PhidType::USER {
+            return Err(PageError::Fallback("auditors who aren't users"));
+        }
+        let status = phab_db::rows::text(row, "auditStatus")?;
+        if audit_request_status(&status).is_none() {
+            return Err(PageError::Fallback("audit statuses Rust doesn't know"));
+        }
+        requests.push(AuditRequest {
+            id: phab_db::rows::int(row, "id")?,
+            auditor,
+            status,
+        });
+    }
+    Ok(requests)
+}
+
+/// `DiffusionCommitAuditStatus` of a commit with audits: its name, icon
+/// and color, for the header's status; an unknown status is PHP's.
+fn commit_audit_status(
+    status: &str,
+) -> Result<Option<(&'static str, &'static str, &'static str)>, PageError> {
+    match status {
+        "none" => Ok(None),
+        "needs-audit" | "concern-raised" | "partially-audited" | "audited"
+        | "needs-verification" => Ok(Some(super::commits::audit_status(status))),
+        _ => Err(PageError::Fallback("audit statuses Rust doesn't know")),
+    }
+}
+
 /// What the page shows of a commit, loaded before anything renders.
 struct Facts {
     commit: Commit,
+    /// The audit requests, and the header's audit status.
+    audits: Vec<AuditRequest>,
+    audit_status: Option<(&'static str, &'static str, &'static str)>,
     /// The commit as the URI names it, which the links keep.
     requested: String,
     message: String,
@@ -385,9 +468,8 @@ async fn load<S: WebState>(
         0 => return Err(PageError::Fallback(NOT_IMPORTED)),
         _ => return Err(PageError::Fallback("an ambiguous commit")),
     };
-    if commit.audit_status != "none" || super::commit::has_audit_requests(state, &commit).await? {
-        return Err(PageError::Fallback("commits with audits"));
-    }
+    let audit_status = commit_audit_status(&commit.audit_status)?;
+    let audits = audit_requests(state, &commit).await?;
     if !commit.has_flags(commits::IMPORTED_ALL) {
         return Err(PageError::Fallback("commits still importing"));
     }
@@ -644,6 +726,7 @@ async fn load<S: WebState>(
     let author = provenance(author)?;
     let committer = provenance(committer)?;
     phids.extend(reviewer.clone());
+    phids.extend(audits.iter().map(|audit| audit.auditor.clone()));
     phids.sort();
     phids.dedup();
     let refs_of_users = crate::object_curtain::load_user_refs(state, viewer, &phids).await?;
@@ -651,6 +734,8 @@ async fn load<S: WebState>(
     let author_epoch = author_date(&commit)?;
     Ok(Facts {
         commit,
+        audits,
+        audit_status,
         requested: hash.to_owned(),
         message,
         projects,
@@ -700,12 +785,29 @@ async fn has_hint<S: WebState>(
 )]
 fn details_box(
     resources: &mut Resources,
-    context: &Context,
-    chrome: &Chrome,
+    (context, chrome, viewer): (&Context, &Chrome, Option<&Phid>),
     facts: &Facts,
     (author, committer): &(Option<String>, Option<String>),
 ) -> Result<String, PageError> {
     let mut properties: Vec<(&str, String)> = Vec::new();
+    // "Auditors" (`renderAuditStatusView()`): each user's handle without
+    // its hovercard, the status as the icon's tooltip, the audits the
+    // viewer has authority over highlighted: with user auditors only,
+    // the viewer's own.
+    if !facts.audits.is_empty() {
+        let mut items = Vec::new();
+        for audit in &facts.audits {
+            let (icon, color, name) = audit_request_status(&audit.status)
+                .ok_or(PageError::Fallback("audit statuses Rust doesn't know"))?;
+            items.push(StatusItem {
+                icon: Some((format!("{icon} {color}"), Some(name.to_owned()))),
+                target: facts.user(&audit.auditor)?.handle.plain_link(),
+                note: None,
+                highlighted: viewer.is_some_and(|viewer| *viewer == audit.auditor),
+            });
+        }
+        properties.push(("Auditors", layout::status_list(resources, &items)));
+    }
     // The provenance: who authored the commit, and committed it.
     let mut provenance = Vec::new();
     if let Some(author) = author {
@@ -904,34 +1006,75 @@ fn comment_form(
 ) -> String {
     let (viewer, comment_id, draft) = form;
     let commit = &facts.commit;
-    let is_author = commit.effective_author_phid().as_ref() == Some(&viewer.user.phid);
-    let mut actions = vec![(
-        "auditors".to_owned(),
-        tokenizer_action(
-            resources,
-            "auditors",
-            "Change Auditors",
-            "DiffusionAuditorDatasource",
-            "Type a user, project or package name...",
-            None,
-            &[],
-        ),
-    )];
-    if !is_author || can_author_close {
-        actions.push((
-            "accept".to_owned(),
-            audit_action("accept", "Accept Commit", "This commit will be approved."),
-        ));
+    // "Change Auditors": the auditors (`getAuditorPHIDsForEdit()`, keyed
+    // by their request's ID) and their tokens.
+    let auditor_tokens: Vec<(String, Value)> = facts
+        .audits
+        .iter()
+        .filter_map(|audit| {
+            let user = &facts.users.get(&audit.auditor)?.user;
+            Some((audit.auditor.as_str().to_owned(), user_token(user)))
+        })
+        .collect();
+    let mut auditors = tokenizer_action(
+        resources,
+        "auditors",
+        "Change Auditors",
+        "DiffusionAuditorDatasource",
+        "Type a user, project or package name...",
+        None,
+        &auditor_tokens,
+    );
+    if !facts.audits.is_empty() {
+        auditors["initialValue"] = Value::Object(
+            facts
+                .audits
+                .iter()
+                .map(|audit| (audit.id.to_string(), json!(audit.auditor.as_str())))
+                .collect(),
+        );
     }
-    if !is_author {
-        actions.push((
-            "concern".to_owned(),
-            audit_action(
+    let mut actions = vec![("auditors".to_owned(), auditors)];
+    // The audit actions the viewer may take (`isActionAvailable()`): with
+    // user auditors only, the viewer has authority over their own audit.
+    let viewer_phid = viewer.user.phid.as_str().to_owned();
+    let audits: Vec<(String, String)> = facts
+        .audits
+        .iter()
+        .map(|audit| (audit.auditor.as_str().to_owned(), audit.status.clone()))
+        .collect();
+    let effective_author = commit.effective_author_phid();
+    let available = phab_app_diffusion::commit_edit::available_actions(
+        Some(&viewer_phid),
+        effective_author.as_ref().map(Phid::as_str),
+        (std::slice::from_ref(&viewer_phid), can_author_close),
+        &audits,
+        &commit.audit_status,
+    );
+    for key in available {
+        let action = match key {
+            "accept" => audit_action("accept", "Accept Commit", "This commit will be approved."),
+            "concern" => audit_action(
                 "concern",
                 "Raise Concern",
                 "This commit will be returned to the author for consideration.",
             ),
-        ));
+            "verify" => {
+                let mut action = audit_action(
+                    "verify",
+                    "Request Verification",
+                    "Auditors will be asked to verify that concerns have been addressed.",
+                );
+                action["groupKey"] = json!("commit");
+                action
+            }
+            _ => audit_action(
+                "resign",
+                "Resign as Auditor",
+                "You will resign as an auditor for this commit.",
+            ),
+        };
+        actions.push((key.to_owned(), action));
     }
     actions.push((
         "projectPHIDs".to_owned(),
@@ -1215,6 +1358,7 @@ pub(crate) async fn render<S: WebState>(
         footer: chrome.footer().to_owned(),
     };
     let name = local_name(repository, &commit.identifier);
+    let viewer_phid = (!logged_out).then(|| user.phid.clone());
     let mut failure: Option<PageError> = None;
     let mut draw_page = |resources: &mut Resources, formation_id: &mut Option<String>| {
         let crumbs = crate::phui::views::crumbs(
@@ -1278,7 +1422,12 @@ pub(crate) async fn render<S: WebState>(
             ));
         }
         main.push_str(&description.render(resources));
-        match details_box(resources, &context, &chrome, &facts, &provenance) {
+        match details_box(
+            resources,
+            (&context, &chrome, viewer_phid.as_ref()),
+            &facts,
+            &provenance,
+        ) {
             Ok(html) => main.push_str(&html),
             Err(error) => {
                 failure = Some(error);
@@ -1417,6 +1566,15 @@ pub(crate) async fn render<S: WebState>(
             },
             icon: Some("fa-code-fork".to_owned()),
             action_list_id: Some(action_list_id.clone()),
+            // `setStatus()` of a commit with an audit status.
+            status: facts
+                .audit_status
+                .map(|(name, icon, color)| crate::phui::views::Tag {
+                    name: name.to_owned(),
+                    icon: Some(icon.to_owned()),
+                    color: Some(color.to_owned()),
+                    ..crate::phui::views::Tag::default()
+                }),
             tags: std::iter::once(super::phabricator::commit_hash_tag(
                 &context,
                 &commit.identifier,

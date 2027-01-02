@@ -7132,6 +7132,118 @@ async fn commit_revisions_render(test_db: &TestDatabase, hash: &str) {
     clippy::too_many_lines,
     reason = "the rows, the page for alice and a visitor, then its fallbacks"
 )]
+/// A commit with audits (`wip/diffusion-tail-9`): the header's status,
+/// the Auditors properties, the audit transactions of the timeline and the
+/// comment form's auditors and audit actions, for alice, the commit's
+/// author; auditors who aren't users, statuses PHP doesn't know and the
+/// "Partially Audited" state's title go to PHP.
+async fn commit_audits_render(test_db: &TestDatabase, hash: &str) {
+    // Bob's request first, as MySQL reads PHP's query (by auditor), whose
+    // IDs key the form's auditors.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_repository`.repository_commit SET auditStatus = 'concern-raised' \
+               WHERE id = 14; \
+             INSERT INTO `{{ns}}_repository`.repository_auditrequest (id, auditorPHID, \
+               commitPHID, auditStatus, auditReasons) VALUES \
+             (3, '{ALICE_PHID}', 'PHID-CMIT-delete', 'requested', '[]'), \
+             (7, '{BOB_PHID}', 'PHID-CMIT-delete', 'concerned', '[]'); \
+             INSERT IGNORE INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, \
+               cacheData, cacheType) VALUES \
+             ('{BOB_PHID}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               'WjGBis3NO3aU,{BASE}file/data/bob/profile.png', 'user.profile'); \
+             INSERT INTO `{{ns}}_audit`.audit_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentVersion, commentPHID, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-CMIT-auditors', '{BOB_PHID}', 'PHID-CMIT-delete', 'public', \
+               '{BOB_PHID}', 0, NULL, 'diffusion.commit.auditors', '[]', \
+               '{{\"{ALICE_PHID}\":\"requested\"}}', '{{\"source\":\"web\"}}', '{{}}', \
+               1794900000, 1794900000), \
+             ('PHID-XACT-CMIT-concern', '{BOB_PHID}', 'PHID-CMIT-delete', 'public', \
+               '{BOB_PHID}', 0, NULL, 'diffusion.commit.concern', 'false', 'true', \
+               '{{\"source\":\"web\"}}', '{{}}', 1795000000, 1795000000), \
+             ('PHID-XACT-CMIT-state', '{BOB_PHID}', 'PHID-CMIT-delete', 'public', \
+               '{BOB_PHID}', 0, NULL, 'diffusion.commit.state', '\"none\"', \
+               '\"concern-raised\"', '{{\"source\":\"web\"}}', '[]', 1795000000, \
+               1795000000)"
+        ))
+        .await;
+    let response = get(test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
+    assert_eq!(
+        (response.status(), response.headers().get(FALLBACK_HEADER)),
+        (StatusCode::OK, None)
+    );
+    let page = text(response).await;
+    for fragment in [
+        // The header's status, before the commit's tag.
+        r#"<div class="phui-header-subheader"><span class="phui-tag-view phui-tag-type-shade phui-tag-red phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-times-circle" data-meta=""#,
+        r#"aria-hidden="true"></span>Concern Raised</span></span><span class="phui-tag-view phui-tag-type-shade phui-tag-indigo"#,
+        // The Auditors properties, first: bob's concern, alice's request
+        // highlighted (her own audit).
+        r#"<dl class="phui-property-list-properties"><dt class="phui-property-list-key">Auditors </dt><dd class="phui-property-list-value"><table class="phui-status-list-view "><tr class=" "><td class="phui-status-item-target"><span class="visual-only phui-icon-view phui-font-fa fa-times-circle red" data-sigil="has-tooltip" data-meta=""#,
+        r#"aria-hidden="true"></span><a href="/p/bob/" class="phui-handle phui-link-person">bob</a></td><td class="phui-status-item-note"></td></tr><tr class="phui-status-item-highlighted "><td class="phui-status-item-target"><span class="visual-only phui-icon-view phui-font-fa fa-exclamation-circle orange" data-sigil="has-tooltip" data-meta=""#,
+        r#"aria-hidden="true"></span><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></td>"#,
+        // The timeline.
+        " added an auditor: <span class=\"\"><a href=\"/p/alice/\" class=\"phui-handle phui-link-person\" data-sigil=\"hovercard\"",
+        r#"phui-timeline-icon-fill-red"><span class="visual-only phui-icon-view phui-font-fa fa-times-circle-o phui-timeline-icon""#,
+        "</a> raised a concern with this commit.",
+        "</span></span>This commit now has outstanding concerns.<span class=\"phui-timeline-extra\">",
+        // The comment form: the author may request verification (a
+        // commit action) and resign; the auditors keyed by their request.
+        r#"<optgroup label="Audit Actions"><option value="resign">Resign as Auditor</option></optgroup><optgroup label="Commit Actions"><option value="verify">Request Verification</option></optgroup><option value="auditors">Change Auditors</option>"#,
+        &format!(
+            "&quot;initialValue&quot;:{{&quot;7&quot;:&quot;{BOB_PHID}&quot;,&quot;3&quot;:&quot;{ALICE_PHID}&quot;}}"
+        ),
+    ] {
+        assert!(page.contains(fragment), "{fragment}\n{page}");
+    }
+    assert!(!page.contains("Accept Commit") && !page.contains("Raise Concern"));
+    // Each of these goes to PHP, then is undone.
+    for (change, undo, reason) in [
+        (
+            "INSERT INTO `{ns}_repository`.repository_auditrequest (id, auditorPHID, \
+               commitPHID, auditStatus, auditReasons) VALUES \
+             (9, 'PHID-PROJ-team', 'PHID-CMIT-delete', 'requested', '[]')",
+            "DELETE FROM `{ns}_repository`.repository_auditrequest WHERE id = 9",
+            "auditors who aren't users",
+        ),
+        (
+            "UPDATE `{ns}_repository`.repository_auditrequest SET auditStatus = 'mystery' \
+               WHERE id = 7",
+            "UPDATE `{ns}_repository`.repository_auditrequest SET auditStatus = 'concerned' \
+               WHERE id = 7",
+            "audit statuses Rust doesn't know",
+        ),
+        (
+            "UPDATE `{ns}_repository`.repository_commit SET auditStatus = 'mystery' \
+               WHERE id = 14",
+            "UPDATE `{ns}_repository`.repository_commit SET auditStatus = 'concern-raised' \
+               WHERE id = 14",
+            "audit statuses Rust doesn't know",
+        ),
+        (
+            "UPDATE `{ns}_audit`.audit_transaction SET newValue = '\"partially-audited\"' \
+               WHERE phid = 'PHID-XACT-CMIT-state'",
+            "UPDATE `{ns}_audit`.audit_transaction SET newValue = '\"concern-raised\"' \
+               WHERE phid = 'PHID-XACT-CMIT-state'",
+            "audit states Rust can't show",
+        ),
+    ] {
+        test_db.execute(change).await;
+        let response = get(test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{change}");
+        test_db.execute(undo).await;
+    }
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository_commit SET auditStatus = 'none' WHERE id = 14; \
+             DELETE FROM `{ns}_repository`.repository_auditrequest; \
+             DELETE FROM `{ns}_audit`.audit_transaction WHERE phid IN \
+               ('PHID-XACT-CMIT-auditors', 'PHID-XACT-CMIT-concern', 'PHID-XACT-CMIT-state')",
+        )
+        .await;
+}
+
 async fn commit_timelines_render(test_db: &TestDatabase, hash: &str) {
     test_db
         .execute(&format!(
@@ -7268,13 +7380,14 @@ async fn commit_timelines_render(test_db: &TestDatabase, hash: &str) {
         .await;
     let response = get(test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "mentions in commit comments");
-    // Audit actions are PHP's.
+    // Buildables are PHP's (audit actions are Rust's: `commit_audits_render()`).
     test_db
         .execute(
             "UPDATE `{ns}_audit`.audit_transaction_comment SET content = 'Fine.' \
              WHERE phid = 'PHID-XCMT-commit'; \
              UPDATE `{ns}_audit`.audit_transaction SET transactionType = \
-               'diffusion.commit.accept', newValue = 'true' WHERE phid = 'PHID-XACT-CMIT-sub'",
+               'harbormaster:buildable', newValue = '\"passed\"' \
+               WHERE phid = 'PHID-XACT-CMIT-sub'",
         )
         .await;
     let response = get(test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
@@ -7512,14 +7625,9 @@ async fn commit_pages_render_in_the_phabricator_style() {
     commit_timelines_render(&test_db, hash).await;
     commit_revisions_render(&test_db, hash).await;
     test_db
-        .execute(
-            "DELETE FROM `{ns}_repository`.edge WHERE src = 'PHID-CMIT-delete'; \
-             UPDATE `{ns}_repository`.repository_commit SET auditStatus = 'needs-audit' \
-             WHERE id = 14",
-        )
+        .execute("DELETE FROM `{ns}_repository`.edge WHERE src = 'PHID-CMIT-delete'")
         .await;
-    let response = get(&test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "commits with audits");
+    commit_audits_render(&test_db, hash).await;
     // A commit Git knows which the repository hasn't imported.
     test_db
         .execute(

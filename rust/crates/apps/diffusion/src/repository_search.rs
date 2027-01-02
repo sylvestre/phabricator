@@ -11,8 +11,7 @@
 //! the `projects`, `uris` and `metrics` attachments. Left to PHP: project
 //! functions, projects with subprojects or milestones, hashtags which
 //! aren't ASCII, URIs `PhutilURI` may read differently, URIs of
-//! Subversion repositories, commits with audits as a `recentCommit`, and
-//! order vectors which are no builtin order's. Saved and builtin queries
+//! Subversion repositories, and order vectors which are no builtin order's. Saved and builtin queries
 //! (with the saved `status`) are ported.
 
 use std::collections::HashMap;

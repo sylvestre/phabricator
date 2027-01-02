@@ -4,10 +4,10 @@
 //! Ported: the `ids`, `phids`, `repositories`, `authors`, `statuses`,
 //! `unreachable`, `permanent` and `identifiers` constraints (with plain
 //! PHIDs), every builtin order but `relevance` (the default is `newest`,
-//! by commit date), paging, the fields and the `auditors` attachment of
-//! commits without audits. Left to PHP: `responsible`, `auditors`,
+//! by commit date), paging, the fields (audit statuses included) and the
+//! `auditors` attachment. Left to PHP: `responsible`, `auditors`,
 //! `ancestorsOf`, `query`, `subscribers` and `projects` constraints,
-//! commits with audit requests, saved values of those constraints and
+//! saved values of those constraints and
 //! order vectors which are no builtin order's. Saved and builtin queries
 //! (`active` and `audited` constrain `responsible` and `auditors`) are
 //! ported.
@@ -597,7 +597,7 @@ async fn visible_rows(
 /// # Errors
 ///
 /// [`MethodError::Unsupported`] as for `diffusion.commit.search`'s results
-/// (commits with audits).
+/// (identities in other encodings, unknown audit statuses).
 pub(crate) async fn conduit_fields(
     request: &ApiRequest<'_>,
     ids: &[i64],
@@ -780,13 +780,19 @@ fn audit_status(status: &str) -> Option<(&'static str, bool, Option<&'static str
     })
 }
 
-/// Whether any of these commits has audit requests.
-async fn has_audits(database: &Database, commits: &[CommitRow]) -> Result<bool, MethodError> {
+/// `needAuditRequests()`: the audit requests of these commits, by commit
+/// PHID, each commit's in the order MySQL reads the rows of PHP's query,
+/// which has no order: Rust's is the same query.
+async fn load_audits(
+    database: &Database,
+    commits: &[CommitRow],
+) -> Result<HashMap<String, Vec<(String, String)>>, MethodError> {
+    let mut audits: HashMap<String, Vec<(String, String)>> = HashMap::new();
     if commits.is_empty() {
-        return Ok(false);
+        return Ok(audits);
     }
     let sql = format!(
-        "SELECT 1 FROM {} WHERE commitPHID IN ({}) LIMIT 1",
+        "SELECT * FROM {} WHERE commitPHID IN ({})",
         database.table("repository", "repository_auditrequest"),
         phab_db::placeholders(commits.len())
     );
@@ -796,7 +802,29 @@ async fn has_audits(database: &Database, commits: &[CommitRow]) -> Result<bool, 
     )
     .fetch_all(database.pool())
     .await?;
-    Ok(!found.is_empty())
+    for row in &found {
+        audits
+            .entry(rows::text(row, "commitPHID")?)
+            .or_default()
+            .push((
+                rows::text(row, "auditorPHID")?,
+                rows::text(row, "auditStatus")?,
+            ));
+    }
+    Ok(audits)
+}
+
+/// `PhabricatorAuditRequestStatus::getStatusValueForConduit()`: `null` for
+/// a status PHP doesn't know.
+fn audit_request_status_for_conduit(status: &str) -> Value {
+    match status {
+        "audit-required" => json!("audit-required"),
+        "requested" => json!("audit-requested"),
+        "concerned" => json!("concern-raised"),
+        "accepted" => json!("accepted"),
+        "resigned" => json!("resigned"),
+        _ => Value::Null,
+    }
 }
 
 /// The view policies of repositories, by ID.
@@ -829,7 +857,9 @@ struct PageData {
     data: HashMap<i64, (String, Option<i64>)>,
     identities: HashMap<String, Identity>,
     policies: HashMap<i64, String>,
-    auditors: bool,
+    /// The audit requests of the commits (`DiffusionAuditorsSearchEngineAttachment`),
+    /// when the `auditors` attachment is asked for.
+    auditors: Option<HashMap<String, Vec<(String, String)>>>,
 }
 
 impl PageData {
@@ -838,13 +868,6 @@ impl PageData {
         commits: &[CommitRow],
         auditors: bool,
     ) -> Result<Self, MethodError> {
-        // Audit requests are not ported; their status and the auditors
-        // attachment would show them.
-        if has_audits(database, commits).await?
-            || commits.iter().any(|commit| commit.audit_status != "none")
-        {
-            return Err(MethodError::Unsupported("commits with audits"));
-        }
         let identity_phids: Vec<&String> = commits
             .iter()
             .flat_map(|commit| [&commit.author_identity, &commit.committer_identity])
@@ -854,7 +877,11 @@ impl PageData {
             data: load_data(database, commits).await?,
             identities: load_identities(database, &identity_phids).await?,
             policies: view_policies(database, commits).await?,
-            auditors,
+            auditors: if auditors {
+                Some(load_audits(database, commits).await?)
+            } else {
+                None
+            },
         })
     }
 
@@ -880,8 +907,19 @@ impl PageData {
             .get(&repository.id)
             .ok_or_else(|| MethodError::internal("repository row vanished"))?;
         let mut attachments = Map::new();
-        if self.auditors {
-            attachments.insert("auditors".to_owned(), json!({"auditors": []}));
+        if let Some(audits) = &self.auditors {
+            let list: Vec<Value> = audits
+                .get(commit.phid.as_str())
+                .into_iter()
+                .flatten()
+                .map(|(auditor, status)| {
+                    json!({
+                        "auditorPHID": auditor,
+                        "status": audit_request_status_for_conduit(status),
+                    })
+                })
+                .collect();
+            attachments.insert("auditors".to_owned(), json!({ "auditors": list }));
         }
         Ok(json!({
             "id": commit.id,

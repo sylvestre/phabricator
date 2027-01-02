@@ -55,6 +55,53 @@ use phab_db::{Database, edges, rows, worker};
 use serde_json::{Map, Value, json};
 
 use self::audits::{Action, Audit, Operation};
+
+/// The audit actions of the comment form a viewer may take
+/// (`isActionAvailable()` of `DiffusionCommitActionTransaction`s), in the
+/// order `buildCustomEditFields()` sorts them
+/// (`getCommitActionOrderVector()`, stable): "accept", "concern",
+/// "verify" (a commit action), "resign".
+///
+/// `viewer` is the viewer's PHID (`None` for a logged-out visitor);
+/// `audits` the commit's auditors and their statuses, in the order the
+/// commit loaded them; `authority` the auditors the viewer has authority
+/// over (`hasAuditAuthority()`); `status` the commit's audit status.
+#[must_use]
+pub fn available_actions(
+    viewer: Option<&str>,
+    effective_author: Option<&str>,
+    (authority, can_author_close): (&[String], bool),
+    audits: &[(String, String)],
+    status: &str,
+) -> Vec<&'static str> {
+    let audits: Vec<Audit> = audits
+        .iter()
+        .map(|(auditor, status)| Audit {
+            id: 0,
+            auditor: auditor.clone(),
+            status: status.clone(),
+        })
+        .collect();
+    // `isViewerCommitAuthor()` and `getViewerAuditStatus()` of a visitor
+    // without a PHID match nothing.
+    let phid = viewer.unwrap_or("");
+    let actor = audits::Actor {
+        phid,
+        effective_author: effective_author.filter(|_| viewer.is_some()),
+        authority,
+        can_author_close,
+    };
+    [
+        (Action::Accept, "accept"),
+        (Action::Concern, "concern"),
+        (Action::Verify, "verify"),
+        (Action::Resign, "resign"),
+    ]
+    .into_iter()
+    .filter(|(action, _)| audits::is_allowed(*action, &actor, &audits, status))
+    .map(|(_, key)| key)
+    .collect()
+}
 use crate::import::commit::Commit;
 use crate::import::repository::ImportRepository;
 
@@ -1853,6 +1900,81 @@ mod tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn comment_form_offers_the_actions_php_does() {
+        let audits = |items: &[(&str, &str)]| -> Vec<(String, String)> {
+            items
+                .iter()
+                .map(|(auditor, status)| ((*auditor).to_owned(), (*status).to_owned()))
+                .collect()
+        };
+        let offered = |viewer: &str, author: Option<&str>, list: &[(String, String)], status| {
+            available_actions(
+                Some(viewer),
+                author,
+                (&[viewer.to_owned()], false),
+                list,
+                status,
+            )
+        };
+        // No audits: anyone but the author accepts or raises a concern.
+        assert_eq!(offered("bob", None, &[], "none"), ["accept", "concern"]);
+        assert_eq!(
+            offered("alice", Some("alice"), &[], "none"),
+            Vec::<&str>::new()
+        );
+        // An auditor who accepted may raise a concern or resign; one who
+        // raised a concern may accept or resign; one requested may do all.
+        let list = audits(&[
+            ("admin", "accepted"),
+            ("bob", "concerned"),
+            ("cid", "requested"),
+        ]);
+        assert_eq!(
+            offered("admin", None, &list, "concern-raised"),
+            ["concern", "resign"]
+        );
+        assert_eq!(
+            offered("bob", None, &list, "concern-raised"),
+            ["accept", "resign"]
+        );
+        assert_eq!(
+            offered("cid", None, &list, "concern-raised"),
+            ["accept", "concern", "resign"]
+        );
+        // Once verification is asked, a concern may be raised again.
+        assert_eq!(
+            offered("bob", None, &list, "needs-verification"),
+            ["accept", "concern", "resign"]
+        );
+        // The author requests verification of a commit with concerns, and
+        // resigns from their own audit; a resigned auditor can't resign.
+        let list = audits(&[
+            ("alice", "requested"),
+            ("bob", "concerned"),
+            ("dan", "resigned"),
+        ]);
+        assert_eq!(
+            offered("alice", Some("alice"), &list, "concern-raised"),
+            ["verify", "resign"]
+        );
+        assert_eq!(
+            offered("dan", None, &list, "concern-raised"),
+            ["accept", "concern"]
+        );
+        // The author may accept with `audit.can-author-close-audit`.
+        assert_eq!(
+            available_actions(
+                Some("alice"),
+                Some("alice"),
+                (&strings(&["alice"]), true),
+                &[],
+                "none"
+            ),
+            ["accept"]
+        );
     }
 
     fn edit(operation: Operation, phids: &[&str]) -> ListEdit {

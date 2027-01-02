@@ -2255,6 +2255,27 @@ TAG_ORDER_1_PAGES = [
 # The same for a logged-out visitor of a public install (no global default:
 # the panel hidden). `--viewer-pages tag-order-1-anonymous`.
 TAG_ORDER_1_VISITOR_PAGES = TAG_ORDER_1_PAGES
+# `wip/diffusion-tail-9`: the commits with audits (the header's status, the
+# Auditors properties, audit actions, states and auditors in the
+# timeline, the comment form's audit actions) which `seed-feed-tail-4.py`
+# audits (R2's second and third commits), by their two URIs, and the
+# commit lists with their audit buckets: `--viewer-pages diffusion-tail-9
+# <phsid>`, as alice and admin. Rust draws these pages before and after
+# the audits, so the list gives the same result anywhere in the tag order.
+DIFFUSION_TAIL_9_PAGES = [
+    "/diffusion/2/commit/a0b1c2d3e4f5061728394a5b6c7d8e9f00112233/",
+    "/R2:a0b1c2d3e4f5061728394a5b6c7d8e9f00112233",
+    "/diffusion/2/commit/b1c2d3e4f5a6071829304a5b6c7d8e9f00112244/",
+    "/R2:b1c2d3e4f5a6071829304a5b6c7d8e9f00112244",
+    "/diffusion/commit/",
+    "/diffusion/commit/query/active/",
+    "/diffusion/commit/query/authored/",
+    "/diffusion/commit/query/audited/",
+    "/diffusion/commit/query/all/",
+]
+# The same for a logged-out visitor of a public install (R2 is public
+# there). `--viewer-pages diffusion-tail-9-anonymous`.
+DIFFUSION_TAIL_9_VISITOR_PAGES = DIFFUSION_TAIL_9_PAGES[:4] + ["/diffusion/commit/query/all/"]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -3456,6 +3477,11 @@ VIEWER_PAGES = {
     # as alice and admin; visitors of a public install.
     "tag-order-1": TAG_ORDER_1_PAGES,
     "tag-order-1-anonymous": TAG_ORDER_1_VISITOR_PAGES,
+    # Not a viewer: commits with audits and the commit lists
+    # (`wip/diffusion-tail-9`), as alice and admin; visitors of a public
+    # install.
+    "diffusion-tail-9": DIFFUSION_TAIL_9_PAGES,
+    "diffusion-tail-9-anonymous": DIFFUSION_TAIL_9_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: Manage pages with transactions, after
@@ -3908,7 +3934,8 @@ def listed_pages(args):
                                                       ["feed-tail-4-anonymous"],
                                                       ["differential-tail-9-anonymous"],
                                                       ["cold-markup-1-anonymous"],
-                                                      ["tag-order-1-anonymous"]):
+                                                      ["tag-order-1-anonymous"],
+                                                      ["diffusion-tail-9-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         pages = VIEWER_PAGES[args[1]]
