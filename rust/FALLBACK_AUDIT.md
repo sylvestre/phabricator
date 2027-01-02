@@ -3588,3 +3588,45 @@ Kept with PHP: the edit form's policy exception (`/portal/edit/<id>/` for a view
 Evidence: page-compare's `dashboards-tail-4` (alice 14 / 0 / 0, admin 13 / 1 / 0) and `dashboards-tail-4-anonymous` (8 / 0 / 0) after the four seeds; tests in `phab-web/tests/styles.rs` and `dashboard_edit.rs`, each failing on the tag's code. No new parity corpus: the writes are the existing `core:view-policy`, `core:edit-policy` and `core:edge` transactions, checked by the tests and by the census's PHP replays.
 
 Checks: full `parity-all.sh` (release build of 4bd46bf35e, fresh fab72 and fab73) writes 1873 / 60 / 0, web-writes 3286 / 159 / 0, as at the tag. Review: one low finding (public kept as the view policy also set as the edit policy), fixed in 4bd46bf35e with a test.
+
+## Search, flags and subscriptions, seventh pass (`wip/search-tail-7`)
+
+From `fabrique-20270102.1` (a3975f50e3), on fresh copies of the dump (`cebu-20261216.sql`), release builds, the same steps before and after: a private copy (`fallback-sweep.py --viewers alice,admin,emilio,valentin --search`, then `--search-forms`, then `--search-actions`) and a copy made public by `seed-public-install.sh` (`--viewers anonymous,nobody`, the same three modes).
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--search`, users | 7 of 11,121 | 0 of 11,121 |
+| `--search`, visitors | 0 of 5,340 | 0 of 5,340 |
+| `--search-forms`, users | 24 of 1,467 | 4 of 1,487 |
+| `--search-forms`, visitors | 12 of 688 | 2 of 698 |
+| `--search-actions`, users | 61 of 9,604 | 60 of 9,604 |
+| `--search-actions`, visitors | 0 of 4,280 | 0 of 4,280 |
+
+The forms' totals grow by the "Object Types" typeahead of the transaction logs' advanced search, which the census now scrapes from Rust's page (20 requests for users, 10 for visitors, all Rust's).
+
+| Reason | before | after |
+|---|---|---|
+| (not routed) Rust's: `differential/diff` query pages (users / visitors) | 12 / 6 | 0 / 0 |
+| (not routed) Rust's: `feed/transactions` query pages (users / visitors) | 12 / 6 | 4 / 2 (the list, `query/all/`: "the transaction logs' lists") |
+| hovercards of other objects (`RIDT`; users) | 4 | 0 |
+| handles Rust can't render (a policy rule's project which doesn't exist; users, `--search` / `--search-actions`) | 3 / 1 | 0 / 0 |
+| commits of other repositories (Mercurial, by rule; users) | 60 | 60 |
+
+Ported:
+
+1. **Diffs' query pages** (`/differential/diff/query/<key>/`, `router.rs`, `harbormaster::engine_without_pages`): `DifferentialDiffSearchEngine` only serves `differential.diff.search`, and PHP has no route for its pages (`Phabricator404Controller`): PHP's 404 page for users, the login page (or "Login Required" dialog) for visitors; other methods and deeper paths (`query/all/export/`) are PHP's.
+2. **The transaction logs' advanced search and "Saved Queries" page** (`feed_search::transactions`, `PhabricatorFeedTransactionListController`, public): the empty form (Authors, Object Types, Created After and Before, Order By) with the empty query saved as PHP saves it (`{"authorPHIDs":[],"objectTypes":[],"createdStart":null,"createdEnd":null,"ids":[],"phids":[],"order":null}`, PHP's key), Feed's crumb and the engine's navigation; the Saved Queries page, for users and visitors (`LOGGED_OUT_ENGINES`). The builtin "All Transactions" and saved queries are PHP's: their rows are the newest transactions of every application's table (`PhabricatorFeedTransactionQuery`), each titled by its own class.
+3. **`PhabricatorTransactionsObjectTypeDatasource`** (`datasource.rs`): the object type of each of PHP's 39 `PhabricatorApplicationTransactionQuery` classes, in the class map's order, named and drawn by its PHID type (listed by running PHP's class map on the install; installed or not, as PHP lists them), filtered against the typed tokens and sorted as the composite sorts; gated by the Transactions application.
+4. **Hovercards of repository identities** (`hovercard.rs`): no extension draws them, so PHP's card is the plain card of the identity's handle (`PhabricatorRepositoryIdentityPHIDType::loadHandles()`: the raw name as title and body, the default avatar `rsrc/image/avatar.png` as the handle's image, which the card draws before the body); every viewer who may use Diffusion sees every identity (`getMostOpenPolicy()`). Identities which don't exist and names stored in another encoding (or which aren't UTF-8) are PHP's.
+5. **Custom policy rules naming a project which doesn't exist** (`system/policy.rs`, `RulesView`): `PhabricatorHandleQuery` gives it an empty handle, rendered by `renderHovercardLink()` as a `span` named "Unknown Object (Project)", without the lock of hidden projects. Other objects without a handle still go to PHP. This applies to every place the rules view is drawn (the policy explanation, policy exceptions, a transaction's custom policy dialog).
+
+What stays PHP's, and why:
+
+- The transaction logs' lists (`/feed/transactions/`, `query/all/`, saved queries): any application's transaction titles, which Rust draws for a few applications only.
+- Mercurial commits (by rule).
+- Identities which don't exist or whose names are in another encoding; other objects without a handle in policy rules.
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope.
+
+Shared code touched: `router.rs`, `search_page.rs` (one engine in `LOGGED_OUT_ENGINES`), `datasource.rs` (one class, one application checked per request), `hovercard.rs` (identity handles, the plain card's image), `system/policy.rs` (`RulesView`). Nothing in the edit-engine, transaction, remarkup or feed code.
+
+Evidence: page-compare's `search-tail-7` (6 pages, as alice and as admin) and `search-tail-7-anonymous` (5 pages, on a public copy); `parity/ajax/search-tail-7-ajax.json` (11: 10 same, the identity which doesn't exist left to PHP, as alice, admin and a visitor); tests `styles.rs` (`transaction_log_searches_and_diff_queries`, `custom_policy_rules_name_projects_which_dont_exist`), `hovercard.rs` (`identity_cards_are_php_answers`; `hovercards_are_php_answers` now names a paste for "hovercards of other objects"), `typeahead.rs` (`transaction_object_type_typeaheads`), `anonymous.rs` (`harbormaster_engines_without_pages_of_visitors` with the diffs' pages); nginx routing checks.

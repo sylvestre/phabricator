@@ -10792,3 +10792,41 @@ rust/FALLBACK_AUDIT.md has the tables ("Dashboards, panels, portals and menus, f
   again after the last fix; nginx routing 581 ok / 0 other; `test_page_compare.py` OK;
   `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
 - **Write parity** (release build of 4bd46bf35e, fresh fab72 and fab73, after the review fix): full `parity-all.sh`: writes 1873 / 60 / 0 (1933), web-writes 3286 / 159 / 0 (3445), as at the tag, verdicts == scenarios. The review (coordinator, read-only) found one low issue: "public" checked as the view policy also let the editor set it as the edit policy (one flat list); fixed in 4bd46bf35e with per-capability checks and a test; the dashboard lists and the after-census were run again on fresh copies with the same results.
+
+
+## 2027-01-02 (search, flags and subscriptions, seventh pass)
+
+Branch `wip/search-tail-7`, from `fabrique-20270102.1` (a3975f50e3);
+rust/FALLBACK_AUDIT.md has the tables ("Search, flags and subscriptions, seventh pass").
+
+- **Ported**: the query pages of diffs (`/differential/diff/query/<key>/`: PHP has no route, the
+  engine only serves `differential.diff.search`; PHP's 404 page, the login page for visitors);
+  the transaction logs' advanced search (`/feed/transactions/query/advanced/`, the empty query
+  saved under PHP's parameters) and "Saved Queries" page (`query/edit/`), for users and visitors,
+  with the "Object Types" typeahead (`PhabricatorTransactionsObjectTypeDatasource`: the 39 types
+  of PHP's transaction queries, listed from PHP's class map on the install); hovercards of
+  repository identities (`PHID-RIDT`: PHP's plain card with the default avatar); custom policy
+  rules naming a project which doesn't exist ("Unknown Object (Project)", as PHP's empty handle
+  renders it, in policy explanations, rejections and transaction details). nginx routes the new
+  pages and the typeahead.
+- **Census** (fresh copies, same steps, release builds of a3975f50e3 and of the branch): `--search`
+  users 7 → 0 of 11,121, visitors 0 of 5,340; `--search-forms` users 24 → 4 of 1,467 → 1,487 (the
+  new typeahead's 20 requests, Rust's), visitors 12 → 2 of 688 → 698; `--search-actions` users
+  61 → 60 of 9,604 (the 60 Mercurial commits, by rule), visitors 0 of 4,280.
+- **Left to PHP**: the transaction logs' lists (`/feed/transactions/`, `query/all/` and saved
+  queries: every application's transaction titles); Mercurial commits (by rule); identities
+  which don't exist or whose names are stored in another encoding; other objects without a
+  handle in policy rules; MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- **Shared code** (minimal): `router.rs` (the engines-without-pages router takes the diffs'
+  path), `search_page.rs` (`LOGGED_OUT_ENGINES` lists the transaction engine),
+  `datasource.rs` (one class; `PhabricatorTransactionsApplication` joins the applications
+  checked per request), `hovercard.rs` (identity handles, the plain card's image),
+  `system/policy.rs` (`RulesView`'s unknown projects). No edit-engine, transaction, remarkup or
+  feed code.
+- **Seeds**: none.
+- New: page-compare lists `search-tail-7` (6 pages) and `search-tail-7-anonymous` (5),
+  `parity/ajax/search-tail-7-ajax.json` (11: identity cards, the policy dialog, the typeahead),
+  nginx routes and checks; tests `styles.rs` (`transaction_log_searches_and_diff_queries`,
+  `custom_policy_rules_name_projects_which_dont_exist`), `hovercard.rs`
+  (`identity_cards_are_php_answers`), `typeahead.rs` (`transaction_object_type_typeaheads`),
+  `anonymous.rs` (visitors' diff query pages), each failing on the tag's code.
