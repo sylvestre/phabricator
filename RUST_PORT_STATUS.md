@@ -10853,3 +10853,9 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 8").
   (1933), web-writes 3286 / 159 / 0 (3445), verdicts == scenarios: the tag's totals exactly
   (no corpus added or changed). Output in `/home/sylvestre/parity-runs/diffusion-tail-8`.
   Workspace tests after the review fixes: 2421 passed, 0 failed (210 binaries); clippy clean.
+- **After the review** (release build of eb068ff990, fresh fab67 private and fab68 public,
+  first runs, the seed run with the copy's env as the tag script will): alice 870 / 0 / 0, admin
+  934 / 4 / 0, common 65 / 14 / 0, diffusion-tail-7 22 / 0 / 0 (alice, admin), diffusion-tail-8
+  4 / 0 / 0 (alice, admin); realdata-anonymous 791 / 12 / 0, anonymous 61 / 0 / 0,
+  diffusion-tail-7-anonymous 8 / 0 / 0 (before and after the seed), diffusion-tail-8-anonymous
+  4 / 0 / 0.
