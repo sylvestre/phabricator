@@ -624,6 +624,59 @@ async fn transforms_made(test_db: &TestDatabase) {
     ] {
         assert_eq!(fallback(test_db, path, &[]).await, reason, "{path}");
     }
+    transforms_set_anonymous_sessions(test_db).await;
+}
+
+/// `wip/system-tail-5`: `willBeginExecution()` gives a request without a
+/// session cookie an anonymous session, set as a cookie on the hosts which
+/// may set cookies: on a public install, the token Rust makes; a private
+/// install's is PHP's; a session cookie, or another host, sets none.
+async fn transforms_set_anonymous_sessions(test_db: &TestDatabase) {
+    let path = "/file/xform/thumbgrid/PHID-FILE-1/key1xxxxxxxxxxxxxxxx/";
+    let send_public = |public: bool, host: &'static str, cookie: Option<&'static str>| async move {
+        let mut config = config();
+        config.push_layer(
+            "public",
+            serde_json::Map::from_iter([("policy.allow-public".to_owned(), json!(public))]),
+        );
+        let state = Arc::new(State {
+            database: test_db.database().clone(),
+            remarkup: phab_web::remarkup::new_engine(&config),
+            config,
+        });
+        let mut request = Request::get(path).header("host", host);
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", cookie);
+        }
+        phab_web::router::<State>()
+            .layer(axum::Extension(Arc::clone(&state)))
+            .with_state(state)
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    };
+    let response = send_public(true, "phab.test", None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let cookie = header_value(&response, "set-cookie").unwrap_or_default();
+    assert!(cookie.starts_with("phsid=A%2F"), "{cookie}");
+    assert!(cookie.contains("domain=phab.test"), "{cookie}");
+    for (public, host, cookie) in [
+        (true, "phab.test", Some("phsid=A%2Fsomething")),
+        (true, "files.elsewhere.test", None),
+        (false, "phab.test", Some("phsid=A%2Fsomething")),
+    ] {
+        let response = send_public(public, host, cookie).await;
+        assert_eq!(response.status(), StatusCode::FOUND, "{host} {cookie:?}");
+        assert!(
+            header_value(&response, "set-cookie").is_none(),
+            "{host} {cookie:?}"
+        );
+    }
+    let response = send_public(false, "phab.test", None).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("the anonymous session of a private install")
+    );
 }
 
 /// The `markup` of an Ajax answer of `/file/document/...`.

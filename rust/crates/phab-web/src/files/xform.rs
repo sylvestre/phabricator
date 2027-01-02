@@ -77,10 +77,39 @@ pub(crate) async fn xform<S: WebState>(
     headers: HeaderMap,
     Path(rest): Path<String>,
     RawQuery(query): RawQuery,
+    pending: Option<axum::Extension<crate::viewer::PendingAnonymousSession>>,
 ) -> Response {
-    serve(&*state, &method, &headers, &rest, query.as_deref())
-        .await
-        .unwrap_or_else(fallback_response)
+    let answer = match serve(&*state, &method, &headers, &rest, query.as_deref()).await {
+        Ok(answer) => answer,
+        Err(reason) => return fallback_response(reason),
+    };
+    match anonymous_session(&*state, &headers, pending.as_ref().map(|found| &found.0)) {
+        Ok(()) => answer,
+        Err(reason) => fallback_response(reason),
+    }
+}
+
+/// `willBeginExecution()` before the controller runs (`wip/system-tail-5`):
+/// a request without a session cookie gets an anonymous session, set as a
+/// cookie when the host may set cookies (`canSetCookies()`: not on the
+/// file domain), whether or not the install is public. Rust sets the token
+/// [`crate::viewer::anonymous_session()`] gave the request of a public
+/// install; a private install's is PHP's.
+fn anonymous_session<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    pending: Option<&crate::viewer::PendingAnonymousSession>,
+) -> Result<(), &'static str> {
+    if crate::cookies::request_cookie(headers, phab_auth::session::SESSION_COOKIE)
+        .is_some_and(|token| !token.is_empty())
+        || crate::cookies::cookie_domain(headers, state.config()).is_none()
+    {
+        return Ok(());
+    }
+    pending
+        .ok_or("the anonymous session of a private install")?
+        .mark_used();
+    Ok(())
 }
 
 async fn serve<S: WebState>(

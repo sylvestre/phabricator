@@ -41,6 +41,23 @@ pub fn lowercase(text: &str) -> Result<String, Unsupported> {
     Ok(lowered)
 }
 
+/// The check of the indexers (`wip/system-tail-5`): text with uppercase
+/// letters beyond ASCII stays PHP's to index, as before queries lowered
+/// Latin letters (the index's writes are compared by worker-parity, which
+/// hasn't covered them).
+pub fn index_case(text: &str) -> Result<(), Unsupported> {
+    let beyond_ascii = |character: &char| {
+        !character.is_ascii() && {
+            let mut mapping = character.to_lowercase();
+            mapping.len() != 1 || mapping.next() != Some(*character)
+        }
+    };
+    match text.chars().find(beyond_ascii) {
+        Some(_) => Err(Unsupported("text with uppercase characters beyond ASCII")),
+        None => Ok(()),
+    }
+}
+
 /// The lowercase letter of an uppercase letter of Latin-1 (`À` to `Þ`, but
 /// `×`) or Latin Extended-A (U+0100 to U+017F, but `İ`, which lowers to
 /// two characters), as every version of `mb_convert_case()` gives it:
@@ -386,6 +403,15 @@ mod tests {
         assert!(lowercase("Ǆ").is_err());
         assert_eq!(lowercase("été 🎉 東京").unwrap(), "été 🎉 東京");
         assert!(terms_corpus("a\u{180e}b").is_err());
+    }
+
+    /// `wip/system-tail-5`: the indexers still leave uppercase letters
+    /// beyond ASCII to PHP.
+    #[test]
+    fn indexers_leave_uppercase_beyond_ascii_to_php() {
+        assert!(index_case("hello World é").is_ok());
+        assert!(index_case("ÉTÉ").is_err());
+        assert!(index_case("ΣΑΣ").is_err());
     }
 
     /// `wip/system-tail-5`: the uppercase letters of Latin-1 and Latin

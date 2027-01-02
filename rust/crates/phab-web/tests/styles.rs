@@ -18916,6 +18916,70 @@ async fn the_test_datasource_help_is_php_warning() {
     test_db.drop_databases().await;
 }
 
+/// `wip/system-tail-5` review: a logged-out visitor of a public install
+/// gets the dialog of an application's custom policy from Rust (its rules,
+/// as users see them; before, the "logged out" fallback), a project they
+/// can't see drawn as "Restricted Project" without a link; and the login
+/// page for a diff without a revision they can't see, which doesn't name
+/// its policy.
+#[tokio::test]
+async fn visitors_see_custom_application_policies_and_log_in_for_hidden_diffs() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT IGNORE INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, \
+               mailKey, isMembershipLocked, profileImagePHID, projectPath, projectDepth, \
+               projectPathKey, hasWorkboard, hasMilestones, hasSubprojects, spacePHID, \
+               properties, subtype) VALUES \
+             (80, 'bobs', 'PHID-PROJ-bobs', '{BOB_PHID}', 1, 1, 0, 'users', \
+               '{BOB_PHID}', '{BOB_PHID}', 'project', 'blue', 'k', 0, NULL, 'bobs', 0, \
+               'bbbb', 0, 0, 0, NULL, '{{}}', 'default'); \
+             INSERT INTO `{{ns}}_policy`.policy (phid, rules, defaultAction, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-PLCY-visitors', '[{{\"action\":\"allow\",\"rule\":\
+               \"PhabricatorProjectsPolicyRule\",\"value\":[\"PHID-PROJ-bobs\"]}}]', \
+               'deny', 1, 1); \
+             INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, repositoryPHID, lintStatus, unitStatus, lineCount, creationMethod, \
+               dateCreated, dateModified, viewPolicy) VALUES \
+             (75, 'PHID-DIFF-75', NULL, '{BOB_PHID}', NULL, 0, 0, 0, 'web', 1, 1, 'users')"
+        ))
+        .await;
+    let settings = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorDifferentialApplication": {"policy": {
+            "differential.default.view": "PHID-PLCY-visitors"}}}),
+    )];
+    let response = get_logged_out_configured(
+        &test_db,
+        "/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/differential.default.view/",
+        (None, false),
+        &settings,
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(page.contains("Restricted Project"), "{page}");
+    assert!(!page.contains("/tag/bobs/"), "{page}");
+    assert!(!page.contains("/project/view/80/"), "{page}");
+    // Bob's diff: the login page, which doesn't name "All Users".
+    let response =
+        get_logged_out_with(&test_db, "/policy/explain/PHID-DIFF-75/view/", None, true).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(page.contains("<title>Login</title>"), "{page}");
+    assert!(!page.contains("All Users"), "{page}");
+    assert!(!page.contains("Restricted Differential Diff"), "{page}");
+    test_db.drop_databases().await;
+}
+
 /// `/policy/explain/PHID-DIFF-.../view/` (`wip/system-tail-3`): a diff of
 /// a revision inherits its policies (the revision's tag, the most open
 /// policy), a diff without one has its own and its author's rule.

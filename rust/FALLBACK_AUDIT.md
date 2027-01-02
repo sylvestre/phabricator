@@ -3696,3 +3696,42 @@ Still left to PHP:
 - pager parameters without `=` or with names other than `[A-Za-z0-9_.-]`;
 - S3 and Mercurial;
 - the deletion worker and the garbage collection of thumbnails of thumbnails (not ported).
+
+## System tail 5: typeahead help, fulltext forms, diff handles and dialogs, settings refusals, invites (`wip/system-tail-5`)
+
+From `rust-port` d6ae9202a4. The census ran on fresh copies (fab67 private, fab68 made public by `seed-public-install.sh`), the typeahead help pages loaded from PHP first (as page-compare does): the tag's release build first, then the branch's on the same copies, in the same order (`--system`, `--transactions`, `--people`; users alice and admin on the private copy, `nobody` on the public one). The branch's census found 294 more requests for users: daemon tasks, pager pages and logs the first census's writes made (saved queries, preference changes and back). 94 of them are PHP's, with reasons the branch doesn't touch ("a handle of an object not ported" 62, "a task about a user" 32, both in `system/daemons.rs`). The table counts the requests both censuses made.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--system`, users | 10 of 4,745 | 4 of 4,693 |
+| `--system`, visitors | 3 of 2,380 | 0 of 2,380 |
+| `--people`, users | 14 of 5,040 | 9 of 5,028 |
+| `--people`, visitors | 0 of 2,429 | 0 of 2,429 |
+| `--transactions`, users | 22 of 1,636 | 22 of 1,636 |
+| `--transactions`, visitors | 0 of 502 | 0 of 502 |
+
+| Reason | before users / visitors | after users / visitors |
+|---|---|---|
+| a query Rust can't compile (search box, `Ölmühle`: Latin uppercase) | 4 / 2 | 0 / 0 |
+| a datasource not ported (`/typeahead/help/PhabricatorTypeaheadTestNumbersDatasource/`) | 2 / 1 | 0 / 0 |
+| settings PHP refuses (a time zone or translation the select doesn't offer) | 4 / 0 | 0 / 0 |
+| the invites of an install (`/people/invite/`; `/people/invite/send/` stays) | 2 / 0 | 1 / 0 |
+| logged out (`robots.txt` and `favicon.ico` on the copy's file domain, which is the main host here) | 4 / 0 | 4 / 0 |
+| this settings panel (password, external accounts: PHP's by rule) | 8 / 0 | 8 / 0 |
+| human-readable output (Conduit `output=human`, the console's calls) | 18 / 0 | 18 / 0 |
+| (not routed) method not ported (`nope.nope`, `maniphest.search`) | 4 / 0 | 4 / 0 |
+
+The tag's page lists also counted redirects as PHP's: page-compare counts a page as Rust's only with `X-Phab-Style` or a fallback reason, and Rust's redirects had neither. They now carry `X-Phab-Style: phabricator` (every `GET`/`HEAD` 3xx Rust answers without a fallback), so the lists' "PHP serves it" column drops where Rust answered: `/object/<name>/`, the search box's jumps, a menu's configuration, `/favicon.ico`, `robots.txt`, Diffusion's raw views, thumbnails' `/file/info/` and `/file/xform/`.
+
+Also ported without a census line (page-compare `system-tail-5`): the 404s of typeahead help for classes PHP doesn't know and the custom field proxy, the advanced search of the builtin fulltext queries, visitors' 404 for a saved query key no one has, "Restricted Differential Diff" handles and policy dialogs of diffs without a revision, the policy dialog of a diff in a repository, "Unknown Object" handles of revisions, diffs and projects, visitors' dialogs of custom application policies, the invites' "Saved Queries" page.
+
+Still left to PHP:
+- Conduit's human-readable output: the console authenticates with the web session and its CSRF token, which Rust's Conduit leaves to PHP;
+- the invite form (it mails invites), the invites' advanced search (PHP saves it) and saved queries;
+- settings refused for several fields at once, and numeric texts PHP's `==` matches to another key (`01`);
+- the password and external account panels (by rule);
+- a diff whose repository doesn't exist (`<bad-ref>` rejection);
+- search text in scripts beyond Latin-1 and Latin Extended-A;
+- the anonymous session a cookieless `/file/xform/` request gets on a private install.
+
+Marking redirects also showed a difference the tag had hidden: PHP's `/file/xform/` redirects set a visitor's anonymous session cookie (`willBeginExecution()`), Rust's didn't (`files-tail-5-anonymous`: 4 DIFFERENT on the first run). Rust now sets the token of the public install's pending anonymous session on them.

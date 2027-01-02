@@ -121,7 +121,9 @@ pub fn version(file: &File) -> String {
 /// The name's ngrams (`getTermNgramsFromString()`), what [`write`]
 /// stores.
 pub fn ngrams(file: &File) -> Result<Vec<String>, Error> {
-    Ok(text::term_ngrams(file.name.as_deref().unwrap_or_default())?)
+    let name = file.name.as_deref().unwrap_or_default();
+    text::index_case(name)?;
+    Ok(text::term_ngrams(name)?)
 }
 
 /// `writeNgram()`: the file's rows replaced by `ngrams`.

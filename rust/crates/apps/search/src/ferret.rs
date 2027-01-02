@@ -119,6 +119,7 @@ pub fn build(fields: &[(String, String)]) -> Result<Corpus, Unsupported> {
         if raw.is_empty() {
             continue;
         }
+        text::index_case(raw)?;
         let term = text::terms_corpus(raw)?;
         let normal = text::terms_corpus(&text::stem_corpus(raw)?)?;
         let entry = collected.entry(key).or_insert_with(|| {

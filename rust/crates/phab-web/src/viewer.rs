@@ -66,6 +66,12 @@ pub(crate) struct PendingAnonymousSession {
 }
 
 impl PendingAnonymousSession {
+    /// Marks the token used by an answer which doesn't load a viewer
+    /// (the answer sets it as the session cookie).
+    pub(crate) fn mark_used(&self) {
+        self.used.store(true, Ordering::SeqCst);
+    }
+
     /// The token, once a page served the visitor with it (the answer sets
     /// it as the session cookie).
     pub(crate) fn used_token(&self) -> Option<&str> {
