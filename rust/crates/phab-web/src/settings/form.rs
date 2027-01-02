@@ -353,8 +353,8 @@ pub(super) async fn handle<S: WebState>(
 /// refused: the editor pattern (the External Editor panel's only field;
 /// the message of the pattern's exception) and the monospaced font of the
 /// Display panel (`PhabricatorMonospacedFontSetting::validateTransactionValue()`,
-/// a text users fill). Other refusals (values a select doesn't offer,
-/// several at once: PHP lists each) are PHP's.
+/// a text users fill), and values a select doesn't offer. Other refusals
+/// (several at once: PHP lists each) are PHP's.
 fn refusal<S: WebState>(
     panel: &PanelRequest<'_, S>,
     settings: &[&'static Setting],
@@ -375,6 +375,22 @@ fn refusal<S: WebState>(
     let Value::String(text) = value else {
         return None;
     };
+    // `wip/system-tail-5`: a value a select doesn't offer (an unknown time
+    // zone or translation): PHP's exception lists the options' keys.
+    if let Some(message) = settings
+        .iter()
+        .find(|setting| setting.key == *key)
+        .and_then(|setting| setting.select_refusal(context, value))
+    {
+        return Some(Refused {
+            posted: posted
+                .iter()
+                .map(|(key, value)| (*key, php::string_cast(value).into_owned()))
+                .collect(),
+            invalid: key,
+            message,
+        });
+    }
     let message = match *key {
         setting::EDITOR => editor_uri::validate(panel.state.config(), text).err()??,
         setting::MONOSPACED => format!(

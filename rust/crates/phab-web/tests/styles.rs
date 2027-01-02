@@ -4820,8 +4820,18 @@ async fn the_search_settings_page_renders_in_the_phabricator_style() {
             .any(|row| row.contains("\"search-scope\":\"zebra0000000\"")),
         "{saved:?}"
     );
+    // A scope the select doesn't offer: the form again, with PHP's message
+    // (`wip/system-tail-5`).
     let response = post_on_host(&test_db, path, &save("mine00000000")).await;
-    assert_eq!(fallback_reason(&response), "settings PHP refuses");
+    assert!(response.headers().get(FALLBACK_HEADER).is_none());
+    let page = text(response).await;
+    assert!(
+        page.contains(
+            "Value &quot;mine00000000&quot; is not valid for setting &quot;Search Scope&quot;: \
+             valid values are "
+        ),
+        "{page}"
+    );
     assert_eq!(stored().await, saved);
     test_db.drop_databases().await;
 }

@@ -237,8 +237,8 @@ fn document(functions: &[&Function]) -> String {
     content.join("\n\n")
 }
 
-/// `GET /typeahead/help/<class>/`. Its 404 is the same page for
-/// logged-out visitors as for users.
+/// `GET /typeahead/help/<class>/`. Its 404 and unhandled exception are
+/// the same pages for logged-out visitors as for users.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
@@ -247,9 +247,12 @@ pub(crate) async fn show<S: WebState>(
     RawQuery(query): RawQuery,
     (uri, headers): (Uri, HeaderMap),
 ) -> Result<Response, PageError> {
-    crate::error_pages::shown_to_visitors(
+    // A `GET` (the route's only method): the test datasource's exception
+    // is drawn without a token check, for visitors too.
+    crate::error_pages::shown_to_visitors(crate::error_pages::raised_on_public_page(
         show_request(state.as_ref(), &viewer, style, &class, query, (&uri, &headers)).await,
-    )
+        false,
+    ))
 }
 
 async fn show_request<S: WebState>(

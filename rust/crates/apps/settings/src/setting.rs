@@ -713,6 +713,28 @@ impl Setting {
         }
     }
 
+    /// The message of the exception `validateTransactionValue()` raises
+    /// for a value a select setting doesn't offer (`PhabricatorSelectSetting`,
+    /// `PhabricatorOptionGroupSetting`): the value, the setting's name and
+    /// every option's key, in order. `None` for other settings and for
+    /// values the setting accepts.
+    pub fn select_refusal(&self, context: &Context<'_>, value: &Value) -> Option<String> {
+        if !matches!(self.kind, Kind::Select(_) | Kind::Groups(_)) {
+            return None;
+        }
+        let text = php::string_cast(value);
+        let map = self.option_map(context);
+        if text.is_empty() || map.iter().any(|(key, _)| *key == *text) {
+            return None;
+        }
+        let keys: Vec<&str> = map.iter().map(|(key, _)| key.as_str()).collect();
+        Some(format!(
+            "Value \"{text}\" is not valid for setting \"{}\": valid values are {}.",
+            self.name,
+            keys.join(", ")
+        ))
+    }
+
     /// `getTransactionNewValue()`: what the editor stores, `null` meaning
     /// the setting is removed.
     pub fn new_value(&self, value: &Value) -> Value {
@@ -794,6 +816,16 @@ mod tests {
         );
         assert!(setting.validate(&context, &json!("open")).is_ok());
         assert!(setting.validate(&context, &json!("")).is_ok());
+        // `wip/system-tail-5`: the message of the form's refusal.
+        assert_eq!(
+            setting.select_refusal(&context, &json!("mine1234")).as_deref(),
+            Some(
+                "Value \"mine1234\" is not valid for setting \"Search Scope\": valid values \
+                 are all, application, open."
+            )
+        );
+        assert_eq!(setting.select_refusal(&context, &json!("open")), None);
+        assert_eq!(setting.select_refusal(&context, &json!("")), None);
         assert_eq!(
             setting.validate(&context, &json!("mine1234")),
             Err("Value \"mine1234\" is not valid for setting \"Search Scope\".".to_owned())

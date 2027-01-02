@@ -871,13 +871,21 @@ async fn saves_php_refuses_go_to_php() {
     let Some(test_db) = setup().await else {
         return;
     };
-    for (path, field, value) in [
+    // A value a select doesn't offer: the form again, with PHP's message
+    // listing the options' keys and the field marked (`wip/system-tail-5`).
+    for (path, field, value, message) in [
         (
             "/settings/user/alice/page/datetime/",
             "timezone",
             "Mars/Olympus",
+            "Timezone&#34;: valid values are ",
         ),
-        ("/settings/user/alice/page/datetime/", "week-start-day", "7"),
+        (
+            "/settings/user/alice/page/datetime/",
+            "week-start-day",
+            "7",
+            "Week Starts On&#34;: valid values are 0, 1, 2, 3, 4, 5, 6.",
+        ),
     ] {
         let response = post(
             &test_db,
@@ -885,10 +893,15 @@ async fn saves_php_refuses_go_to_php() {
             &[("__form__", "1"), ("editEngine", "true"), (field, value)],
         )
         .await;
+        assert_eq!(response.status(), StatusCode::OK, "{field}");
+        assert!(response.headers().get(FALLBACK_HEADER).is_none(), "{field}");
+        let page = text(response).await;
+        assert!(page.contains(message), "{field}: {page}");
+        assert!(page.contains("Europe/Paris"), "{field}");
         assert_eq!(
-            fallback_reason(&response),
-            "settings PHP refuses",
-            "{field}"
+            page.matches("<span class=\"error\">Invalid</span>").count(),
+            1,
+            "{field}: {page}"
         );
     }
     assert_eq!(preferences(&test_db).await, Vec::<String>::new());
